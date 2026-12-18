@@ -1,0 +1,966 @@
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+#![cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
+
+use std::fs::{File, OpenOptions};
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::ExitCode;
+#[cfg(windows)]
+use std::time::{Duration, Instant};
+
+fn main() -> ExitCode {
+    let nonce = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |value| value.as_nanos());
+    let diagnostic = std::env::temp_dir().join(format!(
+        "WanguanInstaller-{}-{nonce}.log",
+        std::process::id()
+    ));
+    let mut log = match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&diagnostic)
+    {
+        Ok(log) => log,
+        Err(_) => return ExitCode::from(1),
+    };
+    let result = prepare_install(&mut log);
+    if let Err(error) = &result {
+        let _ = writeln!(log, "helper stage=failed error={error}");
+    }
+    let _ = log.flush();
+    drop(log);
+    if result.is_ok() {
+        let _ = std::fs::remove_file(diagnostic);
+        ExitCode::SUCCESS
+    } else {
+        ExitCode::from(1)
+    }
+}
+
+/// Core 的停机回执按 JSON 结构核对，不按 Rust 类型反序列化：升级时运行的是旧版 Core。
+fn validate_checkpoint_response(response: &serde_json::Value) -> Result<(), String> {
+    let is_error = |value: &serde_json::Value| value["kind"] == "error";
+    let accepted = response["type"] == "events"
+        && response["request_id"] == 1
+        && response["events"].as_array().is_some_and(|events| {
+            events
+                .iter()
+                .all(|item| item.is_object() && !is_error(item) && !is_error(&item["event"]))
+        });
+    if accepted {
+        Ok(())
+    } else {
+        Err("Core 未成功保存检查点，旧安装和用户数据已保留".into())
+    }
+}
+
+fn resolve_existing_or_missing_path(path: &Path) -> Result<PathBuf, String> {
+    if path.as_os_str().is_empty() || !path.is_absolute() {
+        return Err("原安装目录必须是有效的绝对路径".into());
+    }
+    let mut cleaned = PathBuf::new();
+    let mut has_normal = false;
+    for component in path.components() {
+        match component {
+            std::path::Component::Prefix(_) | std::path::Component::RootDir => {
+                cleaned.push(component.as_os_str());
+            }
+            std::path::Component::CurDir => {}
+            std::path::Component::Normal(part) => {
+                has_normal = true;
+                cleaned.push(part);
+            }
+            std::path::Component::ParentDir => {
+                return Err("原安装目录路径不能包含上级目录引用".into());
+            }
+        }
+    }
+    if !has_normal || cleaned.parent().is_none() {
+        return Err("原安装目录不能为磁盘根目录".into());
+    }
+    match std::fs::canonicalize(&cleaned) {
+        Ok(canonical) => {
+            if canonical.parent().is_none() {
+                return Err("原安装目录不能为磁盘根目录".into());
+            }
+            Ok(canonical)
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            let mut missing_tail = Vec::new();
+            let mut cursor: &Path = &cleaned;
+            while let Some(parent) = cursor.parent() {
+                let Some(name) = cursor.file_name() else {
+                    break;
+                };
+                missing_tail.push(name.to_os_string());
+                match std::fs::canonicalize(parent) {
+                    Ok(mut base) => {
+                        for part in missing_tail.into_iter().rev() {
+                            base.push(part);
+                        }
+                        if base.parent().is_none() {
+                            return Err("原安装目录不能为磁盘根目录".into());
+                        }
+                        return Ok(base);
+                    }
+                    Err(parent_err) if parent_err.kind() == std::io::ErrorKind::NotFound => {
+                        cursor = parent;
+                    }
+                    Err(parent_err) => {
+                        return Err(format!("无法读取原安装目录: {parent_err}"));
+                    }
+                }
+            }
+            Ok(cleaned)
+        }
+        Err(error) => Err(format!("无法读取原安装目录: {error}")),
+    }
+}
+
+fn prepare_install(log: &mut File) -> Result<(), String> {
+    let args: Vec<_> = std::env::args_os().skip(1).collect();
+    if let [flag, target] = args.as_slice() {
+        if flag == "--check-target" {
+            let root = resolve_existing_or_missing_path(Path::new(target))?;
+            return match root.join("portable").try_exists() {
+                Ok(false) => Ok(()),
+                Ok(true) => Err("安装目录含有便携版标记，请选择其他目录".into()),
+                Err(error) => Err(format!("无法检查安装目录: {error}")),
+            };
+        }
+    }
+    if args.len() != 1 {
+        return Err("升级前退出需要唯一的原安装目录".into());
+    }
+    let root = resolve_existing_or_missing_path(Path::new(&args[0]))?;
+    let markers_present = root.join("Wanguan.exe").is_file()
+        && root.join("app/resources/WanguanEngine.exe").is_file();
+    writeln!(
+        log,
+        "helper stage=entry install_dir={} markers_present={markers_present}",
+        root.display()
+    )
+    .and_then(|_| log.flush())
+    .map_err(|error| error.to_string())?;
+    #[cfg(windows)]
+    return windows::shutdown(&root, log);
+    #[cfg(not(windows))]
+    Err("安装停机仅支持 Windows".into())
+}
+
+fn target_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "wanguan.exe"
+            | "wanguanengine.exe"
+            | "wanguan-engine.exe"
+            | "wanguanpresenter.exe"
+            | "wanguancli.exe"
+    ) || name == "wanguannativehost.exe"
+}
+const CORE_PIPE_ENV: &str = "WANGUAN_PIPE";
+const PLAYER_CHILD_ENV: &str = "WANGUAN_PLAYER_CHILD";
+
+fn client_name(name: &str) -> bool {
+    let name = name.to_ascii_lowercase();
+    matches!(
+        name.as_str(),
+        "wanguan.exe" | "wanguanpresenter.exe" | "wanguancli.exe"
+    ) || name == "wanguannativehost.exe"
+}
+fn is_desktop_window_client(name: &str) -> bool {
+    name.eq_ignore_ascii_case("Wanguan.exe") || name.eq_ignore_ascii_case("WanguanPresenter.exe")
+}
+fn is_player_child_env(block: &[u16]) -> bool {
+    environment_value(block, PLAYER_CHILD_ENV).as_deref() == Some("1")
+}
+fn requires_core_checkpoint(name: &str, player_child: bool) -> bool {
+    target_name(name) && !client_name(name) && !player_child
+}
+/// Looks up one variable in a Windows environment block (`KEY=value\0...\0\0`).
+fn environment_value(block: &[u16], key: &str) -> Option<String> {
+    block
+        .split_inclusive(|unit| *unit == 0)
+        .map_while(|entry| entry.strip_suffix(&[0]))
+        .take_while(|entry| !entry.is_empty())
+        .filter_map(|entry| String::from_utf16(entry).ok())
+        .find_map(|entry| {
+            let (name, value) = entry.split_once('=')?;
+            (name.eq_ignore_ascii_case(key) && !value.is_empty()).then(|| value.to_owned())
+        })
+}
+
+#[cfg(windows)]
+mod windows {
+    use super::*;
+    use std::ffi::c_void;
+    use std::os::windows::fs::OpenOptionsExt;
+    use wanguan_client::update_install::path_is_under_install_root;
+    use wanguan_client::{
+        encode_message, verified_core_server_pid, CoreCommand, CorePipeRequest, NamedPipeClient,
+    };
+    type Handle = *mut c_void;
+    const QUERY: u32 = 0x1000;
+    const SYNCHRONIZE: u32 = 0x0010_0000;
+    const TERMINATE: u32 = 1;
+    #[repr(C)]
+    struct ProcessEntry {
+        size: u32,
+        usage: u32,
+        pid: u32,
+        heap: usize,
+        module: u32,
+        threads: u32,
+        parent: u32,
+        priority: i32,
+        flags: u32,
+        name: [u16; 260],
+    }
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn CreateToolhelp32Snapshot(flags: u32, pid: u32) -> Handle;
+        fn Process32FirstW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn Process32NextW(snapshot: Handle, entry: *mut ProcessEntry) -> i32;
+        fn OpenProcess(access: u32, inherit: i32, pid: u32) -> Handle;
+        fn QueryFullProcessImageNameW(
+            process: Handle,
+            flags: u32,
+            path: *mut u16,
+            size: *mut u32,
+        ) -> i32;
+        fn TerminateProcess(process: Handle, code: u32) -> i32;
+        fn WaitForSingleObject(handle: Handle, milliseconds: u32) -> u32;
+        fn ReadProcessMemory(
+            process: Handle,
+            address: usize,
+            buffer: *mut c_void,
+            size: usize,
+            read: *mut usize,
+        ) -> i32;
+        fn CloseHandle(handle: Handle) -> i32;
+    }
+    #[link(name = "ntdll")]
+    extern "system" {
+        fn NtQueryInformationProcess(
+            process: Handle,
+            class: u32,
+            information: *mut c_void,
+            length: u32,
+            returned: *mut u32,
+        ) -> i32;
+    }
+    #[link(name = "user32")]
+    extern "system" {
+        fn EnumWindows(
+            callback: unsafe extern "system" fn(Handle, isize) -> i32,
+            data: isize,
+        ) -> i32;
+        fn GetWindowThreadProcessId(window: Handle, pid: *mut u32) -> u32;
+        fn PostMessageW(window: Handle, message: u32, wparam: usize, lparam: isize) -> i32;
+    }
+    struct OwnedHandle(Handle);
+    impl Drop for OwnedHandle {
+        fn drop(&mut self) {
+            // SAFETY: `OwnedHandle` is constructed only from valid, non-null, non-`INVALID_HANDLE_VALUE`
+            // kernel handles (`OpenProcess` or `CreateToolhelp32Snapshot`) and closes `self.0` once.
+            unsafe {
+                CloseHandle(self.0);
+            }
+        }
+    }
+    struct Process {
+        pid: u32,
+        name: String,
+        path: PathBuf,
+        // Keep the PID reserved while classifying, closing windows and stopping this process.
+        _owner: OwnedHandle,
+    }
+
+    fn image(handle: Handle) -> Result<PathBuf, String> {
+        let mut buffer = vec![0u16; 32768];
+        let mut length = buffer.len() as u32;
+        // SAFETY: `handle` is a live process handle opened with `QUERY` (`PROCESS_QUERY_LIMITED_INFORMATION`)
+        // access, and `buffer` has `length` (`32768`) writable `u16` elements.
+        let ok = unsafe { QueryFullProcessImageNameW(handle, 0, buffer.as_mut_ptr(), &mut length) };
+        if ok == 0 {
+            return Err(format!(
+                "读取进程路径失败: {}",
+                std::io::Error::last_os_error()
+            ));
+        }
+        use std::os::windows::ffi::OsStringExt;
+        let written = (length as usize).min(buffer.len());
+        let path = PathBuf::from(std::ffi::OsString::from_wide(&buffer[..written]));
+        resolve_existing_or_missing_path(&path)
+            .map_err(|error| format!("无法确认进程实际路径: {error}"))
+    }
+    fn open(pid: u32, access: u32) -> Result<Option<OwnedHandle>, String> {
+        // SAFETY: `OpenProcess` opens a non-inheritable process handle or returns null on failure.
+        let handle = unsafe { OpenProcess(access | QUERY | SYNCHRONIZE, 0, pid) };
+        if handle.is_null() {
+            let error = std::io::Error::last_os_error();
+            // The process may exit between enumeration and opening its handle.
+            if error.raw_os_error() == Some(87) {
+                return Ok(None);
+            }
+            return Err(format!("无法检查进程 {pid}: {error}"));
+        }
+        let handle = OwnedHandle(handle);
+        // SAFETY: `handle.0` is non-null and opened with `SYNCHRONIZE` access; `0` polls exit status.
+        if unsafe { WaitForSingleObject(handle.0, 0) } == 0 {
+            return Ok(None);
+        }
+        Ok(Some(handle))
+    }
+    fn processes(root: &Path) -> Result<Vec<Process>, String> {
+        // SAFETY: `CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS == 2, 0)` takes no pointers and
+        // returns `INVALID_HANDLE_VALUE` (`-1`) on error or a fresh snapshot handle.
+        let snapshot = unsafe { CreateToolhelp32Snapshot(2, 0) };
+        if snapshot.is_null() || snapshot as isize == -1 {
+            return Err(format!("无法枚举进程: {}", std::io::Error::last_os_error()));
+        }
+        let snapshot = OwnedHandle(snapshot);
+        // SAFETY: `ProcessEntry` is `#[repr(C)]` matching `PROCESSENTRY32W`, valid when zeroed
+        // with `size` initialized before `Process32FirstW`.
+        let mut entry: ProcessEntry = unsafe { std::mem::zeroed() };
+        entry.size = std::mem::size_of::<ProcessEntry>() as u32;
+        // SAFETY: `snapshot.0` is a live process snapshot handle and `entry.size` is initialized.
+        let mut available = unsafe { Process32FirstW(snapshot.0, &mut entry) };
+        let mut result = Vec::new();
+        while available != 0 {
+            let length = entry
+                .name
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.name.len());
+            let name = String::from_utf16_lossy(&entry.name[..length]);
+            if target_name(&name) {
+                if let Some(handle) = open(entry.pid, 0)? {
+                    match image(handle.0) {
+                        Ok(path)
+                            if path_is_under_install_root(&path, root)
+                                && path
+                                    .file_name()
+                                    .is_some_and(|file| file.eq_ignore_ascii_case(&name)) =>
+                        {
+                            result.push(Process {
+                                pid: entry.pid,
+                                name,
+                                path,
+                                _owner: handle,
+                            })
+                        }
+                        Ok(_) => {}
+                        // Process teardown can revoke image queries before the
+                        // process object becomes signaled. Wait on this handle
+                        // briefly rather than treating that exit as denial.
+                        Err(error) => {
+                            // SAFETY: `handle.0` is a live `SYNCHRONIZE` process handle owned by `handle`.
+                            let exited = unsafe { WaitForSingleObject(handle.0, 500) } == 0;
+                            if !exited {
+                                return Err(error);
+                            }
+                        }
+                    }
+                }
+            }
+            // SAFETY: `snapshot.0` remains open and `entry.size` remains valid across iterations.
+            available = unsafe { Process32NextW(snapshot.0, &mut entry) };
+        }
+        if std::io::Error::last_os_error().raw_os_error() != Some(18) {
+            return Err("进程枚举未正常结束，安装已停止".into());
+        }
+        Ok(result)
+    }
+    fn terminate(process: &Process, root: &Path) -> Result<(), String> {
+        if let Some(handle) = open(process.pid, TERMINATE)? {
+            // Recheck the handle: a reused PID must not target another installation.
+            let path = match image(handle.0) {
+                Ok(path) => path,
+                Err(error) => {
+                    // SAFETY: `handle.0` is a live `SYNCHRONIZE` process handle owned by `handle`.
+                    if unsafe { WaitForSingleObject(handle.0, 500) } == 0 {
+                        return Ok(());
+                    }
+                    return Err(error);
+                }
+            };
+            if !path_is_under_install_root(&path, root) || path != process.path {
+                return Err(format!("进程 {} 身份已变化，未停止该进程", process.pid));
+            }
+            // SAFETY: `handle.0` is a live handle opened with `TERMINATE | SYNCHRONIZE` whose image
+            // path was just verified to match `process.path` under `root`.
+            let terminated = unsafe { TerminateProcess(handle.0, 1) } != 0;
+            if !terminated {
+                // SAFETY: `handle.0` has `SYNCHRONIZE` access; `0` polls whether it exited concurrently.
+                let already_exited = unsafe { WaitForSingleObject(handle.0, 0) } == 0;
+                if !already_exited {
+                    return Err(format!(
+                        "无法停止进程 {}: {}",
+                        process.pid,
+                        std::io::Error::last_os_error()
+                    ));
+                }
+            }
+        }
+        Ok(())
+    }
+    /// # Safety
+    /// Invoked synchronously by `EnumWindows` on the `shutdown` thread while `data` points to an
+    /// immutable `Vec<u32>` living on `shutdown`'s stack frame.
+    unsafe extern "system" fn close_window(window: Handle, data: isize) -> i32 {
+        // SAFETY: `shutdown` passes `&desktops as *const Vec<u32> as isize` to synchronous
+        // `EnumWindows`, so `data` is a valid aligned shared reference for every callback invocation.
+        let pids = unsafe { &*(data as *const Vec<u32>) };
+        let mut pid = 0;
+        // SAFETY: `window` was supplied by `EnumWindows` and `&mut pid` is a valid writable `u32`;
+        // `PostMessageW` posts `WM_CLOSE` (`0x0010`) asynchronously with integer arguments.
+        unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            if pids.contains(&pid) {
+                PostMessageW(window, 0x0010, 0, 0);
+            }
+        }
+        1
+    }
+    fn read_memory(process: Handle, address: usize, buffer: &mut [u16]) -> Option<()> {
+        if address == 0 || buffer.is_empty() {
+            return None;
+        }
+        let size = std::mem::size_of_val(buffer);
+        let mut read = 0;
+        // SAFETY: `process` is a live process handle opened with `PROCESS_VM_READ`, `buffer` is
+        // writable for `size` bytes, and `&mut read` is a valid out-pointer; `ReadProcessMemory`
+        // safely fails with `0` if `address..address + size` is unmapped in the target process.
+        let ok = unsafe {
+            ReadProcessMemory(
+                process,
+                address,
+                buffer.as_mut_ptr().cast(),
+                size,
+                &mut read,
+            )
+        };
+        (ok != 0 && read == size).then_some(())
+    }
+    fn read_pointer(process: Handle, address: usize) -> Option<usize> {
+        let mut units = [0u16; 4];
+        read_memory(process, address, &mut units)?;
+        Some(
+            units
+                .iter()
+                .rev()
+                .fold(0, |value, unit| value << 16 | usize::from(*unit)),
+        )
+    }
+    /// Reads the raw UTF-16 environment block of a running x64 process from its PEB.
+    #[cfg(target_pointer_width = "64")]
+    fn process_env_block(pid: u32) -> Option<Vec<u16>> {
+        const VM_READ: u32 = 0x0010;
+        const QUERY_INFORMATION: u32 = 0x0400;
+        let process = open(pid, VM_READ | QUERY_INFORMATION).ok()??;
+        // PROCESS_BASIC_INFORMATION: the PEB address is the second pointer.
+        let mut basic = [0usize; 6];
+        // SAFETY: `process.0` has `PROCESS_QUERY_INFORMATION` access, and `basic` (`[usize; 6]`,
+        // 48 bytes on x64) matches `PROCESS_BASIC_INFORMATION` (`ProcessBasicInformation == 0`).
+        let status = unsafe {
+            NtQueryInformationProcess(
+                process.0,
+                0,
+                basic.as_mut_ptr().cast(),
+                std::mem::size_of_val(&basic) as u32,
+                std::ptr::null_mut(),
+            )
+        };
+        if status != 0 || basic[1] == 0 {
+            return None;
+        }
+        // x64 PEB.ProcessParameters, then Environment and EnvironmentSize.
+        let parameters = read_pointer(process.0, basic[1].checked_add(0x20)?)?;
+        if parameters == 0 {
+            return None;
+        }
+        let environment = read_pointer(process.0, parameters.checked_add(0x80)?)?;
+        let size = read_pointer(process.0, parameters.checked_add(0x3f0)?)?.min(1 << 20);
+        if environment == 0 || size < 2 {
+            return None;
+        }
+        let mut block = vec![0u16; size / 2];
+        read_memory(process.0, environment, &mut block)?;
+        Some(block)
+    }
+    #[cfg(not(target_pointer_width = "64"))]
+    fn process_env_block(_pid: u32) -> Option<Vec<u16>> {
+        None
+    }
+    pub(super) fn process_env(pid: u32, key: &str) -> Option<String> {
+        let block = process_env_block(pid)?;
+        environment_value(&block, key)
+    }
+    /// The pipe a running Core was started with (`WANGUAN_PIPE`), read from its
+    /// own environment. `None` means the default pipe or an unreadable process.
+    fn core_pipe(pid: u32) -> Option<String> {
+        process_env(pid, CORE_PIPE_ENV)
+    }
+    fn is_player_child(pid: u32) -> bool {
+        process_env_block(pid).is_some_and(|block| is_player_child_env(&block))
+    }
+    fn checkpoint_pipe(
+        process: &Process,
+    ) -> Result<Option<(OwnedHandle, NamedPipeClient)>, String> {
+        let Some(owner) = open(process.pid, 0)? else {
+            return Ok(None);
+        };
+        let path = match image(owner.0) {
+            Ok(path) => path,
+            Err(error) => {
+                // SAFETY: `owner.0` is a live `SYNCHRONIZE` process handle owned by `owner`.
+                if unsafe { WaitForSingleObject(owner.0, 500) } == 0 {
+                    return Ok(None);
+                }
+                return Err(error);
+            }
+        };
+        if path != process.path {
+            return Err(format!("Core {} 的进程身份已变化", process.pid));
+        }
+        let maintenance = format!(r"\\.\pipe\Wanguan.maintenance.{}", process.pid);
+        let configured = std::env::var("WANGUAN_PIPE").ok();
+        // Default-pipe Core uses its normal endpoint instead of a maintenance pipe.
+        // Read a custom endpoint from the running Core, not only this helper.
+        let own = core_pipe(process.pid);
+        let mut names = vec![maintenance.as_str()];
+        if let Some(name) = own.as_deref().filter(|name| {
+            name.len() <= 256
+                && name
+                    .get(..9)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"\\.\pipe\"))
+        }) {
+            names.push(name);
+        }
+        if let Some(name) = configured.as_deref().filter(|name| {
+            name.len() <= 256
+                && name
+                    .get(..9)
+                    .is_some_and(|prefix| prefix.eq_ignore_ascii_case(r"\\.\pipe\"))
+        }) {
+            names.push(name);
+        }
+        names.push(r"\\.\pipe\Wanguan");
+
+        let deadline = Instant::now() + Duration::from_secs(2);
+        loop {
+            for name in &names {
+                // 只尝试一次；共享客户端会以 SECURITY_IDENTIFICATION 打开并核对同一用户。
+                let Ok(pipe) = NamedPipeClient::connect(name, 0) else {
+                    continue;
+                };
+                // SAFETY: `owner.0` is a live `SYNCHRONIZE` process handle (`258` == `WAIT_TIMEOUT`).
+                let owner_running = unsafe { WaitForSingleObject(owner.0, 0) } == 258;
+                if verified_core_server_pid() == Some(process.pid) && owner_running {
+                    return Ok(Some((owner, pipe)));
+                }
+            }
+            // SAFETY: `owner.0` is a live `SYNCHRONIZE` process handle; `0` polls exit status.
+            if unsafe { WaitForSingleObject(owner.0, 0) } == 0 {
+                return Ok(None);
+            }
+            if Instant::now() >= deadline {
+                return Err(format!(
+                    "无法核验 Core {} 的管道归属，未请求停机",
+                    process.pid
+                ));
+            }
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    fn checkpoint(
+        mut pipe: NamedPipeClient,
+        owner: OwnedHandle,
+        log: &mut File,
+    ) -> Result<(), String> {
+        let request = CorePipeRequest::Command {
+            request_id: 1,
+            command: CoreCommand::Shutdown,
+        };
+        let frame = encode_message(&request)?;
+        writeln!(log, "helper stage=checkpoint-start")
+            .and_then(|_| log.flush())
+            .map_err(|error| error.to_string())?;
+        // Core itself can wait up to eight seconds for active transfers.
+        let deadline = Instant::now() + Duration::from_secs(12);
+        pipe.set_write_timeout(Some(Duration::from_secs(2)));
+        pipe.write_all(&frame)
+            .map_err(|_| "未能发送完整的 Core 停机请求".to_string())?;
+        // The checked handle carries both the command and its reply. No second
+        // connection can select a pipe from a different Core after verification.
+        let response = pipe
+            .read_message_deadline::<serde_json::Value>(deadline)
+            .map_err(|error| format!("读取 Core 检查点回执失败: {error}，旧安装和用户数据已保留"))?
+            .ok_or_else(|| "Core 未确认检查点，旧安装和用户数据已保留".to_string())?;
+        super::validate_checkpoint_response(&response)?;
+        drop(pipe);
+        let wait = deadline
+            .saturating_duration_since(Instant::now())
+            .as_millis()
+            .min(u32::MAX as u128) as u32;
+        // SAFETY: `owner.0` is a live `SYNCHRONIZE` process handle for the verified Core process.
+        if unsafe { WaitForSingleObject(owner.0, wait) } != 0 {
+            return Err("Core 保存检查点后未退出，旧安装和用户数据已保留".into());
+        }
+        writeln!(log, "helper stage=checkpoint-finished").map_err(|error| error.to_string())
+    }
+    pub(super) fn files_unlocked(root: &Path) -> Result<(), String> {
+        for directory in [
+            root.to_path_buf(),
+            root.join("app/resources"),
+            root.join("app/resources/tools/curl-impersonate"),
+        ] {
+            let entries = match std::fs::read_dir(&directory) {
+                Ok(entries) => entries,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
+            for entry in entries {
+                let entry = match entry {
+                    Ok(entry) => entry,
+                    Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                    Err(error) => return Err(error.to_string()),
+                };
+                let path = entry.path();
+                if path.extension().is_some_and(|extension| {
+                    extension.eq_ignore_ascii_case("exe") || extension.eq_ignore_ascii_case("dll")
+                }) {
+                    match entry.file_type() {
+                        Ok(file_type) if file_type.is_dir() => continue,
+                        Ok(_) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                        Err(error) => return Err(error.to_string()),
+                    }
+                    match OpenOptions::new().read(true).share_mode(0).open(&path) {
+                        Ok(_) => {}
+                        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+                        Err(error) => {
+                            return Err(format!("程序文件仍被占用 {}: {error}", path.display()));
+                        }
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+    pub(super) fn shutdown(root: &Path, log: &mut File) -> Result<(), String> {
+        let started = Instant::now();
+        let initial = processes(root)?;
+        writeln!(log, "helper stage=processes count={}", initial.len())
+            .map_err(|e| e.to_string())?;
+        for process in &initial {
+            writeln!(
+                log,
+                "target pid={} name={} path={}",
+                process.pid,
+                process.name,
+                process.path.display()
+            )
+            .map_err(|e| e.to_string())?;
+        }
+        let desktops: Vec<_> = initial
+            .iter()
+            .filter(|p| is_desktop_window_client(&p.name))
+            .map(|p| p.pid)
+            .collect();
+        if !desktops.is_empty() {
+            // SAFETY: `EnumWindows` invokes `close_window` synchronously on this thread while
+            // `desktops` remains alive and unmutated on this stack frame.
+            unsafe {
+                EnumWindows(close_window, &desktops as *const Vec<u32> as isize);
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+        writeln!(log, "helper stage=close-clients")
+            .and_then(|_| log.flush())
+            .map_err(|e| e.to_string())?;
+        for process in processes(root)?.iter().filter(|p| client_name(&p.name)) {
+            terminate(process, root)?;
+        }
+        // Never force-stop a resident Core: its command must save the checkpoint.
+        // Skip isolated `--player-process` children (`WANGUAN_PLAYER_CHILD=1`) which
+        // never open a Core pipe and exit when their parent Core shuts down.
+        let mut endpoints = Vec::new();
+        for process in processes(root)? {
+            let player_child = !client_name(&process.name) && is_player_child(process.pid);
+            if player_child {
+                let _ = writeln!(log, "helper stage=skip-player-child pid={}", process.pid);
+                continue;
+            }
+            if requires_core_checkpoint(&process.name, false) {
+                endpoints.push(checkpoint_pipe(&process)?);
+            }
+        }
+        for (owner, pipe) in endpoints.into_iter().flatten() {
+            checkpoint(pipe, owner, log)?;
+        }
+        let wait_started = Instant::now();
+        let deadline = wait_started + Duration::from_secs(12);
+        let mut last_error = String::new();
+        while Instant::now() < deadline {
+            let remaining = match processes(root) {
+                Ok(remaining) => remaining,
+                Err(error) => {
+                    last_error = error;
+                    std::thread::sleep(Duration::from_millis(100));
+                    continue;
+                }
+            };
+            if remaining.is_empty() {
+                match files_unlocked(root) {
+                    Ok(()) => {
+                        writeln!(
+                            log,
+                            "helper stage=finished elapsed_ms={}",
+                            started.elapsed().as_millis()
+                        )
+                        .map_err(|e| e.to_string())?;
+                        return Ok(());
+                    }
+                    Err(error) => last_error = error,
+                }
+            } else {
+                // Only terminate orphaned `--player-process` children after a grace window;
+                // never force-terminate a resident Core.
+                if wait_started.elapsed() >= Duration::from_secs(1) {
+                    for process in &remaining {
+                        if !client_name(&process.name) && is_player_child(process.pid) {
+                            let _ = terminate(process, root);
+                        }
+                    }
+                }
+                last_error = format!(
+                    "仍有安装目录所属进程: {:?}",
+                    remaining.iter().map(|p| p.pid).collect::<Vec<_>>()
+                );
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+        Err(format!(
+            "安全停机超时；{last_error}；旧安装和用户数据已保留"
+        ))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn process_names_include_current_hosts_but_not_unrelated_apps() {
+        assert!(target_name("WanguanNativeHost.exe"));
+        assert!(!target_name("WanguanNativeHost-other.exe"));
+        assert!(client_name("WanguanPresenter.exe"));
+        assert!(client_name("WanguanCli.exe"));
+        assert!(target_name("wanguan-engine.exe"));
+        assert!(!client_name("WanguanEngine.exe"));
+        assert!(!target_name("another.exe"));
+    }
+    #[test]
+    fn environment_lookup_reads_only_the_named_variable() {
+        let block: Vec<u16> =
+            "=C:=C:\\\0WANGUAN_PIPE_OTHER=x\0wanguan_pipe=pipe-a\0A=b\0\0WANGUAN_PIPE=late\0"
+                .encode_utf16()
+                .collect();
+        assert_eq!(
+            environment_value(&block, "WANGUAN_PIPE").as_deref(),
+            Some("pipe-a")
+        );
+        assert_eq!(environment_value(&block, "WANGUAN_CORE_BIND"), None);
+        let empty: Vec<u16> = "WANGUAN_PIPE=\0\0".encode_utf16().collect();
+        assert_eq!(environment_value(&empty, "WANGUAN_PIPE"), None);
+        let truncated: Vec<_> = "A=1\0WANGUAN_PLAYER_CHILD=1".encode_utf16().collect();
+        assert!(!is_player_child_env(&truncated));
+    }
+    #[test]
+    fn player_child_and_desktop_window_classification_are_accurate() {
+        let player_block: Vec<u16> = "A=1\0wanguan_player_child=1\0\0".encode_utf16().collect();
+        let zero_block: Vec<u16> = "WANGUAN_PLAYER_CHILD=0\0\0".encode_utf16().collect();
+        let plain_block: Vec<u16> = "WANGUAN_PIPE=\\\\.\\pipe\\test\0\0"
+            .encode_utf16()
+            .collect();
+        assert!(is_player_child_env(&player_block));
+        assert!(!is_player_child_env(&zero_block));
+        assert!(!is_player_child_env(&plain_block));
+
+        assert!(is_desktop_window_client("Wanguan.exe"));
+        assert!(is_desktop_window_client("wanguanpresenter.exe"));
+        assert!(!is_desktop_window_client("WanguanEngine.exe"));
+        assert!(!is_desktop_window_client("WanguanNativeHost.exe"));
+
+        assert!(requires_core_checkpoint("WanguanEngine.exe", false));
+        assert!(!requires_core_checkpoint("WanguanEngine.exe", true));
+        assert!(!requires_core_checkpoint("WanguanPresenter.exe", false));
+    }
+    #[cfg(all(windows, target_pointer_width = "64"))]
+    #[test]
+    fn current_process_env_lookup_reads_systemroot_from_peb() {
+        assert!(windows::process_env(std::process::id(), "systemroot")
+            .is_some_and(|value| !value.is_empty()));
+    }
+    #[cfg(windows)]
+    #[test]
+    fn missing_or_quarantined_install_files_are_treated_as_unlocked_while_real_locks_fail_closed() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let base = std::env::temp_dir().join(format!(
+            "hls-preflight-g10-1-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        // 1. Entire install directory already deleted (with `\.` suffix from MSI CustomAction).
+        let deleted_arg = base.join("deleted-install").join(".");
+        let resolved_deleted = resolve_existing_or_missing_path(&deleted_arg).unwrap();
+        assert!(resolved_deleted.ends_with("deleted-install"));
+        assert!(windows::files_unlocked(&resolved_deleted).is_ok());
+        let log_path =
+            std::env::temp_dir().join(format!("hls-preflight-test-log-{}.log", std::process::id()));
+        {
+            let mut log = OpenOptions::new()
+                .create(true)
+                .write(true)
+                .truncate(true)
+                .open(&log_path)
+                .unwrap();
+            assert!(windows::shutdown(&resolved_deleted, &mut log).is_ok());
+        }
+        let _ = std::fs::remove_file(&log_path);
+
+        // 2. Drive root and parent-dir traversal are rejected.
+        assert!(resolve_existing_or_missing_path(Path::new(r"C:\")).is_err());
+        assert!(resolve_existing_or_missing_path(Path::new(r"C:\.\")).is_err());
+        assert!(resolve_existing_or_missing_path(Path::new(r"C:\Program Files\..")).is_err());
+        assert!(resolve_existing_or_missing_path(Path::new("relative-dir")).is_err());
+
+        // 3. Partial install directory where Wanguan.exe / WanguanEngine.exe were quarantined,
+        //    leaving an unlocked helper .exe, succeeds; holding an exclusive lock fails closed.
+        let partial = base.join("partial-install");
+        let app_res = partial.join("app/resources");
+        std::fs::create_dir_all(&app_res).unwrap();
+        let remaining_exe = app_res.join("WanguanNativeHost.exe");
+        std::fs::write(&remaining_exe, b"stub").unwrap();
+        assert!(windows::files_unlocked(&partial).is_ok());
+
+        let exclusive_lock = OpenOptions::new()
+            .read(true)
+            .write(true)
+            .share_mode(0)
+            .open(&remaining_exe)
+            .unwrap();
+        let err = windows::files_unlocked(&partial).unwrap_err();
+        assert!(err.contains("程序文件仍被占用"), "err={err}");
+        drop(exclusive_lock);
+        assert!(windows::files_unlocked(&partial).is_ok());
+
+        // 4. DLLs under `app/resources` and nested `curl-impersonate.exe` must also fail closed when locked.
+        let libmpv_dll = app_res.join("libmpv-2.dll");
+        let vulkan_dll = app_res.join("vulkan-1.dll");
+        let curl_dir = app_res.join("tools/curl-impersonate");
+        std::fs::create_dir_all(&curl_dir).unwrap();
+        let curl_exe = curl_dir.join("curl-impersonate.exe");
+        for path in [&libmpv_dll, &vulkan_dll, &curl_exe] {
+            std::fs::write(path, b"stub").unwrap();
+        }
+        assert!(windows::files_unlocked(&partial).is_ok());
+        for locked_path in [&libmpv_dll, &vulkan_dll, &curl_exe] {
+            let guard = OpenOptions::new()
+                .read(true)
+                .write(true)
+                .share_mode(0)
+                .open(locked_path)
+                .unwrap();
+            let err = windows::files_unlocked(&partial).unwrap_err();
+            assert!(
+                err.contains("程序文件仍被占用"),
+                "locked {} must be rejected: {err}",
+                locked_path.display()
+            );
+            drop(guard);
+            assert!(windows::files_unlocked(&partial).is_ok());
+        }
+
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn executable_named_directories_do_not_mask_real_dll_locks() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = std::env::temp_dir().join(format!(
+            "hls-preflight-dll-dir-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_nanos())
+        ));
+        let resources = root.join("app/resources");
+        std::fs::create_dir_all(resources.join("empty.dll")).unwrap();
+        std::fs::create_dir(root.join("fake.exe")).unwrap();
+        assert!(windows::files_unlocked(&root).is_ok());
+
+        let dll = resources.join("locked.dll");
+        std::fs::write(&dll, b"stub").unwrap();
+        let lock = OpenOptions::new()
+            .read(true)
+            .share_mode(0)
+            .open(&dll)
+            .unwrap();
+        let err = windows::files_unlocked(&root).unwrap_err();
+        assert!(
+            err.contains("程序文件仍被占用") && err.contains("locked.dll"),
+            "err={err}"
+        );
+        drop(lock);
+        assert!(windows::files_unlocked(&root).is_ok());
+
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    fn accepts(response: &[u8]) -> bool {
+        serde_json::from_slice(response)
+            .is_ok_and(|value| validate_checkpoint_response(&value).is_ok())
+    }
+
+    #[test]
+    fn checkpoint_response_validation_rejects_embedded_error_events() {
+        assert!(accepts(br#"{"type":"events","request_id":1,"events":[]}"#));
+        assert!(accepts(
+            br#"{"type":"events","request_id":1,"events":[{"seq":2,"event":{"kind":"shutdown_ready"}}]}"#
+        )
+        );
+        // A literal substring inside a non-error event's message string must not false-positive.
+        assert!(accepts(
+            br#"{"type":"events","request_id":1,"events":[{"seq":3,"event":{"kind":"toast","message":"not \"kind\":\"error\""}}]}"#
+        )
+        );
+
+        // Embedded `{"kind":"error"}` inside `events` (with or without whitespace) must be rejected.
+        for bad in [
+            br#"{"type":"events","request_id":1,"events":[{"seq":1,"event":{"kind":"error","message":"checkpoint failed"}}]}"#
+                .as_slice(),
+            br#"{"type": "events", "request_id": 1, "events": [{"event": {"kind": "error"}}]}"#,
+            br#"{"type":"events","request_id":1,"events":[{"kind":"error","message":"boom"}]}"#,
+            br#"{"type":"error","request_id":1,"message":"denied"}"#,
+            br#"{"type":"events","request_id":2,"events":[]}"#,
+            br#"{"type":"events","request_id":1,"events":{}}"#,
+            br#"{"type":"events","request_id":1,"events":["#,
+        ] {
+            assert!(
+                !accepts(bad),
+                "must reject invalid/error checkpoint response: {}",
+                String::from_utf8_lossy(bad)
+            );
+        }
+    }
+}

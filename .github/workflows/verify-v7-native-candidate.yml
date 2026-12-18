@@ -1,0 +1,231 @@
+name: Wanguan Downloader Native Candidate Acceptance
+run-name: Native candidate ${{ inputs.candidate_run_id }} (${{ inputs.extended && inputs.frames && 'full' || 'partial' }})
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Candidate package run to verify (source differences are recorded)
+        required: true
+        type: string
+      extended:
+        description: Run default tail splitting and 30-minute sustained downloads (requires new candidate)
+        required: true
+        type: boolean
+        default: false
+      frames:
+        description: Measure populated native workbench redraws (candidate must include frame tracing)
+        required: true
+        type: boolean
+        default: false
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  native:
+    runs-on: windows-latest
+    timeout-minutes: 75
+    env:
+      PYTHONUTF8: '1'
+      WANGUAN_VM_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare native accessibility validation
+        shell: pwsh
+        run: python -m pip install --disable-pip-version-check psutil==7.2.2 pywinauto==0.6.9 pillow
+      - name: Receive and verify frozen candidate
+        id: receive
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:CANDIDATE_RUN_ID -notmatch '^\d+$') { throw 'Candidate run ID must be numeric.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN_ID" | ConvertFrom-Json
+          if ($run.path -ne '.github/workflows/package-v7-candidate.yml' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) { throw 'Not a candidate package run in this repository.' }
+          $root = 'artifacts/candidate-native-regression'
+          gh run download $env:CANDIDATE_RUN_ID --name "Wanguan-v7-candidate-$($run.head_sha)" --dir "$root/candidate"
+          $manifestPath = "$root/candidate/ARTIFACT-MANIFEST.json"
+          $manifest = Get-Content $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($manifest.source_commit -ne $run.head_sha) { throw 'Candidate source identity mismatch.' }
+          $installer = (Resolve-Path -LiteralPath (Join-Path "$root/candidate" $manifest.artifacts.exe.path)).Path
+          if ((Get-FileHash -LiteralPath $installer -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.artifacts.exe.sha256) { throw 'Candidate EXE hash mismatch.' }
+          "WANGUAN_TEST_UPDATE_EXE=$installer" >> $env:GITHUB_ENV
+          "WANGUAN_TEST_UPDATE_VERSION=$($manifest.product_version)" >> $env:GITHUB_ENV
+          $portable = Join-Path "$root/candidate" $manifest.artifacts.portable.path
+          if ((Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.artifacts.portable.sha256) { throw 'Portable hash mismatch.' }
+          Expand-Archive -LiteralPath $portable -DestinationPath '.tool-cache/test-tmp/candidate-native-image'
+          $runtime = (Resolve-Path '.tool-cache/test-tmp/candidate-native-image/Wanguan').Path
+          foreach ($entry in $manifest.components.PSObject.Properties) {
+            if ((Get-FileHash (Join-Path $runtime $entry.Name) -Algorithm SHA256).Hash.ToLowerInvariant() -ne $entry.Value) { throw "Packaged component hash mismatch: $($entry.Name)" }
+          }
+          "WANGUAN_TEST_RUNTIME=$runtime" >> $env:GITHUB_ENV
+          "exact_source=$($env:GITHUB_SHA -eq $manifest.source_commit)" >> $env:GITHUB_OUTPUT
+          [ordered]@{
+            validation_source_commit = $env:GITHUB_SHA
+            candidate_source_commit = $manifest.source_commit
+            candidate_manifest_sha256 = (Get-FileHash $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            candidate_run_id = $env:CANDIDATE_RUN_ID
+            exact_source = ($env:GITHUB_SHA -eq $manifest.source_commit)
+          } | ConvertTo-Json | Set-Content "$root/identity.json" -Encoding utf8
+      - name: Set up Rust for dependency-gated component regressions
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: '1.98.1'
+      - name: Cache component test dependencies and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tool-cache/build-cache/cargo-target
+          key: v7-rust-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+      - name: Exercise dependency-gated FFmpeg curl WinHTTP and installer tests
+        shell: pwsh
+        run: |
+          python scripts/validation/verify_native_components.py --runtime "$env:WANGUAN_TEST_RUNTIME" --report artifacts/candidate-native-regression/components.json
+          if ($LASTEXITCODE -ne 0) { throw 'Dependency-gated native component regressions failed.' }
+      - name: Verify real HLS media through packaged curl transport
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $resources = Join-Path $env:WANGUAN_TEST_RUNTIME 'app/resources'
+          python scripts/validation/verify_hls_streaming.py --engine "$resources/WanguanEngine.exe" --ffmpeg "$resources/ffmpeg.exe" --curl "$resources/tools/curl-impersonate/curl-impersonate.exe" --report artifacts/candidate-native-regression/hls-curl-media.json
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged curl HLS media regression failed.' }
+      - name: Prepare protocol and media validation tools
+        if: ${{ inputs.extended }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check paramiko==3.5.1 pyftpdlib pyOpenSSL
+          $media = & ./scripts/build/bootstrap-v7-media-tools.ps1
+          "WANGUAN_TEST_FFPROBE=$media/ffprobe.exe" >> $env:GITHUB_ENV
+      - name: Exercise actual packaged workbench on isolated desktop
+        shell: pwsh
+        env:
+          WANGUAN_TEST_FRAMES: ${{ inputs.frames }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $repo = (Get-Location).Path
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Native UI acceptance requires a hosted disposable desktop.' }
+          $python = (Get-Command python.exe).Source
+          $environment = @([Environment]::GetEnvironmentVariables().GetEnumerator() | ForEach-Object { "$($_.Key)=$($_.Value)" })
+          $startup = New-CimInstance -ClassName Win32_ProcessStartup -ClientOnly -Property @{ ShowWindow = [uint16]0; CreateFlags = [uint32]0x01000000; EnvironmentVariables = [string[]]$environment; WinstationDesktop = 'winsta0\default' }
+          $checks = @(@{ script = 'smoke_native_acceptance.py'; report = 'workbench' })
+          $checks += @{ script = 'smoke_native_media.py'; report = 'native-media' }
+          if ($env:WANGUAN_TEST_FRAMES -eq 'true') { $checks += @{ script = 'benchmark_native_workbench.py'; report = 'native-frames' } }
+          $failures = @()
+          foreach ($check in $checks) {
+          $report = Join-Path $repo ('artifacts/candidate-native-regression/' + $check.report + '.json')
+          $command = '"' + $python + '" "' + $repo + '\scripts\validation\' + $check.script + '" --runtime "' + $env:WANGUAN_TEST_RUNTIME + '" --report "' + $report + '"'
+          if ($check.report -eq 'native-media') {
+            $resources = $env:WANGUAN_TEST_RUNTIME + '\app\resources'
+            $command = '"' + $python + '" "' + $repo + '\scripts\validation\smoke_native_media.py" --engine "' + $resources + '\WanguanEngine.exe" --ui "' + $resources + '\WanguanPresenter.exe" --ffmpeg "' + $resources + '\ffmpeg.exe" --libmpv "' + $resources + '\libmpv-2.dll" --hold-seconds 3 --report "' + $report + '"'
+          }
+          $started = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $command; CurrentDirectory = $repo; ProcessStartupInformation = $startup }
+          if ($started.ReturnValue -ne 0) { throw "Native acceptance launch failed: $($started.ReturnValue)" }
+          $deadline = (Get-Date).AddMinutes(12)
+          do {
+            Start-Sleep -Seconds 2
+            $process = Get-Process -Id $started.ProcessId -ErrorAction SilentlyContinue
+          } while ($process -and (Get-Date) -lt $deadline)
+          if ($process) { Stop-Process -Id $started.ProcessId -Force; throw 'Native acceptance timed out.' }
+          if (-not (Test-Path -LiteralPath $report)) { throw 'Native acceptance produced no report.' }
+          $result = Get-Content $report -Raw -Encoding utf8 | ConvertFrom-Json
+          if (-not $result.passed) { $failures += "$($check.report): $($result.error)" }
+          }
+          if ($failures.Count) { throw ($failures -join "`n") }
+      - name: Preserve early workbench diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Wanguan-v7-native-gui-${{ github.sha }}
+          path: |
+            artifacts/candidate-native-regression/*.json
+            artifacts/candidate-native-regression/*.png
+            artifacts/candidate-native-regression/component-*.log
+            .tool-cache/test-tmp/native-acceptance-*/presenter.log
+            .tool-cache/test-tmp/native-acceptance-*/core.log
+            .tool-cache/test-tmp/native-frame-benchmark-*/renderer.log
+          if-no-files-found: warn
+          retention-days: 14
+          include-hidden-files: true
+      - name: Verify default tail splitting and durable recovery
+        if: ${{ !cancelled() && steps.receive.outcome == 'success' && inputs.extended }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          python scripts/validation/compare_v7_range_tail.py --candidate "$env:WANGUAN_TEST_RUNTIME/app/resources/WanguanEngine.exe" --report artifacts/candidate-native-regression/range-tail.json
+          if ($LASTEXITCODE -ne 0) { throw 'Default tail splitting regression failed.' }
+      - name: Verify packaged FTP FTPS SFTP and protocol recovery
+        if: ${{ !cancelled() && steps.receive.outcome == 'success' && inputs.extended }}
+        shell: pwsh
+        run: |
+          python scripts/validation/smoke_v7_protocol_features.py --engine "$env:WANGUAN_TEST_RUNTIME/app/resources/WanguanEngine.exe" --local-ftps --no-firewall-rule --report artifacts/candidate-native-regression/protocols.json
+          if ($LASTEXITCODE -ne 0) { throw 'Packaged protocol/recovery acceptance failed.' }
+      - name: Verify packaged HLS DASH live and audio recovery with decoded output
+        if: ${{ !cancelled() && steps.receive.outcome == 'success' && inputs.extended }}
+        shell: pwsh
+        run: |
+          @'
+          import os, sys, uuid
+          from pathlib import Path
+          from types import SimpleNamespace
+          sys.path.insert(0, 'scripts/validation')
+          from smoke_v7_resource_boundaries import Core
+          from validation_workspace import test_tmp
+          from smoke_v7_media_download import run
+          from smoke_v7_media_track_progress import run as tracks
+          runtime = Path(os.environ['WANGUAN_TEST_RUNTIME'])
+          reports = Path('artifacts/candidate-native-regression').resolve()
+          pipe = r'\\.\pipe\WanguanHostedMedia-' + uuid.uuid4().hex
+          os.environ['WANGUAN_PIPE'] = pipe
+          root = test_tmp()/('packaged-media-' + uuid.uuid4().hex)
+          with Core(runtime/'app/resources/WanguanEngine.exe', root, environment={'WANGUAN_PIPE':pipe}):
+              for name, live, failure in [('media-download',False,None), ('media-live',True,None), ('media-audio-failure',False,'all'), ('media-audio-segment',False,'segment')]:
+                  args = SimpleNamespace(runtime=runtime, ffprobe=Path(os.environ['WANGUAN_TEST_FFPROBE']), report=reports/(name+'.json'), live=live, audio_failure=failure)
+                  assert run(args) == 0, name
+              assert tracks(runtime, reports/'media-track-progress.json', Path(os.environ['WANGUAN_TEST_FFPROBE'])) == 0
+          '@ | python -
+          if ($LASTEXITCODE -ne 0) { throw 'Decoded packaged media acceptance failed.' }
+      - name: Verify an actual public HTTPS download
+        if: ${{ !cancelled() && steps.receive.outcome == 'success' }}
+        shell: pwsh
+        run: |
+          $manifest = Get-Content artifacts/candidate-native-regression/candidate/ARTIFACT-MANIFEST.json -Raw -Encoding utf8 | ConvertFrom-Json
+          python scripts/validation/smoke_v7_public_https.py --engine "$env:WANGUAN_TEST_RUNTIME/app/resources/WanguanEngine.exe" --source $manifest.source_commit --repository $env:GITHUB_REPOSITORY --report artifacts/candidate-native-regression/public-https.json
+          if ($LASTEXITCODE -ne 0) { throw 'Actual public HTTPS download failed.' }
+      - name: Verify 30 minutes of populated Core and real transfers
+        if: ${{ !cancelled() && steps.receive.outcome == 'success' && inputs.extended }}
+        shell: pwsh
+        run: |
+          python scripts/validation/soak_native_downloads.py --engine "$env:WANGUAN_TEST_RUNTIME/app/resources/WanguanEngine.exe" --seconds 1800 --report artifacts/candidate-native-regression/sustained-downloads.json
+          if ($LASTEXITCODE -ne 0) { throw 'Sustained populated Core acceptance failed.' }
+      - name: Upload native acceptance evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Wanguan-v7-native-acceptance-${{ github.sha }}
+          path: |
+            artifacts/candidate-native-regression/*.json
+            artifacts/candidate-native-regression/*.png
+            artifacts/candidate-native-regression/*.log
+            .tool-cache/test-tmp/native-acceptance-*/presenter.log
+            .tool-cache/test-tmp/native-acceptance-*/core.log
+            .tool-cache/test-tmp/native-frame-benchmark-*/renderer.log
+          if-no-files-found: error
+          retention-days: 14
+          include-hidden-files: true
+      - name: Stop isolated application processes
+        if: always()
+        shell: pwsh
+        run: |
+          if ($env:WANGUAN_TEST_RUNTIME) {
+            Get-CimInstance Win32_Process | Where-Object { $_.ExecutablePath -and $_.ExecutablePath.StartsWith($env:WANGUAN_TEST_RUNTIME, [StringComparison]::OrdinalIgnoreCase) } | ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+          }

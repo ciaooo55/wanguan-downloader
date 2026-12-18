@@ -1,0 +1,65 @@
+# Secrets and local overrides
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.coverage
+htmlcov/
+.venv/
+venv/
+
+# Frontend
+node_modules/
+/scripts/validation/probe/*.class
+/target/
+native_shell/target/
+native_shell/site-cache/
+native_ui/target/
+extension/node_modules/
+extension/.wxt/
+extension/.output/
+
+# Build and packaging output
+bin/
+!native_shell/src/bin/
+!native_shell/src/bin/*.rs
+!native_clients/src/bin/
+!native_clients/src/bin/*.rs
+/build/
+/release/
+tools/
+.tool-cache/
+# Generated packages and active validation output; source contracts live in config/.
+/artifacts/
+
+# Runtime state
+downloads/
+/site-cache/
+data.db
+data.db-shm
+data.db-wal
+.webview/
+.webview-*/
+*.log
+
+# Local worktrees and editors
+# Local assistant state and delivery files are not product source.
+/.workbuddy-ai/
+/.pi/
+/.workbuddy/
+/outputs/
+.worktrees/
+docs/superpowers/
+.idea/
+.vscode/
+*.swp
+Thumbs.db
+.DS_Store
+
+
+# Per-install runtime config (holds the local IPC token)
+config.json

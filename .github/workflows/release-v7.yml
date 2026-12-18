@@ -1,0 +1,337 @@
+name: Wanguan Downloader Formal Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: Publish the verified draft as Latest after digest verification
+        required: true
+        type: boolean
+        default: false
+      edge_binary:
+        description: Optional absolute Edge path on the hosted release runner
+        required: false
+        type: string
+        default: ''
+      firefox_binary:
+        description: Optional absolute Firefox path on the hosted release runner
+        required: false
+        type: string
+        default: ''
+
+concurrency:
+  group: v7-formal-release
+  cancel-in-progress: false
+
+permissions:
+  actions: read
+  contents: write
+
+jobs:
+  release:
+    name: Verify and stage unsigned v7 release
+    runs-on: windows-latest
+    timeout-minutes: 180
+    environment: v7-release
+    env:
+      WANGUAN_TVBOX_EXPECTED_HOST: ${{ vars.WANGUAN_TVBOX_EXPECTED_HOST }}
+      WANGUAN_EDGE_BINARY: ${{ inputs.edge_binary }}
+      WANGUAN_FIREFOX_BINARY: ${{ inputs.firefox_binary }}
+      GH_TOKEN: ${{ github.token }}
+      PYTHONUTF8: '1'
+      WANGUAN_VM_ACCEPTANCE: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+      - name: Refuse non-main or stale release source
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:GITHUB_EVENT_NAME -ne 'workflow_dispatch') { throw 'Formal release requires workflow_dispatch.' }
+          if ($env:GITHUB_REF -ne 'refs/heads/main') { throw "Formal release must be dispatched from main, got $env:GITHUB_REF" }
+          if (git status --porcelain) { throw 'Local release source must be clean.' }
+          $head = (git rev-parse HEAD).Trim()
+          $remoteMain = (git ls-remote origin refs/heads/main).Split("`t")[0].Trim()
+          if ($head -ne $env:GITHUB_SHA -or $head -ne $remoteMain) { throw "Release source identity mismatch: HEAD=$head dispatch=$env:GITHUB_SHA main=$remoteMain" }
+          $feature = Get-Content 'config\release\feature-parity.json' -Raw -Encoding UTF8 | ConvertFrom-Json
+          $version = [string]$feature.product_version
+          if ($version -notmatch '^\d+\.\d+\.\d+$') { throw "Invalid product version: $version" }
+          $tag = "v$version"
+          $existingTag = ((git ls-remote --tags origin "refs/tags/$tag") -join '').Trim()
+          $releaseMode = 'fresh'
+          if ($existingTag) {
+            git fetch --force origin "refs/tags/${tag}:refs/tags/$tag"
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            $tagType = (git cat-file -t "refs/tags/$tag").Trim()
+            if ($tagType -ne 'tag') { throw "Existing release tag is not annotated: $tag" }
+            $tagCommit = (git rev-parse "refs/tags/$tag^{}").Trim()
+            if ($tagCommit -ne $head) { throw "Existing release tag points at another commit: tag=$tagCommit HEAD=$head" }
+
+            # The tag endpoint only finds published releases; the authenticated
+            # release inventory also includes drafts that can be resumed.
+            $pages = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Could not query release inventory.' }
+            $release = @($pages | ForEach-Object { $_ } | Where-Object { $_.tag_name -eq $tag })
+            if ($release.Count -gt 1) { throw "Multiple releases found for $tag" }
+            if ($release.Count -eq 1) {
+              if (-not [bool]$release[0].draft) { throw "Release already exists and is not a draft: $tag" }
+              $releaseMode = 'draft'
+            } else {
+              $releaseMode = 'tag-only'
+            }
+          }
+          "WANGUAN_RELEASE_MODE=$releaseMode" >> $env:GITHUB_ENV
+          "WANGUAN_VERSION=$version" >> $env:GITHUB_ENV
+          "WANGUAN_TAG=$tag" >> $env:GITHUB_ENV
+          $cacheRoot = Join-Path (Get-Location).Path '.tool-cache\build-cache'
+          "WANGUAN_BUILD_CACHE=$cacheRoot" >> $env:GITHUB_ENV
+
+      - name: Require successful exact-SHA source, candidate and security workflows
+        shell: pwsh
+        env:
+          WANGUAN_ACTIONS_TOKEN: ${{ github.token }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          & .\scripts\release\assert-v7-exact-main-workflows.ps1
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Prepare isolated Windows release runner
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if (-not $IsWindows -or $env:PROCESSOR_ARCHITECTURE -notmatch 'AMD64') { throw 'Formal v7 release requires Windows x64.' }
+          if ($env:RUNNER_ENVIRONMENT -ne 'github-hosted') { throw 'Release validation must not use a personal desktop.' }
+          Get-Command git.exe, python.exe, gh.exe -ErrorAction Stop | Out-Null
+          python.exe -m pip install --disable-pip-version-check psutil==7.2.2 PyYAML selenium websocket-client
+          python.exe -c "import yaml"
+          if ($LASTEXITCODE -ne 0) { throw 'Release runner Python must provide PyYAML for deterministic SBOM generation.' }
+
+      - name: Set up Rust 1.98.1
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: '1.98.1'
+
+      - name: Set up Node 24.20.0
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: '24.20.0'
+
+      - name: Enable pinned pnpm
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $pnpmRoot = Join-Path $env:WANGUAN_BUILD_CACHE 'pnpm-cli'
+          $env:npm_config_cache = Join-Path $env:WANGUAN_BUILD_CACHE 'npm-cache'
+          npm.cmd install --prefix $pnpmRoot --ignore-scripts --no-audit --no-fund pnpm@11.7.0
+          $pnpmBin = Join-Path $pnpmRoot 'node_modules\.bin'
+          $env:PATH = "$pnpmBin;$env:PATH"
+          $pnpmBin >> $env:GITHUB_PATH
+          if ((pnpm --version).Trim() -ne '11.7.0') { throw 'pnpm 11.7.0 activation failed.' }
+
+      - name: Bootstrap pinned FFmpeg
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $output = @(& powershell.exe -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\scripts\build\bootstrap-v7-media-tools.ps1)
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $mediaDir = @($output | Where-Object { -not [String]::IsNullOrWhiteSpace($_) }) | Select-Object -Last 1
+          if ([String]::IsNullOrWhiteSpace($mediaDir) -or -not (Test-Path -LiteralPath $mediaDir -PathType Container)) { throw 'FFmpeg bootstrap did not return a valid media directory.' }
+          "WANGUAN_FFMPEG_DIR=$mediaDir" >> $env:GITHUB_ENV
+          "WANGUAN_PYTHON=$((Get-Command python.exe -ErrorAction Stop).Source)" >> $env:GITHUB_ENV
+
+      - name: Receive frozen candidate and isolated EXE lifecycle evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $output = @(& .\scripts\release\receive-v7-candidate.ps1 -Repository $env:GITHUB_REPOSITORY)
+          $receipt = $output[-1] | ConvertFrom-Json
+          "WANGUAN_CANDIDATE_MANIFEST=$($receipt.candidate_manifest)" >> $env:GITHUB_ENV
+          "WANGUAN_EXE_EVIDENCE=$($receipt.exe_evidence)" >> $env:GITHUB_ENV
+          "WANGUAN_BROWSER_EVIDENCE=$($receipt.browser_evidence)" >> $env:GITHUB_ENV
+          "WANGUAN_NATIVE_EVIDENCE=$($receipt.native_evidence)" >> $env:GITHUB_ENV
+
+      - name: Run browser, performance, browser media-push, installer and rollback gates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\release\invoke-v7-release-gates.ps1 -CandidateManifestPath $env:WANGUAN_CANDIDATE_MANIFEST -ExeEvidenceRoot $env:WANGUAN_EXE_EVIDENCE -BrowserEvidenceRoot $env:WANGUAN_BROWSER_EVIDENCE -NativeEvidenceRoot $env:WANGUAN_NATIVE_EVIDENCE
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Reconfirm frozen main before formal package
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $head = (git rev-parse HEAD).Trim()
+          $remoteMain = (git ls-remote origin refs/heads/main).Split("`t")[0].Trim()
+          if ($head -ne $env:GITHUB_SHA -or $head -ne $remoteMain) { throw "Source changed while release gates were running: HEAD=$head dispatch=$env:GITHUB_SHA main=$remoteMain" }
+
+      - name: Build formal package from the same evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $env:WANGUAN_PNPM = (Get-Command pnpm.cmd -ErrorAction Stop).Source
+          & .\scripts\build-v7.ps1 -Task package -CandidateManifestPath $env:WANGUAN_CANDIDATE_MANIFEST
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Require formal executables to match tested candidate components
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $candidate = Get-Content $env:WANGUAN_CANDIDATE_MANIFEST -Raw -Encoding utf8 | ConvertFrom-Json
+          $formal = Get-Content artifacts/v7-productization/package/ARTIFACT-MANIFEST.json -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($formal.source_commit -ne $candidate.source_commit -or $formal.source_tree -ne $candidate.source_tree) { throw 'Formal source differs from tested candidate.' }
+          foreach ($entry in $candidate.components.PSObject.Properties) {
+            if ($formal.components.($entry.Name) -ne $entry.Value) { throw "Formal executable differs from tested candidate: $($entry.Name)" }
+          }
+          foreach ($browser in @('Chromium', 'Firefox')) {
+            if ($formal.extensions.$browser.sha256 -ne $candidate.extensions.$browser.sha256) { throw "Formal extension differs from tested candidate: $browser" }
+          }
+
+      - name: Verify formal EXE installation, shortcut and browser startup
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          & ./scripts/validation/verify-v7-exe-startup.ps1 -CandidateManifestPath artifacts/v7-productization/package/ARTIFACT-MANIFEST.json -CheckBrowserLaunch
+          if ($LASTEXITCODE -ne 0) { throw 'Formal EXE installation or desktop startup failed.' }
+          $startup = 'artifacts/v7-productization/exe-startup'
+          $evidence = 'artifacts/v7-productization/release-evidence/formal-exe-startup'
+          New-Item -ItemType Directory -Path $evidence | Out-Null
+          Copy-Item -LiteralPath "$startup/result.json" -Destination $evidence
+          foreach ($scenario in @('fresh-default', 'fresh-custom', 'legacy-custom-path', 'unsupported-schema')) {
+            Copy-Item -LiteralPath "$startup/$scenario/window.json" -Destination "$evidence/$scenario.json"
+          }
+
+      - name: Build Firefox store source bundle
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          pnpm --dir extension install --frozen-lockfile
+          pnpm --dir extension run zip:firefox-store
+          $source = Get-ChildItem -LiteralPath 'extension\.output' -File -Recurse -Filter '*.zip' |
+            Where-Object { $_.Name -match '(?i)sources' } |
+            Sort-Object LastWriteTimeUtc -Descending |
+            Select-Object -First 1
+          if (-not $source) { throw 'Firefox store source ZIP was not produced.' }
+          "WANGUAN_FIREFOX_SOURCES=$($source.FullName)" >> $env:GITHUB_ENV
+
+      - name: Stage release assets and checksums
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & .\scripts\release\stage-v7-release.ps1 -FirefoxSources $env:WANGUAN_FIREFOX_SOURCES
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload verified release staging artifact
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Wanguan-${{ env.WANGUAN_VERSION }}-formal-${{ github.sha }}
+          path: 'artifacts/v7-productization/release-staging/**'
+          if-no-files-found: error
+          retention-days: 30
+          compression-level: 0
+
+      - name: Create or resume annotated tag and draft GitHub Release
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          $head = (git rev-parse HEAD).Trim()
+          $remoteMain = (git ls-remote origin refs/heads/main).Split("`t")[0].Trim()
+          if ($head -ne $env:GITHUB_SHA -or $head -ne $remoteMain) { throw 'Source changed before tag creation; refusing stale release.' }
+          if ($env:WANGUAN_RELEASE_MODE -eq 'fresh') {
+            git -c 'user.name=github-actions[bot]' -c 'user.email=41898282+github-actions[bot]@users.noreply.github.com' tag -a $env:WANGUAN_TAG -m "Wanguan Downloader $env:WANGUAN_VERSION" $head
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            # actions/checkout already configures the authenticated Git header.
+            git push origin $env:WANGUAN_TAG
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } elseif ($env:WANGUAN_RELEASE_MODE -notin @('tag-only', 'draft')) {
+            throw "Unknown release resume mode: $env:WANGUAN_RELEASE_MODE"
+          }
+
+          $stage = (Resolve-Path 'artifacts\v7-productization\release-staging').Path
+          $assetFiles = @(Get-ChildItem -LiteralPath $stage -File)
+          $assets = @($assetFiles | Select-Object -ExpandProperty FullName)
+          $expectedNames = @($assetFiles | Select-Object -ExpandProperty Name)
+          $notes = Join-Path $stage "README-$env:WANGUAN_VERSION.txt"
+
+          if ($env:WANGUAN_RELEASE_MODE -eq 'draft') {
+            $pages = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+            if ($LASTEXITCODE -ne 0) { throw 'Could not query release inventory.' }
+            $release = @($pages | ForEach-Object { $_ } | Where-Object { $_.tag_name -eq $env:WANGUAN_TAG })
+            if ($release.Count -ne 1 -or -not $release[0].draft) { throw 'Existing release stopped being a draft before resume.' }
+            foreach ($existingAsset in @($release[0].assets)) {
+              if ($existingAsset.name -notin $expectedNames) { throw "Draft release contains an unexpected asset: $($existingAsset.name)" }
+            }
+            gh release edit $env:WANGUAN_TAG --repo $env:GITHUB_REPOSITORY --title "Wanguan Downloader $env:WANGUAN_VERSION" --notes-file $notes --draft
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+            gh release upload $env:WANGUAN_TAG @assets --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          } else {
+            gh release create $env:WANGUAN_TAG @assets --repo $env:GITHUB_REPOSITORY --title "Wanguan Downloader $env:WANGUAN_VERSION" --notes-file $notes --draft --verify-tag
+            if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          }
+
+      - name: Verify uploaded GitHub asset size and SHA-256 digest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $pages = gh api --paginate --slurp "repos/$env:GITHUB_REPOSITORY/releases?per_page=100" | ConvertFrom-Json
+          if ($LASTEXITCODE -ne 0) { throw 'Could not query release inventory.' }
+          $release = @($pages | ForEach-Object { $_ } | Where-Object { $_.tag_name -eq $env:WANGUAN_TAG })
+          if ($release.Count -ne 1 -or -not $release[0].draft) { throw 'Release must remain draft until all uploaded digests are verified.' }
+          $stage = (Resolve-Path 'artifacts\v7-productization\release-staging').Path
+          foreach ($file in Get-ChildItem -LiteralPath $stage -File) {
+            $asset = @($release[0].assets | Where-Object { $_.name -eq $file.Name })
+            if ($asset.Count -ne 1) { throw "Uploaded release asset missing or duplicated: $($file.Name)" }
+            $sha = (Get-FileHash -LiteralPath $file.FullName -Algorithm SHA256).Hash.ToLowerInvariant()
+            if ([int64]$asset[0].size -ne [int64]$file.Length) { throw "Release asset size mismatch: $($file.Name)" }
+            if ([string]$asset[0].digest -ne "sha256:$sha") { throw "Release asset digest mismatch: $($file.Name)" }
+          }
+          if (@($release[0].assets).Count -ne @(Get-ChildItem -LiteralPath $stage -File).Count) { throw 'Draft release contains an unexpected asset count.' }
+
+      - name: Publish verified release as Latest
+        if: ${{ inputs.publish }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          gh release edit $env:WANGUAN_TAG --repo $env:GITHUB_REPOSITORY --draft=false --latest
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Preserve formal validation diagnostics
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Wanguan-v7-formal-validation-${{ github.sha }}
+          path: |
+            artifacts/v7-productization/release-evidence.json
+            artifacts/v7-productization/release-evidence/**
+            artifacts/v7-productization/exe-startup/**
+            !artifacts/v7-productization/exe-startup/fresh-default/*/extension/**
+            !artifacts/v7-productization/exe-startup/fresh-default/*/profile/**
+          if-no-files-found: warn
+          retention-days: 14
+
+      - name: Stop release-owned processes
+        if: always()
+        shell: pwsh
+        run: |
+          $dir = Join-Path (Get-Location).Path 'artifacts\v7-productization\performance\candidate-runtime\Wanguan'
+          if (Test-Path -LiteralPath $dir -PathType Container) {
+            try {
+              & .\scripts\install\shutdown-running.ps1 -InstallDir $dir -IncludeNativeHost
+            } catch {
+              Write-Warning "Failed to stop release-owned processes under $($dir): $($_.Exception.Message)"
+            }
+          }
+          exit 0

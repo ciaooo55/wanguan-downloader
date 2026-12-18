@@ -1,0 +1,1121 @@
+import { TaskInspector } from "task_inspector.slint";
+import { TaskRowContent, TaskRow, TaskColumn } from "task_row.slint";
+export { TaskRow, TaskColumn } from "task_row.slint";
+import { ListView } from "std-widgets.slint";
+import { Tokens, HotCheckBox, AppButton, HotScrollView, ScrollCue, SegmentBlock, SegmentMapBar, Panel, FocusRing, PressSurface, FadePanel } from "theme.slint";
+import { WorkbenchIcon, NavigationItem, SearchField } from "workbench_components.slint";
+
+
+
+export struct NavigationRow { id: string, label: string, count: int, active: bool, icon: string, group: string, heading: string }
+export struct TaskMenuRow { label: string, action: string, icon: string, enabled: bool, divider: bool }
+
+// 底部连接胶囊（图标 + 已连接/上限），不抢眼；空闲时淡化。
+// 紧凑侧栏只留图标（数字在提示里）。数字变化时宽度弹性过渡、数字轻闪一下（reduce-motion 时都不做）。
+component ConnectionPill inherits Rectangle {
+    in property <string> count;
+    in property <bool> idle;
+    in property <bool> icon-only;
+    // 窄侧栏不显示总速度文字，放进提示里。
+    in property <string> speed;
+    private property <bool> flash: false;
+    changed count => {
+        if !Tokens.reduce-motion {
+            self.flash = true;
+            settle.running = true;
+        }
+    }
+    height: 20px;
+    width: root.icon-only ? 28px : pill-row.preferred-width;
+    animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+    border-radius: self.height / 2;
+    background: Tokens.accent-soft;
+    opacity: root.idle ? 0.6 : 1;
+    animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    accessible-role: text;
+    accessible-label: "连接 " + root.count;
+    Tooltip { text: root.icon-only ? @markdown("总速度 \{root.speed} · 已建立连接 / 上限 \{root.count}") : @markdown("已建立连接 / 连接上限（运行中任务合计）：\{root.count}"); }
+    settle := Timer { interval: 140ms; running: false; triggered => { root.flash = false; self.running = false; } }
+    pill-row := HorizontalLayout {
+        padding-left: root.icon-only ? 8px : 6px; padding-right: root.icon-only ? 8px : 7px; spacing: 3px;
+        WorkbenchIcon { name: "connections"; ink: root.idle ? Tokens.muted : Tokens.accent; width: 12px; height: 12px; y: (parent.height - self.height) / 2; }
+        Text {
+            text: root.count; visible: !root.icon-only; width: root.icon-only ? 0px : self.preferred-width;
+            color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center;
+            opacity: root.flash ? 0.35 : 1;
+            animate opacity { duration: root.flash ? 90ms : Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        }
+    }
+}
+
+// 菜单分组分隔线（macOS 菜单只用分隔线分组，不加分组标题）。
+component MenuDivider inherits Rectangle {
+    height: 9px;
+    Rectangle { x: 8px; y: 4px; height: 1px; width: parent.width - 16px; background: Tokens.line; }
+}
+
+component BoxSelectionHandle inherits TouchArea {
+    callback begin(length, length, bool);
+    callback update(length, length);
+    callback end();
+    pointer-event(event) => {
+        if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+            root.begin(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, event.modifiers.control);
+        }
+        if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.end(); }
+    }
+    moved => {
+        if self.pressed { root.update(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+    }
+}
+
+component HeaderCell inherits Rectangle {
+    in property <string> label;
+    in property <bool> sortable: true;
+    in property <string> sort-direction: "";
+    in property <length> label-x: 16px;
+    in property <length> hit-x: 0px;
+    callback clicked;
+    height: 34px;
+    if !root.sortable: Text {
+        x: root.label-x; width: max(0px, parent.width - root.label-x - 6px);
+        height: parent.height; text: root.label; color: Tokens.muted;
+        font-size: Tokens.text-caption; font-weight: 600;
+        overflow: elide; vertical-alignment: center;
+    }
+    if root.sortable: control := FocusScope {
+        x: root.hit-x; width: max(0px, root.width - root.hit-x); height: root.height;
+        private property <bool> focus-visible: false;
+        accessible-role: button;
+        accessible-label: root.label + (root.sort-direction == "desc" ? "，降序" : root.sort-direction == "asc" ? "，升序" : "");
+        accessible-action-default => { control.focus(); root.clicked(); }
+        focus-gained(reason) => { self.focus-visible = reason == FocusReason.tab-navigation; }
+        focus-lost(reason) => { self.focus-visible = false; }
+        key-pressed(event) => {
+            if event.text == Key.Return || event.text == " " { root.clicked(); return accept; }
+            return reject;
+        }
+        PressSurface {
+            pressed: touch.pressed;
+            radius: Tokens.small-radius;
+            fill: touch.pressed ? Tokens.control-pressed : touch.has-hover ? Tokens.control-hover : transparent;
+        }
+        FocusRing { x: 2px; y: 2px; width: max(0px, parent.width - 4px); height: parent.height - 4px; shown: control.focus-visible && control.has-focus; }
+        HorizontalLayout {
+            x: root.label-x - root.hit-x;
+            width: max(0px, parent.width - self.x - 6px); height: parent.height;
+            spacing: 4px; alignment: start;
+            Text {
+                text: root.label; color: root.sort-direction != "" || touch.has-hover ? Tokens.ink : Tokens.muted;
+                font-size: Tokens.text-caption; font-weight: 600;
+                vertical-alignment: center; overflow: elide;
+                animate color { duration: Tokens.motion-fast; }
+            }
+            if root.sort-direction != "": WorkbenchIcon {
+                name: root.sort-direction == "desc" ? "chevron-down" : "chevron-up";
+                ink: Tokens.accent; width: 13px; height: 13px;
+                y: (parent.height - self.height) / 2;
+            }
+        }
+        touch := TouchArea {
+            mouse-cursor: pointer;
+            clicked => { control.focus(); root.clicked(); }
+        }
+    }
+}
+
+
+
+export component WorkbenchWindow inherits Window {
+    in property <string> product-version;
+    title: "Wanguan Downloader " + root.product-version;
+    icon: @image-url("../../assets/app-icon.png");
+    default-font-family: Tokens.type-face;
+    default-font-size: Tokens.text-body;
+    background: Tokens.canvas;
+    preferred-width: 1400px;
+    preferred-height: 820px;
+    min-width: 560px;
+    min-height: 360px;
+    in property <[TaskRow]> tasks;
+    in-out property <length> viewport-width: 1400px;
+    in-out property <length> viewport-height: 820px;
+    changed width => {
+        if (self.width > 0px && self.width != root.viewport-width) {
+            root.viewport-width = self.width;
+            root.viewport-resized(self.width / 1px);
+        }
+    }
+    changed height => {
+        if (self.height > 0px && self.height != root.viewport-height) {
+            root.viewport-height = self.height;
+        }
+    }
+    in property <[NavigationRow]> navigation;
+    in property <[TaskMenuRow]> task-menu;
+    in property <[TaskColumn]> columns;
+    private property <bool> compact-columns: root.columns.length > 1 && root.columns[1].width < 140;
+    in property <bool> engine-online: true;
+    in property <string> connection: "正在连接下载引擎…";
+    in property <string> browser-status: "浏览器未连接";
+    in property <bool> speed-limit-enabled: false;
+    in property <int> speed-limit-kib: 0;
+    in property <string> speed-limit-label: "全局限速：关";
+    in property <string> telemetry-speed: "0 B/s";
+    // 底部连接胶囊：运行中任务已建立的连接数 / 这些任务的连接上限之和；没有任务运行时淡化显示 0/默认并发数。
+    in property <string> connection-count: "0/12";
+    in property <bool> connections-idle: true;
+    in-out property <bool> power-action-pending: false;
+    in property <string> notice;
+    in property <string> notice-tone: "info";
+    in property <bool> notice-show-all;
+    callback dismiss-notice();
+    in property <string> heading: "全部任务";
+    in property <int> selected-count;
+    in-out property <bool> all-selected: false;
+    in property <string> sort-column: "queue";
+    in property <bool> sort-descending: false;
+    in-out property <bool> file-drop-hover: false;
+    in property <int> task-count;
+    in property <int> visible-count;
+    // 选中任务能否开始/暂停（批量条）；全部任务能否开始/暂停（「⋯」菜单）。
+    in property <bool> can-start;
+    in property <bool> can-pause;
+    in property <bool> can-start-all;
+    in property <bool> can-pause-all;
+    in property <bool> can-delete;
+    in property <bool> can-clear-completed: false;
+    out property <bool> compact-sidebar: viewport-width < 800px;
+    out property <length> sidebar-width: compact-sidebar ? 64px : 200px;
+    out property <length> content-inset: root.show-tool-shortcuts ? 8px : viewport-width < 900px ? 12px : 16px;
+    // 表格可用宽度（列宽由 Rust table_layout 按它计算，两边只此一份）：减去侧栏、1px 分隔线、两侧内边距、
+    // 停靠的检视抽屉（含 12px 间距）和 18px 行内缩/滚动条余量。
+    out property <length> table-viewport: viewport-width - sidebar-width - 1px - content-inset * 2 - (inspector-docked ? inspector-width + 12px : 0px) - 18px;
+    out property <bool> compact-task-rows: table-viewport < 820px;
+    // 浮动批量条/通知占住卡片底部的高度：列表在最后一行下面留出同样的空白，最后一行能滚到它们上方。
+    private property <length> floating-inset: (root.selected-count > 0 ? 52px : 0px) + (root.notice != "" ? 48px : 0px);
+    out property <length> row-height: compact-task-rows ? 76px : 60px;
+    out property <bool> box-selecting: false;
+    out property <length> task-scroll-y: 0px;
+    public function reveal-task(index: int) {
+        root.task-scroll-y = Math.clamp(root.task-scroll-y,
+            0px - index * root.row-height,
+            max(root.row-height, task-card.height - task-header.height - root.floating-inset) - (index + 1) * root.row-height);
+    }
+    private property <int> drag-source-index: -1;
+    private property <int> drag-target-index: -1;
+    in-out property <bool> queues-expanded: true;
+    in-out property <bool> categories-expanded: true;
+    in-out property <string> query;
+    in-out property <bool> tools-open: false;
+    in-out property <bool> context-open: false;
+    in-out property <length> context-x;
+    in-out property <length> context-y;
+    private property <length> tools-x;
+    private property <length> tools-y;
+    in-out property <bool> inspector-open: false;
+    out property <bool> inspector-docked: root.inspector-open && root.viewport-width >= 900px;
+    private property <length> titlebar-height: root.show-tool-shortcuts ? 40px : 56px;
+    private property <bool> show-tool-shortcuts: root.viewport-width >= 1100px && root.viewport-height >= 500px;
+    out property <length> command-height: root.titlebar-height + (root.show-tool-shortcuts ? 24px : 0px);
+    out property <length> inspector-width: root.inspector-docked ? 316px : 0px;
+    callback inspector-opened();
+    in property <string> inspector-title;
+    in property <string> inspector-kind: "file";
+    in property <string> inspector-status;
+    in property <string> inspector-status-code;
+    in property <string> inspector-transfer;
+    in property <string> inspector-connections;
+    in property <string> inspector-mirrors;
+    in property <string> inspector-checksum;
+    in property <string> inspector-checksum-tone;
+    in property <string> inspector-diagnostic;
+    in property <string> inspector-diagnostic-hint;
+    in property <string> inspector-logs;
+    in property <string> inspector-speed-stats;
+    in property <float> inspector-progress;
+    in property <bool> inspector-progress-known;
+    in property <[SegmentBlock]> inspector-segments;
+    in property <[float]> inspector-speed-history;
+    in property <bool> inspector-can-open-folder;
+    forward-focus: keyboard;
+    callback action(string);
+    callback select-row(string, bool, bool);
+    callback begin-box-selection(bool);
+    callback box-select(int, int);
+    callback end-box-selection();
+    callback filter(string);
+    callback sort(string);
+    callback place-row(string, string);
+    callback viewport-resized(float);
+    callback query-edited(string);
+    callback key-command(string, bool, bool);
+    callback request-close;
+    callback files-dropped([string]);
+    callback response-json(string);
+
+    keyboard := FocusScope {
+        width: parent.width; height: parent.height;
+        key-pressed(event) => {
+            if root.context-open || root.tools-open {
+                if event.text == Key.Escape {
+                    root.context-open = false;
+                    root.tools-open = false;
+                    keyboard.focus();
+                }
+                if event.text == Key.Tab || event.text == Key.Backtab { return reject; }
+                return accept;
+            }
+            if (event.text == Key.Escape && search.has-focus) {
+                if (root.query != "") { root.query = ""; root.query-edited(""); }
+                keyboard.focus();
+                return accept;
+            }
+            if (event.modifiers.control && (event.text == "a" || event.text == "A") && !search.has-focus) { root.key-command("select_all", true, false); return accept; }
+            if (event.text == Key.Escape) { root.box-selecting = false; root.context-open = false; root.tools-open = false; root.key-command("clear_selection", false, false); return accept; }
+            if (event.text == Key.Delete && !search.has-focus) { root.action("delete"); return accept; }
+            if (event.text == Key.Return && !search.has-focus) { root.action("details"); return accept; }
+            if (event.text == Key.UpArrow && !search.has-focus) { root.key-command("up", event.modifiers.control, event.modifiers.shift); return accept; }
+            if (event.text == Key.DownArrow && !search.has-focus) { root.key-command("down", event.modifiers.control, event.modifiers.shift); return accept; }
+            if (event.modifiers.control && (event.text == "n" || event.text == "N")) { root.action("new"); return accept; }
+            if (event.modifiers.control && (event.text == "v" || event.text == "V") && !search.has-focus) { root.action("paste"); return accept; }
+            if (event.modifiers.control && (event.text == "c" || event.text == "C") && !search.has-focus) { root.action("task:copy_file"); return accept; }
+            if (event.modifiers.control && (event.text == "f" || event.text == "F")) { search.focus(); return accept; }
+            if (event.modifiers.control && event.text == ",") { root.action("settings"); return accept; }
+            if (event.modifiers.alt && (event.text == "i" || event.text == "I")) {
+                root.inspector-open = !root.inspector-open;
+                if (root.inspector-open) { root.inspector-opened(); }
+                root.viewport-resized(root.viewport-width / 1px);
+                return accept;
+            }
+            if (event.text == " " && !search.has-focus && root.selected-count > 0) { root.key-command("toggle_pause", false, false); return accept; }
+            return reject;
+        }
+
+        VerticalLayout {
+            min-width: 0px;
+            spacing: 0px;
+            HorizontalLayout {
+                spacing: 0px;
+                vertical-stretch: 1;
+
+                // 导航与下载服务状态。
+                Rectangle {
+                    width: root.sidebar-width;
+                    background: Tokens.rail;
+                    animate width { duration: Tokens.motion; easing: ease-out; }
+                    VerticalLayout {
+                        spacing: 0px;
+                        HorizontalLayout {
+                            height: 56px; spacing: 8px;
+                            padding-left: root.compact-sidebar ? 0px : 14px;
+                            alignment: root.compact-sidebar ? center : start;
+                            Image { source: @image-url("../../assets/app-icon.png"); width: 32px; height: 32px; y: (parent.height - self.height) / 2; }
+                            if !root.compact-sidebar: Text {
+                                text: "Wanguan Downloader"; font-family: "Segoe UI"; font-size: 13px; font-weight: 700;
+                                color: Tokens.ink; vertical-alignment: center;
+                            }
+                        }
+                        // 导航分组列表
+                        VerticalLayout {
+                            // 紧凑侧栏右侧给滚动条留出 12px，滚动条不压在选中项上。
+                            padding-left: root.compact-sidebar ? 5px : 7px; padding-right: root.compact-sidebar ? 0px : 2px; padding-top: 2px; padding-bottom: 10px; spacing: 8px;
+                            vertical-stretch: 1;
+                            nav-scroll := HotScrollView {
+                                vertical-stretch: 1;
+                                horizontal-scrollbar-policy: always-off;
+                                viewport-width: self.visible-width;
+                                viewport-height: nav-list.preferred-height;
+                                nav-list := VerticalLayout {
+                                    width: parent.visible-width;
+                                    alignment: start;
+                                    spacing: 2px; padding-right: root.compact-sidebar ? 12px : 8px;
+                                    // 给 3px 外扩的焦点环留位置，避免被滚动区裁掉。
+                                    padding-left: 3px; padding-top: 3px; padding-bottom: 3px;
+                                    for entry in root.navigation: VerticalLayout {
+                                        spacing: 2px;
+                                        if entry.heading != "" && !root.compact-sidebar: HorizontalLayout {
+                                            height: entry.group == "status" ? 26px : root.viewport-height < 680px ? 32px : 38px; spacing: 2px;
+                                            padding-left: 10px; padding-top: entry.group == "status" ? 0px : 6px;
+                                            Text { text: entry.heading; color: Tokens.faint; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                                            if entry.group != "status": AppButton { subtle: true;
+                                                label: entry.group == "queues" ? "展开或收起队列" : "展开或收起分类";
+                                                y: (parent.height - self.height) / 2;
+                                                icon: (entry.group == "queues" ? root.queues-expanded : root.categories-expanded) ? "chevron-up" : "chevron-down";
+                                                icon-only: true; width: 24px; height: 24px;
+                                                clicked => { if entry.group == "queues" { root.queues-expanded = !root.queues-expanded; } else { root.categories-expanded = !root.categories-expanded; } }
+                                            }
+                                        }
+                                        if entry.heading != "" && root.compact-sidebar && entry.group != "status": Rectangle { height: 9px; Rectangle { y: 4px; height: 1px; width: parent.width - 12px; background: Tokens.line; } }
+                                        if root.compact-sidebar || entry.group == "status" || (entry.group == "queues" && root.queues-expanded) || (entry.group == "categories" && root.categories-expanded): NavigationItem {
+                                            height: root.compact-sidebar ? 32px : root.viewport-height < 680px ? 30px : 34px;
+                                            label: entry.label; icon: entry.icon; count: entry.count; active: entry.active; compact: root.compact-sidebar;
+                                            clicked => { root.filter(entry.id); }
+                                        }
+                                    }
+                                }
+                            }
+
+                            // 底部状态：总速度、连接胶囊、全局限速开关（队列管理在「⋯」菜单）。
+                            if !root.compact-sidebar: VerticalLayout {
+                                vertical-stretch: 0;
+                                padding-left: 9px; padding-right: 12px; padding-bottom: 4px; spacing: 6px;
+                                Rectangle { height: 1px; background: Tokens.line; }
+                                if root.viewport-height >= 640px: Text { text: "下载速度"; color: Tokens.faint; font-size: Tokens.text-caption; }
+                                // 总速度和连接胶囊放得下就并排，放不下（速度或连接数很长）就让胶囊换到下一行，两者都不截断。
+                                speed-line := Rectangle {
+                                    private property <bool> side-by-side: speed-text.preferred-width + 6px + pill.width <= self.width;
+                                    height: self.side-by-side ? 20px : 46px;
+                                    speed-text := Text {
+                                        x: 0px; y: 0px; height: 20px; width: speed-line.side-by-side ? speed-line.width - pill.width - 6px : speed-line.width;
+                                        text: root.telemetry-speed; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; overflow: elide; vertical-alignment: center;
+                                        accessible-role: text; accessible-label: "总速度 " + root.telemetry-speed;
+                                    }
+                                    pill := ConnectionPill {
+                                        x: speed-line.side-by-side ? speed-line.width - self.width : 0px;
+                                        y: speed-line.side-by-side ? 0px : 24px;
+                                        count: root.connection-count; idle: root.connections-idle; speed: root.telemetry-speed;
+                                    }
+                                }
+                                AppButton {
+                                    subtle: true;
+                                    label: root.speed-limit-label; icon: "bolt";
+                                    checked: root.speed-limit-enabled && root.speed-limit-kib > 0;
+                                    hint: self.checked ? "点击关闭全局限速" : "点击开启全局限速（数值在设置中调整）";
+                                    clicked => { root.action("toggle_speed_limit"); }
+                                }
+                                HorizontalLayout {
+                                    spacing: 6px;
+                                    Rectangle { width: 7px; height: 7px; y: (parent.height - self.height) / 2; border-radius: 4px; background: root.browser-status == "浏览器已连接" ? Tokens.done : Tokens.faint; }
+                                    Text { text: root.browser-status; color: Tokens.faint; font-size: Tokens.text-caption; overflow: elide; horizontal-stretch: 1; }
+                                }
+                            }
+                            if root.compact-sidebar: VerticalLayout {
+                                vertical-stretch: 0;
+                                padding-left: 3px; padding-right: 12px; spacing: 6px; alignment: center;
+                                HorizontalLayout { alignment: center; ConnectionPill { count: root.connection-count; idle: root.connections-idle; speed: root.telemetry-speed; icon-only: true; } }
+                                HorizontalLayout {
+                                    alignment: center;
+                                    AppButton {
+                                        subtle: true; icon-only: true; icon: "bolt";
+                                        label: root.speed-limit-label;
+                                        checked: root.speed-limit-enabled && root.speed-limit-kib > 0;
+                                        hint: root.speed-limit-label + (self.checked ? "（点击关闭）" : "（点击开启）");
+                                        clicked => { root.action("toggle_speed_limit"); }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Rectangle { width: 1px; background: Tokens.line; }
+
+                // 右侧工作区：标题操作、宽窗工具捷径、任务卡片与检视抽屉。
+                VerticalLayout {
+                    spacing: 0px;
+                    horizontal-stretch: 1;
+
+                    // 标题与常用操作保持一条基线；工具入口单独一行，不再全部藏进「更多」。
+                    Rectangle {
+                        height: root.titlebar-height;
+                        HorizontalLayout {
+                            padding-left: root.content-inset;
+                            padding-right: root.content-inset;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 8px;
+                                alignment: start;
+                                horizontal-stretch: 1;
+                                min-width: 0px;
+                                Text {
+                                    text: root.heading;
+                                    color: Tokens.ink;
+                                    font-size: root.viewport-width >= 1100px ? 29px : Tokens.text-title;
+                                    font-weight: 700;
+                                    vertical-alignment: center;
+                                    max-width: root.viewport-width < 1080px ? 96px : 160px;
+                                    // 标题至少保留 4 个字，挤不下时先收旁边的计数和状态胶囊。
+                                    min-width: min(self.preferred-width, 4 * Tokens.text-title);
+                                    overflow: elide;
+                                }
+                                // 计数只在侧栏看不到时出现：搜索中（匹配条数）或窄侧栏（侧栏不显示数字）。
+                                if root.viewport-width >= 1000px || (root.viewport-width >= 720px && (root.query != "" || root.compact-sidebar)): Text {
+                                    text: root.query != "" ? root.visible-count + " 个结果" : root.visible-count + " 个任务";
+                                    color: Tokens.faint;
+                                    font-size: Tokens.text-body;
+                                    vertical-alignment: center;
+                                }
+                                // 引擎离线：标题旁琥珀色状态胶囊（窄窗只留圆点，文字在提示里）；侧栏不再重复标记。
+                                if !root.engine-online: offline-pill := Rectangle {
+                                    private property <bool> dot-only: root.viewport-width < 900px || (root.inspector-docked && root.viewport-width < 1200px);
+                                    y: (parent.height - self.height) / 2;
+                                    height: 22px;
+                                    width: self.dot-only ? 22px : offline-row.preferred-width;
+                                    border-radius: self.height / 2;
+                                    background: Tokens.warn-surface;
+                                    border-width: 1px; border-color: Tokens.warn.with-alpha(Tokens.dark ? 0.36 : 0.24);
+                                    accessible-role: text; accessible-label: root.connection;
+                                    Tooltip { text: @markdown("\{root.connection}"); }
+                                    offline-row := HorizontalLayout {
+                                        padding-left: 8px; padding-right: 10px; spacing: 6px;
+                                        Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: self.height / 2; background: Tokens.warn; } }
+                                        Text { text: root.connection; visible: !offline-pill.dot-only; color: Tokens.warn; font-size: Tokens.text-caption; vertical-alignment: center; max-width: 220px; overflow: elide; }
+                                    }
+                                }
+                            }
+                            search := SearchField {
+                                height: 32px;
+                                width: root.viewport-width < 760px ? 140px : root.viewport-width < 1080px ? 180px : 220px;
+                                y: (parent.height - self.height) / 2;
+                                text <=> root.query;
+                                placeholder: root.viewport-width < 1080px ? "搜索" : "搜索任务或链接";
+                                edited(text) => { root.query-edited(text); }
+                            }
+                            AppButton {
+                                y: (parent.height - self.height) / 2;
+                                label: "新建下载"; icon: "new"; primary: true; height: 32px;
+                                icon-only: root.viewport-width < 620px;
+                                hint: "新建下载 (Ctrl+N)；Ctrl+V 直接粘贴链接";
+                                clicked => { root.action("new"); }
+                            }
+                            if root.viewport-width >= 820px: AppButton { subtle: true;
+                                label: root.inspector-open ? "收起任务检视" : "显示任务检视";
+                                hint: self.label + " (Alt+I)";
+                                icon: "panel-right";
+                                checked: root.inspector-open;
+                                icon-only: true;
+                                y: (parent.height - self.height) / 2;
+                                clicked => {
+                                    root.inspector-open = !root.inspector-open;
+                                    if (root.inspector-open) { root.inspector-opened(); }
+                                    root.viewport-resized(root.viewport-width / 1px);
+                                }
+                            }
+                            if root.viewport-width >= 1100px: AppButton {
+                                label: "设置"; hint: "设置 (Ctrl+,)"; icon: "settings";
+                                height: 32px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.action("settings"); }
+                            }
+                            if root.viewport-width >= 720px: AppButton {
+                                label: Tokens.dark ? "切换为浅色" : "切换为深色"; hint: "切换浅色 / 深色；跟随系统可在设置 → 通用中选择";
+                                icon: Tokens.dark ? "sun" : "theme"; icon-only: true; height: 32px; width: 32px;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.action(Tokens.dark ? "theme:light" : "theme:dark"); }
+                            }
+                            tools-button := AppButton { subtle: true;
+                                label: "更多"; hint: "更多：批量添加、导入导出、队列、投屏与设置"; icon: "more"; open: root.tools-open;
+                                icon-only: true;
+                                y: (parent.height - self.height) / 2;
+                                clicked => { root.context-open = false; root.tools-x = self.absolute-position.x + self.width - 244px; root.tools-y = self.absolute-position.y + self.height + 4px; root.tools-open = !root.tools-open; }
+                            }
+                        }
+                    }
+
+                    if root.show-tool-shortcuts: HorizontalLayout {
+                        height: 24px; padding-left: root.content-inset; padding-right: root.content-inset; spacing: 2px; alignment: start;
+                        for tool in [
+                            { id: "new:batch", label: "批量添加", icon: "batch" },
+                            { id: "new:curl", label: "导入 cURL", icon: "import" },
+                            { id: "queues", label: "队列管理", icon: "queue" },
+                            { id: "tool:cast", label: "投屏 / TVBox", icon: "cast" },
+                            { id: "system:browser", label: "插件", icon: "extension" },
+                        ]: AppButton {
+                            label: tool.label; icon: tool.icon; subtle: true; height: 24px;
+                            clicked => { root.action(tool.id); }
+                        }
+                    }
+
+                    // 主内容画布：悬浮任务表格卡片 + 右侧检视抽屉；批量操作条与通知浮在卡片上。
+                    Rectangle {
+                        vertical-stretch: 1;
+                        VerticalLayout {
+                            padding: root.content-inset;
+
+
+                            // 任务卡片 + 右侧检视抽屉并排容器
+                            HorizontalLayout {
+                                spacing: root.inspector-docked ? 12px : 0px;
+                                vertical-stretch: 1;
+
+                                // 切换左侧筛选（标题变化）时列表淡入一次；reduce-motion 时不做（FadePanel 内部处理）。
+                                task-card := FadePanel {
+                                    page: root.heading;
+                                    background: Tokens.surface;
+                                    border-radius: Tokens.card-radius;
+                                    border-width: 0px;
+                                    border-color: Tokens.hairline;
+                                    horizontal-stretch: 1;
+                                    vertical-stretch: 1;
+                                    clip: true;
+                                        VerticalLayout {
+                                            width: parent.width; height: parent.height;
+                                            VerticalLayout {
+                                                spacing: 0px;
+
+                                                // 表头栏；没有任务时整条收起（空状态上方不留多余的表头和禁用全选框）。
+                                                task-header := Rectangle {
+                                                    height: root.tasks.length > 0 ? 36px : 0px;
+                                                    background: Tokens.surface;
+                                                    visible: root.tasks.length > 0;
+                                                    HorizontalLayout {
+                                                        spacing: 0px;
+                                                        for column in root.compact-task-rows ? [] : root.columns: HeaderCell {
+                                                            label: column.label;
+                                                            label-x: column.id == "name" ? 88px : 12px;
+                                                            hit-x: column.id == "name" ? 44px : 0px;
+                                                            sortable: column.id != "actions";
+                                                            sort-direction: column.id != "actions" && root.sort-column == column.id ? (root.sort-descending ? "desc" : "asc") : "";
+                                                            width: column.width * 1px;
+                                                            horizontal-stretch: 0;
+                                                            clicked => { if column.id != "actions" { root.sort(column.id); } }
+                                                        }
+                                                        Rectangle { horizontal-stretch: 1; }
+                                                    }
+                                                    // 紧凑行：标签与行内文件名对齐（12 + 复选框 20 + 12 + 图标 20 + 12 = 76）。
+                                                    if root.compact-task-rows: Text { x: 88px; height: parent.height; text: "下载任务"; font-size: Tokens.text-caption; font-weight: 600; color: Tokens.muted; vertical-alignment: center; }
+                                                    // 与行内复选框同一 x（name 列 padding-left 12px）。
+                                                    HotCheckBox {
+                                                        x: 12px;
+                                                        y: (parent.height - self.height) / 2;
+                                                        width: 20px;
+                                                        checked <=> root.all-selected;
+                                                        indeterminate: root.selected-count > 0 && !root.all-selected;
+                                                        enabled: root.tasks.length > 0;
+                                                        accessible-label: "全选当前列表";
+                                                        toggled => {
+                                                            if root.all-selected {
+                                                                root.key-command("select_all", true, false);
+                                                            } else {
+                                                                root.key-command("clear_selection", false, false);
+                                                            }
+                                                        }
+                                                    }
+                                                    Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.hairline; }
+                                                }
+
+                                                // 虚拟化任务列表；紧凑行与表格行共用选择和事件模型。
+                                                if root.tasks.length > 0: task-area := Rectangle {
+                                                    vertical-stretch: 1;
+                                                    clip: true;
+                                                    in property <bool> selecting: root.box-selecting;
+                                                    changed selecting => { if !self.selecting { self.dragging = false; } }
+                                                    private property <bool> dragging: false;
+                                                    private property <length> start-x;
+                                                    private property <length> start-y;
+                                                    private property <length> pointer-x;
+                                                    private property <length> pointer-y;
+                                                    private property <length> first-y: min(self.start-y, self.pointer-y - root.task-scroll-y);
+                                                    private property <length> last-y: max(self.start-y, self.pointer-y - root.task-scroll-y);
+                                                    function begin-selection(x: length, y: length, additive: bool) {
+                                                        keyboard.focus();
+                                                        root.context-open = false;
+                                                        root.box-selecting = true;
+                                                        self.dragging = false;
+                                                        self.start-x = x - self.absolute-position.x;
+                                                        self.start-y = y - self.absolute-position.y - root.task-scroll-y;
+                                                        self.pointer-x = self.start-x;
+                                                        self.pointer-y = y - self.absolute-position.y;
+                                                        root.begin-box-selection(additive);
+                                                    }
+                                                    function update-selection(x: length, y: length) {
+                                                        if !root.box-selecting { return; }
+                                                        self.pointer-x = x - self.absolute-position.x;
+                                                        self.pointer-y = y - self.absolute-position.y;
+                                                        if abs(self.pointer-x - self.start-x) >= 4px || abs(self.pointer-y - root.task-scroll-y - self.start-y) >= 4px {
+                                                            self.dragging = true;
+                                                        }
+                                                        if self.dragging {
+                                                            root.box-select(max(0, floor(self.first-y / root.row-height)), min(root.tasks.length, ceil(self.last-y / root.row-height)));
+                                                        }
+                                                    }
+                                                    function finish-selection() {
+                                                        if root.box-selecting {
+                                                            if !self.dragging { root.box-select(0, 0); }
+                                                            root.box-selecting = false;
+                                                            root.end-box-selection();
+                                                        }
+                                                    }
+                                                    task-list := ListView {
+                                                        width: parent.width; height: parent.height;
+                                                        viewport-y <=> root.task-scroll-y;
+                                                        for row[index] in root.tasks: row-item := Rectangle {
+                                                            // 最后一行下面多留出浮动批量条/通知的高度，最后一行能滚到它们上方。
+                                                            height: root.row-height + (index == root.tasks.length - 1 ? root.floating-inset : 0px);
+                                                            private property <bool> prev-selected: index > 0 && root.tasks[index - 1].selected;
+                                                            private property <bool> next-selected: index + 1 < root.tasks.length && root.tasks[index + 1].selected;
+                                                            private property <bool> drag-source: root.drag-source-index == index && root.drag-target-index >= 0;
+                                                            if Tokens.dark: Rectangle {
+                                                                x: 8px; y: 4px; width: parent.width - 16px; height: root.row-height - 8px;
+                                                                background: Tokens.surface-2; border-radius: Tokens.row-radius;
+                                                            }
+                                                            if !Tokens.dark && index > 0 && !row.selected && !row-item.prev-selected: Rectangle {
+                                                                x: 12px; y: 0px; width: parent.width - 24px; height: 1px; background: Tokens.hairline;
+                                                            }
+                                                            // 连续选中的行合并成一整块（只有首尾圆角，像 Finder/Mail）。选中底色淡入淡出。
+                                                            Rectangle {
+                                                                x: 8px; y: Tokens.dark ? 4px : row-item.prev-selected ? 0px : 1px;
+                                                                width: parent.width - 16px;
+                                                                height: root.row-height - self.y - (Tokens.dark ? 4px : row-item.next-selected ? 0px : 1px);
+                                                                border-top-left-radius: !Tokens.dark && row-item.prev-selected ? 0px : Tokens.row-radius;
+                                                                border-top-right-radius: self.border-top-left-radius;
+                                                                border-bottom-left-radius: !Tokens.dark && row-item.next-selected ? 0px : Tokens.row-radius;
+                                                                border-bottom-right-radius: self.border-bottom-left-radius;
+                                                                background: Tokens.task-selection;
+                                                                border-width: Tokens.dark ? 1px : 0px; border-color: Tokens.accent-border;
+                                                                Rectangle { x: 0px; y: 7px; width: 3px; height: parent.height - 14px; border-radius: 2px; background: Tokens.accent; }
+                                                                opacity: row.selected ? 1 : 0;
+                                                                animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                                                            }
+                                                            Rectangle {
+                                                                x: 8px; y: 1px;
+                                                                width: parent.width - 16px;
+                                                                height: root.row-height - 2px;
+                                                                PressSurface {
+                                                                    pressed: row-touch.pressed;
+                                                                    radius: Tokens.row-radius;
+                                                                    fill: row.selected ? (row-touch.pressed ? Tokens.control-pressed : transparent) : row-touch.pressed ? Tokens.control-pressed : row-touch.has-hover ? Tokens.control-hover : transparent;
+                                                                }
+                                                                // 拖拽排序：被拖的行像被拿起来一样，带强调色描边和阴影。
+                                                                Rectangle {
+                                                                    border-radius: Tokens.row-radius;
+                                                                    border-width: 1.5px; border-color: Tokens.accent;
+                                                                    background: Tokens.accent-soft;
+                                                                    drop-shadow-offset-y: 4px; drop-shadow-blur: 12px; drop-shadow-color: Tokens.menu-shadow;
+                                                                    opacity: row-item.drag-source ? 1 : 0;
+                                                                    visible: self.opacity > 0;
+                                                                    animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                                                                }
+                                                            }
+                                                            row-touch := TouchArea {
+                                                                height: root.row-height; y: 0px;
+                                                                accessible-role: list-item; accessible-label: row.name + " " + row.status;
+                                                                pointer-event(event) => {
+                                                                    if event.kind == PointerEventKind.down {
+                                                                        keyboard.focus();
+                                                                        if event.button == PointerEventButton.right {
+                                                                            if !row.selected { root.select-row(row.id, false, false); }
+                                                                            root.context-x = self.absolute-position.x + self.mouse-x;
+                                                                            root.context-y = self.absolute-position.y + self.mouse-y;
+                                                                            root.context-open = true;
+                                                                        } else if event.button == PointerEventButton.left {
+                                                                            task-area.begin-selection(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y, event.modifiers.control);
+                                                                        }
+                                                                    } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left && root.box-selecting {
+                                                                        if !task-area.dragging { root.select-row(row.id, event.modifiers.control, event.modifiers.shift); }
+                                                                        root.box-selecting = false;
+                                                                        root.end-box-selection();
+                                                                    } else if event.kind == PointerEventKind.cancel && root.box-selecting {
+                                                                        root.box-selecting = false;
+                                                                        root.end-box-selection();
+                                                                    }
+                                                                }
+                                                                moved => {
+                                                                    if self.pressed && root.box-selecting { task-area.update-selection(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y); }
+                                                                }
+                                                                double-clicked => { root.action("details"); }
+                                                                // 行内容是悬停区域的子元素：指针移到行内按钮或拖动手柄上时，这一行仍算悬停，按钮不会消失。
+                                                                TaskRowContent {
+                                                                    height: root.row-height; y: 0px;
+                                                                    task: row; columns: root.columns;
+                                                                    compact: root.compact-task-rows; compact-columns: root.compact-columns;
+                                                                    row-hovered: row-touch.has-hover; can-reorder: root.sort-column == "queue";
+                                                                    select-row(id, control, shift) => { root.select-row(id, control, shift); }
+                                                                    action(action) => { root.action(action); }
+                                                                    menu(x, y) => { root.context-x = x; root.context-y = y; root.context-open = true; }
+                                                                    dragging(offset) => {
+                                                                        root.drag-source-index = index;
+                                                                        root.drag-target-index = abs(offset) >= root.row-height * 0.4 ? max(0, min(root.tasks.length - 1, index + round(offset / root.row-height))) : -1;
+                                                                    }
+                                                                    end-drag => { root.drag-source-index = -1; root.drag-target-index = -1; }
+                                                                    drop(offset) => {
+                                                                        if abs(offset) >= root.row-height * 0.4 {
+                                                                            root.place-row(row.id, root.tasks[max(0, min(root.tasks.length - 1, index + round(offset / root.row-height)))].id);
+                                                                        }
+                                                                    }
+                                                                }
+                                                            }
+                                                            // 插入位置指示：macOS 式空心圆点 + 强调色细线，淡入淡出。
+                                                            Rectangle {
+                                                                private property <bool> shown: root.drag-target-index == index && root.drag-target-index != root.drag-source-index && root.drag-source-index >= 0;
+                                                                x: 10px;
+                                                                // 方向在出现时记下，淡出时（拖拽索引已复位）不跳位置。
+                                                                private property <bool> below: false;
+                                                                changed shown => { if self.shown { self.below = root.drag-target-index > root.drag-source-index; } }
+                                                                y: self.below ? root.row-height - 4px : -2px;
+                                                                width: parent.width - 24px;
+                                                                height: 6px;
+                                                                opacity: self.shown ? 1 : 0;
+                                                                visible: self.opacity > 0;
+                                                                animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                                                                Rectangle { x: 5px; y: 2px; width: parent.width - 5px; height: 2px; border-radius: self.height / 2; background: Tokens.accent; }
+                                                                Rectangle { x: 0px; y: 0px; width: 6px; height: 6px; border-radius: self.height / 2; background: Tokens.canvas; border-width: 1.5px; border-color: Tokens.accent; }
+                                                            }
+                                                        }
+                                                    }
+
+                                                    BoxSelectionHandle {
+                                                        x: 0px; y: max(0px, root.tasks.length * root.row-height + root.task-scroll-y);
+                                                        width: parent.width - 14px; height: max(0px, parent.height - self.y);
+                                                        begin(x, y, additive) => { task-area.begin-selection(x, y, additive); }
+                                                        update(x, y) => { task-area.update-selection(x, y); }
+                                                        end => { task-area.finish-selection(); }
+                                                    }
+                                                    BoxSelectionHandle {
+                                                        x: 0px; y: 0px; width: 6px; height: parent.height;
+                                                        begin(x, y, additive) => { task-area.begin-selection(x, y, additive); }
+                                                        update(x, y) => { task-area.update-selection(x, y); }
+                                                        end => { task-area.finish-selection(); }
+                                                    }
+                                                    if root.box-selecting && task-area.dragging: Rectangle {
+                                                        x: max(0px, min(task-area.start-x, task-area.pointer-x));
+                                                        y: max(0px, task-area.first-y + root.task-scroll-y);
+                                                        width: min(task-area.width - self.x, max(1px, abs(task-area.pointer-x - task-area.start-x)));
+                                                        height: max(1px, min(task-area.height, task-area.last-y + root.task-scroll-y) - self.y);
+                                                        background: Tokens.accent-soft;
+                                                        border-width: 1px; border-color: Tokens.accent;
+                                                    }
+                                                    Timer {
+                                                        interval: 40ms;
+                                                        running: root.box-selecting && task-area.dragging && (task-area.pointer-y < 16px || task-area.pointer-y > task-area.height - 16px);
+                                                        triggered => {
+                                                            root.task-scroll-y = Math.clamp(root.task-scroll-y + (task-area.pointer-y < 16px ? 12px : -12px), min(0px, task-area.height - root.tasks.length * root.row-height), 0px);
+                                                            task-area.update-selection(task-area.pointer-x + task-area.absolute-position.x, task-area.pointer-y + task-area.absolute-position.y);
+                                                        }
+                                                    }
+                                                }
+
+                                                // 空列表与筛选无结果使用不同的入口。
+                                                if root.tasks.length == 0: empty-state := Rectangle {
+                                                    vertical-stretch: 1;
+                                                    private property <bool> entered: false;
+                                                    init => { if Tokens.reduce-motion { self.entered = true; } else { reveal.running = true; } }
+                                                    reveal := Timer { interval: 16ms; running: false; triggered => { empty-state.entered = true; self.running = false; } }
+                                                    VerticalLayout {
+                                                        alignment: center; spacing: 10px; padding: 24px;
+                                                        opacity: empty-state.entered ? 1 : 0;
+                                                        animate opacity { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                                                        HorizontalLayout {
+                                                            alignment: center;
+                                                            padding-bottom: 4px;
+                                                            if root.task-count == 0: Rectangle {
+                                                                width: 178px; height: 94px;
+                                                                for category[i] in ["media", "archive"]: Rectangle {
+                                                                    x: i == 0 ? 7px : 109px; y: 12px;
+                                                                    width: 62px; height: 70px;
+                                                                    transform-rotation: i == 0 ? -12deg : 12deg;
+                                                                    border-radius: Tokens.row-radius; background: Tokens.surface-2;
+                                                                    border-width: 1px; border-color: Tokens.line;
+                                                                    WorkbenchIcon {
+                                                                        name: category; ink: i == 0 ? Tokens.media-ink : Tokens.archive-ink;
+                                                                        x: i == 0 ? 10px : 27px; y: 15px; width: 24px; height: 24px;
+                                                                    }
+                                                                    Rectangle { x: i == 0 ? 10px : 21px; y: 47px; width: 31px; height: 4px; border-radius: 2px; background: Tokens.line; }
+                                                                }
+                                                                Image { source: @image-url("../../assets/app-icon.png"); x: 43px; y: 1px; width: 92px; height: 92px; }
+                                                            }
+                                                            if root.task-count > 0: WorkbenchIcon { name: "search"; ink: Tokens.accent; width: 48px; height: 48px; }
+                                                        }
+                                                        Text {
+                                                            text: root.task-count > 0 ? "没有匹配的任务" : "还没有下载任务";
+                                                            color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; horizontal-alignment: center;
+                                                        }
+                                                        if root.task-count > 0: HorizontalLayout {
+                                                            alignment: center; padding-top: 6px;
+                                                            AppButton {
+                                                                label: "重置筛选"; clicked => { root.action("reset_filter"); }
+                                                            }
+                                                        }
+                                                        if root.task-count == 0: HorizontalLayout {
+                                                            alignment: center; spacing: 10px; padding-top: 6px;
+                                                            AppButton { icon: "link"; label: "从剪贴板添加"; primary: true; height: 34px; clicked => { root.action("paste"); } }
+                                                            AppButton { icon: "batch"; label: "批量添加链接"; height: 34px; clicked => { root.action("new:batch"); } }
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                }
+
+                                // 停靠的检视抽屉只在布局里占位，抽屉本身是下面唯一的 TaskInspector 实例（停靠/浮层共用）。
+                                Rectangle { width: root.inspector-width; }
+                            }
+                        }
+
+                        // 批量操作条与通知都浮在任务卡片底部（像 Finder/照片的选择工具条），出现时列表不跳动。
+                        property <length> card-width: self.width - root.content-inset * 2 - (root.inspector-docked ? root.inspector-width + 12px : 0px);
+                        // 出现/消失：淡入 + 从下方弹起（cubic-bezier(0.34, 1.56, 0.64, 1)）；消失时保留最后的内容直到淡出完。
+                        selection-bar := Rectangle {
+                            in property <int> count-in: root.selected-count;
+                            private property <bool> shown: self.count-in > 0;
+                            // 卡片太窄（窄窗 + 停靠检视）时按钮只留图标，文字在提示里，不被省略成「…」。
+                            private property <bool> narrow: parent.card-width < 480px;
+                            private property <int> shown-count: 1;
+                            changed count-in => { if self.count-in > 0 { self.shown-count = self.count-in; } }
+                            init => { if self.count-in > 0 { self.shown-count = self.count-in; } }
+                            height: 40px;
+                            width: min(parent.card-width - 24px, selection-row.preferred-width);
+                            x: root.content-inset + (parent.card-width - self.width) / 2;
+                            y: parent.height - root.content-inset - 12px - self.height + (self.shown || Tokens.reduce-motion ? 0px : 16px);
+                            animate y { duration: self.shown ? Tokens.motion-slow : Tokens.motion; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                            opacity: self.shown ? 1 : 0;
+                            animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                            visible: self.opacity > 0;
+                            border-radius: Tokens.card-radius;
+                            background: Tokens.menu;
+                            border-width: 1px;
+                            border-color: Tokens.line;
+                            drop-shadow-offset-y: 6px; drop-shadow-blur: 18px; drop-shadow-color: Tokens.menu-shadow;
+                            TouchArea {}
+                            selection-row := HorizontalLayout {
+                                padding-left: 14px; padding-right: 6px; spacing: 4px;
+                                Text { text: "已选 " + selection-bar.shown-count + " 项"; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; }
+                                Rectangle { width: 6px; }
+                                AppButton { subtle: true; label: "开始"; icon: "play"; icon-only: selection-bar.narrow; enabled: root.can-start; y: (parent.height - self.height) / 2; clicked => { root.action("start"); } }
+                                AppButton { subtle: true; label: "暂停"; icon: "pause"; icon-only: selection-bar.narrow; enabled: root.can-pause; y: (parent.height - self.height) / 2; clicked => { root.action("pause"); } }
+                                AppButton { subtle: true; label: "删除"; icon: "delete"; icon-only: selection-bar.narrow; danger: true; enabled: root.can-delete; y: (parent.height - self.height) / 2; clicked => { root.action("delete"); } }
+                                AppButton { subtle: true; label: "取消选择"; icon: "close"; icon-only: true; y: (parent.height - self.height) / 2; clicked => { root.key-command("clear_selection", false, false); } }
+                            }
+                        }
+
+                        // 语义化通知条（info / success / warning / error + × 关闭按钮），出现/消失同上。
+                        notice-banner := Rectangle {
+                            in property <string> notice-in: root.notice;
+                            private property <bool> shown: self.notice-in != "";
+                            private property <string> text: "";
+                            private property <string> tone: "info";
+                            changed notice-in => { if self.notice-in != "" { self.text = self.notice-in; self.tone = root.notice-tone; } }
+                            init => { if self.notice-in != "" { self.text = self.notice-in; self.tone = root.notice-tone; } }
+                            width: min(parent.card-width - 24px, 560px);
+                            x: root.content-inset + (parent.card-width - self.width) / 2;
+                            y: parent.height - root.content-inset - 12px - self.height - (root.selected-count > 0 ? 48px : 0px) + (self.shown || Tokens.reduce-motion ? 0px : 16px);
+                            animate y { duration: Tokens.motion-slow; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                            opacity: self.shown ? 1 : 0;
+                            animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                            visible: self.opacity > 0;
+                            drop-shadow-offset-y: 6px; drop-shadow-blur: 18px; drop-shadow-color: Tokens.menu-shadow;
+                            private property <color> banner-fg: self.tone == "error" ? Tokens.fail
+                                : self.tone == "warning" ? Tokens.warn
+                                : self.tone == "success" ? Tokens.done
+                                : Tokens.info;
+                            private property <color> banner-bg: self.tone == "error" ? Tokens.fail-surface
+                                : self.tone == "warning" ? Tokens.warn-surface
+                                : self.tone == "success" ? Tokens.success-surface
+                                : Tokens.info-bg;
+                            private property <string> banner-icon: self.tone == "error" ? "failed"
+                                : self.tone == "warning" ? "notices"
+                                : self.tone == "success" ? "completed"
+                                : "info";
+                            height: 36px;
+                            border-radius: Tokens.card-radius;
+                            // 浮层用不透明菜单底，再叠一层语义浅色；不加左侧色条。
+                            background: Tokens.menu;
+                            Rectangle { border-radius: parent.border-radius; background: notice-banner.banner-bg.with-alpha(0.9); }
+                            border-width: 1px;
+                            border-color: self.banner-fg.with-alpha(Tokens.dark ? 0.36 : 0.24);
+                            TouchArea {}
+                            HorizontalLayout {
+                                padding-left: 12px; padding-right: 6px; spacing: 8px;
+                                WorkbenchIcon { name: notice-banner.banner-icon; ink: notice-banner.banner-fg; width: 15px; height: 15px; y: (parent.height - self.height) / 2; }
+                                Text {
+                                    text: notice-banner.text;
+                                    color: Tokens.ink;
+                                    font-size: Tokens.text-caption;
+                                    font-weight: 400;
+                                    overflow: elide;
+                                    vertical-alignment: center;
+                                    horizontal-stretch: 1;
+                                    Tooltip { text: @markdown("\{notice-banner.text}"); }
+                                }
+                                if root.notice-show-all: AppButton {
+                                    label: "查看全部"; subtle: true;
+                                    clicked => { root.action("reset_filter"); }
+                                }
+                                AppButton { icon: "close"; icon-only: true; subtle: true;
+                                    y: (parent.height - self.height) / 2;
+                                    label: "关闭提示";
+                                    clicked => { root.dismiss-notice(); }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+        }
+
+        // 任务检视抽屉：≥ 900px 停靠在任务卡片右侧（占位见上），更窄时以右侧浮层展开，不挤压主表最小列宽。
+        if root.inspector-open: TaskInspector {
+            x: root.inspector-docked ? root.width - root.content-inset - self.width : max(0px, root.width - self.width - 12px);
+            y: root.command-height + (root.inspector-docked ? root.content-inset : 12px);
+            width: root.inspector-docked ? root.inspector-width : min(316px, root.width - 24px);
+            height: root.inspector-docked ? root.height - root.command-height - root.content-inset * 2 : max(180px, root.height - root.command-height - 24px);
+            title-text: root.inspector-title;
+            kind: root.inspector-kind;
+            status: root.inspector-status;
+            status-code: root.inspector-status-code;
+            transfer: root.inspector-transfer;
+            speed-stats: root.inspector-speed-stats;
+            connections: root.inspector-connections;
+            mirrors: root.inspector-mirrors;
+            checksum: root.inspector-checksum;
+            checksum-tone: root.inspector-checksum-tone;
+            diagnostic: root.inspector-diagnostic;
+            diagnostic-hint: root.inspector-diagnostic-hint;
+            logs: root.inspector-logs;
+            progress: root.inspector-progress;
+            progress-known: root.inspector-progress-known;
+            segments: root.inspector-segments;
+            speed-history: root.inspector-speed-history;
+            can-open-folder: root.inspector-can-open-folder;
+            open-folder => { root.action("inspector_open_folder"); }
+            open-details => { root.action("details"); }
+            collapse => {
+                root.inspector-open = false;
+                root.viewport-resized(root.viewport-width / 1px);
+            }
+        }
+
+        drop-overlay := Rectangle {
+            x: 0px; y: 0px;
+            width: parent.width; height: parent.height;
+            opacity: root.file-drop-hover ? 1 : 0;
+            visible: self.opacity > 0;
+            animate opacity { duration: Tokens.motion; easing: ease-out; }
+            background: Tokens.canvas.with-alpha(0.85);
+            Rectangle {
+                x: 24px; y: 24px;
+                width: parent.width - 48px; height: parent.height - 48px;
+                // 拖入时投放区从 97% 弹到 100%，松开/移出时缩回。
+                transform-origin: { x: self.width / 2, y: self.height / 2 };
+                transform-scale: root.file-drop-hover || Tokens.reduce-motion ? 100% : 97%;
+                animate transform-scale-x, transform-scale-y { duration: Tokens.motion-slow; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+                border-radius: Tokens.panel-radius;
+                background: Tokens.info-bg;
+                border-width: 2px;
+                border-color: Tokens.accent;
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 12px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Rectangle {
+                            width: 64px; height: 64px;
+                            border-radius: Tokens.hero-radius - 4px;
+                            background: Tokens.surface;
+                            border-width: 1px;
+                            border-color: Tokens.accent-border;
+                            drop-shadow-offset-y: 4px;
+                            drop-shadow-blur: 16px;
+                            drop-shadow-color: Tokens.accent.with-alpha(0.24);
+                            WorkbenchIcon { name: "import"; ink: Tokens.accent; width: 28px; height: 28px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                        }
+                    }
+                    Text {
+                        text: "松开鼠标即可导入链接文件或批量任务";
+                        color: Tokens.ink;
+                        font-size: Tokens.text-subtitle;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: "支持 .txt、.json、.url、.metalink、.m3u8 等文件";
+                        color: Tokens.muted;
+                        font-size: Tokens.text-caption;
+                        horizontal-alignment: center;
+                    }
+                }
+            }
+        }
+
+        if root.tools-open || root.context-open: TouchArea { clicked => { root.tools-open = false; root.context-open = false; } }
+        menu := Rectangle {
+            private property <bool> context: false;
+            in property <bool> context-open: root.context-open;
+            in property <bool> tools-open: root.tools-open;
+            changed context-open => { if self.context-open { self.context = true; } }
+            changed tools-open => { if self.tools-open { self.context = false; } }
+            // 菜单离窗口边缘至少留 8px。
+            private property <length> base-y: min(max(8px, self.context ? root.context-y : root.tools-y), root.height - self.height - 8px);
+            width: 244px; height: min(menu-layout.preferred-height, root.height - 16px);
+            x: min(max(8px, self.context ? root.context-x : root.tools-x), root.width - self.width - 8px);
+            y: self.base-y;
+            background: Tokens.menu; border-width: 1px; border-color: Tokens.line; border-radius: Tokens.card-radius;
+            drop-shadow-offset-y: 8px; drop-shadow-blur: 24px; drop-shadow-color: Tokens.menu-shadow;
+            // 出现：淡入 + 从锚点（右键菜单左上角、「⋯」菜单右上角）轻微放大弹出；关闭立即消失（macOS 菜单关闭不拖尾）。
+            opacity: root.tools-open || root.context-open ? 1 : 0;
+            visible: root.tools-open || root.context-open;
+            animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            transform-origin: { x: self.context ? 0px : self.width, y: 0px };
+            transform-scale: root.tools-open || root.context-open || Tokens.reduce-motion ? 100% : 94%;
+            animate transform-scale-x, transform-scale-y { duration: Tokens.motion; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+            HotScrollView {
+                horizontal-scrollbar-policy: always-off;
+                // 只有窗口太矮、菜单放不下时才出现滚动条。
+                vertical-scrollbar-policy: menu-layout.preferred-height > root.height - 16px ? ScrollBarPolicy.as-needed : ScrollBarPolicy.always-off;
+                viewport-width: self.visible-width;
+                viewport-height: menu-layout.preferred-height;
+                menu-layout := VerticalLayout {
+                    width: parent.visible-width;
+                    padding: 6px; spacing: 1px;
+                    if menu.context: VerticalLayout {
+                        spacing: 1px;
+                        for item[index] in root.task-menu: VerticalLayout {
+                            spacing: 1px;
+                            if item.divider && index > 0: MenuDivider {}
+                            AppButton {
+                                label: item.label; icon: item.icon; enabled: root.context-open && item.enabled; menu-item: true;
+                                danger: item.action == "delete" || item.action == "delete_files";
+                                clicked => { root.context-open = false; root.action(item.action); }
+                            }
+                        }
+                    }
+                    // 「⋯」菜单：添加与导入 → 全部任务 → 排序与队列 → 投屏 → 应用与设置。菜单项发给 Rust 的是稳定的动作 id。
+                    if !menu.context: VerticalLayout {
+                        spacing: 1px;
+                        for item in [
+                            { id: "new:batch", label: "批量添加", icon: "batch" },
+                            { id: "new:curl", label: "导入 cURL", icon: "import" },
+                            { id: "import", label: "导入任务…", icon: "import" },
+                            { id: "export", label: root.selected-count > 0 ? "导出所选任务…" : "导出全部任务…", icon: "export" },
+                        ]: AppButton {
+                            label: item.label; icon: item.icon; menu-item: true; enabled: root.tools-open;
+                            clicked => { root.tools-open = false; root.action(item.id); }
+                        }
+                        MenuDivider {}
+                        AppButton { label: "全部开始"; icon: "play"; menu-item: true; enabled: root.tools-open && root.can-start-all; clicked => { root.tools-open = false; root.action("start_all"); } }
+                        AppButton { label: "全部暂停"; icon: "pause"; menu-item: true; enabled: root.tools-open && root.can-pause-all; clicked => { root.tools-open = false; root.action("pause_all"); } }
+                        AppButton { label: "清除当前列表已完成记录…"; icon: "clear-done"; menu-item: true; enabled: root.tools-open && root.can-clear-completed; clicked => { root.tools-open = false; root.action("clear_completed"); } }
+                        MenuDivider {}
+                        // 按列排序时可回到队列顺序（队列顺序才能拖拽调整）；也可再次点击已降序的列头。
+                        AppButton { label: "按队列顺序排列"; icon: "queue"; menu-item: true; enabled: root.tools-open && root.sort-column != "queue"; clicked => { root.tools-open = false; root.action("sort:queue"); } }
+                        AppButton { label: "管理队列…"; icon: "queue"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; root.action("queues"); } }
+                        MenuDivider {}
+                        AppButton { label: "投屏到电视"; icon: "cast"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; root.action("tool:cast"); } }
+                        MenuDivider {}
+                        for item in [
+                            { id: "system:browser", label: "浏览器插件", icon: "extension" },
+                            { id: "system:notices", label: "通知", icon: "notices" },
+                            { id: "system:updates", label: "检查更新", icon: "refresh" },
+                            { id: "system:about", label: "关于", icon: "info" },
+                            { id: "settings", label: "设置… (Ctrl+,)", icon: "settings" },
+                            { id: "theme", label: "切换主题（浅色 / 深色 / 系统）", icon: "theme" },
+                        ]: AppButton {
+                            label: item.label; icon: item.icon; menu-item: true; enabled: root.tools-open;
+                            clicked => { root.tools-open = false; root.action(item.id); }
+                        }
+                        if root.power-action-pending: MenuDivider {}
+                        if root.power-action-pending: AppButton {
+                            label: "取消完成动作";
+                            icon: "close";
+                            danger: true;
+                            menu-item: true;
+                            enabled: root.tools-open;
+                            clicked => { root.tools-open = false; root.action("power:cancel"); }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

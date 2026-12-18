@@ -1,0 +1,58 @@
+﻿[CmdletBinding()]
+param(
+    [string]$CandidateManifestPath = 'artifacts\v7-productization\candidate\ARTIFACT-MANIFEST.json',
+    [string]$NativeEvidenceRoot = ''
+)
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\V7HashFunctions.ps1')
+$repo = (Resolve-Path "$PSScriptRoot\..\..").Path
+$reportDir = Join-Path $repo 'artifacts\v7-productization\performance'
+$runtime = Join-Path $reportDir 'candidate-runtime'
+$manifestPath = if ([IO.Path]::IsPathRooted($CandidateManifestPath)) {
+    [IO.Path]::GetFullPath($CandidateManifestPath)
+} else {
+    [IO.Path]::GetFullPath((Join-Path $repo $CandidateManifestPath))
+}
+$manifest = Get-Content $manifestPath -Raw -Encoding UTF8 | ConvertFrom-Json
+if ([string]$manifest.package_tier -ne 'candidate' -or [string]::IsNullOrWhiteSpace([string]$manifest.product_version)) { throw 'Artifact manifest must identify a candidate product version.' }
+$portable = [IO.Path]::GetFullPath((Join-Path (Split-Path $manifestPath) ([string]$manifest.artifacts.portable.path)))
+if ((Get-FileHash $portable -Algorithm SHA256).Hash.ToLowerInvariant() -ne ([string]$manifest.artifacts.portable.sha256).ToLowerInvariant()) { throw 'Candidate Portable SHA-256 mismatch.' }
+Remove-Item $runtime -Recurse -Force -ErrorAction SilentlyContinue
+New-Item -ItemType Directory -Force $runtime | Out-Null
+# 实测运行目录所在磁盘的完整用户耗时；不另在系统盘暂存以掩盖慢盘表现。
+$systemTemp = Join-Path $repo '.tool-cache\test-tmp'
+$env:TEMP = $systemTemp; $env:TMP = $systemTemp
+$stageRoot = Join-Path $systemTemp 'hls-v7-performance-stage'
+New-Item -ItemType Directory -Force $stageRoot | Out-Null
+Expand-Archive $portable $runtime -Force
+$candidate = Join-Path $runtime 'Wanguan'
+$resources = Join-Path $candidate 'app\resources'
+$python = if ($env:WANGUAN_PYTHON) { $env:WANGUAN_PYTHON } else { 'python.exe' }
+function Invoke-Checked([string]$File, [string[]]$Arguments) { & $File @Arguments; if ($LASTEXITCODE -ne 0) { throw "$File failed with exit $LASTEXITCODE" } }
+if ([string]$manifest.ui_runtime -ne 'native') { throw 'Candidate must use the native UI runtime.' }
+if (-not $NativeEvidenceRoot) { throw 'Native release performance requires authenticated hosted native acceptance evidence.' }
+Invoke-Checked $python @((Join-Path $PSScriptRoot 'verify_v7_received_regression.py'), '--kind', 'native', '--manifest', $manifestPath, '--evidence', $NativeEvidenceRoot)
+$frameReport = @(Get-ChildItem -LiteralPath $NativeEvidenceRoot -Recurse -File -Filter 'native-frames.json')
+if ($frameReport.Count -ne 1) { throw 'Native frame report is missing or ambiguous.' }
+$frame = Get-Content -LiteralPath $frameReport[0].FullName -Raw -Encoding UTF8 | ConvertFrom-Json
+$renderApi = 'SLINT_SOFTWARE'
+$hostReport = Join-Path $reportDir 'native-host-cold-start.json'
+Invoke-Checked $python @((Join-Path $PSScriptRoot 'windows_breakaway_job.py'),$python,(Join-Path $PSScriptRoot 'smoke_v7_native_host.py'),'--host',(Join-Path $resources 'WanguanNativeHost.exe'),'--engine',(Join-Path $resources 'WanguanEngine.exe'),'--stage-root',$stageRoot,'--report',$hostReport)
+$nativeHostResult = Get-Content $hostReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$soakReport = Join-Path $reportDir 'candidate-runtime-soak.json'
+Invoke-Checked $python @((Join-Path $PSScriptRoot 'soak_v7_runtime.py'),'--engine',(Join-Path $resources 'WanguanEngine.exe'),'--report',$soakReport,'--idle-seconds','30','--stress-requests','1000')
+$soak = Get-Content $soakReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$transferReport = Join-Path $reportDir 'real-transfer-latest.json'
+Invoke-Checked $python @((Join-Path $PSScriptRoot 'smoke_v7_transfer_performance.py'),'--engine',(Join-Path $resources 'WanguanEngine.exe'),'--report',$transferReport)
+$transfer = Get-Content $transferReport -Raw -Encoding UTF8 | ConvertFrom-Json
+$result = [ordered]@{
+ schema=1; product_version=[string]$manifest.product_version; candidate_manifest=$manifestPath; candidate_source_commit=[string]$manifest.source_commit; candidate_source_tree=[string]$manifest.source_tree; render_api=$renderApi; measured_at=[DateTime]::UtcNow.ToString('o')
+ thousand_task_frame_p95_ms=$frame.frame_p95_ms; ipc_command_p95_ms=$soak.stress.ipc_p95_ms; native_host_cold_start_ms=$nativeHostResult.cold_first_response_ms; native_host_stage_volume=[string]$nativeHostResult.stage_volume
+ real_transfer_throughput_mib_s=$transfer.throughput_mib_s; real_transfer_working_set_growth_mib=$transfer.working_set_growth_mib; post_publish_extra_network_bytes=$transfer.post_publish_extra_network_bytes
+ thresholds=[ordered]@{ thousand_task_frame_p95_ms=33; ipc_command_p95_ms=75; native_host_cold_start_ms=1500; minimum_local_throughput_mib_s=20; maximum_working_set_growth_mib=256; post_publish_extra_network_bytes=0 }
+ passed=($frame.passed -and [double]$soak.stress.ipc_p95_ms -le 75 -and $nativeHostResult.cold_first_response_ms -le 1500 -and $transfer.passed)
+}
+$reportPath = Join-Path $reportDir 'v7-performance-latest.json'
+[IO.File]::WriteAllText($reportPath, ($result | ConvertTo-Json -Depth 6), [Text.UTF8Encoding]::new($false))
+if (-not $result.passed) { throw "v7 candidate performance threshold failed: $($result | ConvertTo-Json -Compress)" }
+Write-Host ($result | ConvertTo-Json -Compress)

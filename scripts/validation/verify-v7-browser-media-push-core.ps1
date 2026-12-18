@@ -1,0 +1,392 @@
+﻿[CmdletBinding()]
+param(
+    [Parameter(Mandatory = $true)]
+    [string]$CandidateManifestPath,
+    [string]$ExpectedTvboxHost = $env:WANGUAN_TVBOX_EXPECTED_HOST,
+    [string]$InstallDir = '',
+    [string]$EdgeBinary = $env:WANGUAN_EDGE_BINARY,
+    [string]$FirefoxBinary = $env:WANGUAN_FIREFOX_BINARY,
+    [string]$EdgeDriver = $env:WANGUAN_EDGE_DRIVER,
+    [string]$FirefoxDriver = $env:WANGUAN_FIREFOX_DRIVER,
+    [string]$Python = $env:WANGUAN_PYTHON,
+    [string]$Ffmpeg = ''
+)
+
+$ErrorActionPreference = 'Stop'
+. (Join-Path $PSScriptRoot '..\V7HashFunctions.ps1')
+. (Join-Path $PSScriptRoot 'V7ExeExecution.ps1')
+$repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+$utf8NoBom = New-Object Text.UTF8Encoding($false)
+$expectedInstallDir = [IO.Path]::GetFullPath((Join-Path $repo '.tool-cache\test-tmp\browser-media-push')).TrimEnd('\', '/')
+if ([String]::IsNullOrWhiteSpace($InstallDir)) { $InstallDir = $expectedInstallDir }
+$InstallDir = [IO.Path]::GetFullPath($InstallDir).TrimEnd('\', '/')
+if (-not [String]::Equals($InstallDir, $expectedInstallDir, [StringComparison]::OrdinalIgnoreCase)) {
+    throw "Browser media-push release gate requires the fixed lifecycle directory ${expectedInstallDir}: $InstallDir"
+}
+if ([String]::IsNullOrWhiteSpace($ExpectedTvboxHost)) {
+    throw 'WANGUAN_TVBOX_EXPECTED_HOST is required; formal media-push validation never skips the real LAN receiver.'
+}
+$parsedHost = $null
+if (-not [Net.IPAddress]::TryParse($ExpectedTvboxHost, [ref]$parsedHost)) {
+    throw "WANGUAN_TVBOX_EXPECTED_HOST must be the exact receiver IP address: $ExpectedTvboxHost"
+}
+$bytes = $parsedHost.GetAddressBytes()
+$private = $parsedHost.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork -and (
+    $bytes[0] -eq 10 -or
+    ($bytes[0] -eq 172 -and $bytes[1] -ge 16 -and $bytes[1] -le 31) -or
+    ($bytes[0] -eq 192 -and $bytes[1] -eq 168)
+)
+if (-not $private) { throw "TVBox receiver must use a private IPv4 LAN address: $ExpectedTvboxHost" }
+
+function Resolve-FullPath([string]$Path, [string]$Base) {
+    if ([IO.Path]::IsPathRooted($Path)) { return [IO.Path]::GetFullPath($Path) }
+    return [IO.Path]::GetFullPath((Join-Path $Base $Path))
+}
+
+function Get-FreeTcpPort {
+    $listener = New-Object Net.Sockets.TcpListener([Net.IPAddress]::Loopback, 0)
+    try { $listener.Start(); return ([Net.IPEndPoint]$listener.LocalEndpoint).Port }
+    finally { $listener.Stop() }
+}
+
+function Get-NativeHostRegistration([string]$Parent) {
+    # HKCU 必须走 .NET Registry API：NSIS 在进程外写入的新子键，在同一 pwsh 会话里
+    # 经 HKCU 驱动器/Get-ChildItem/Test-Path 读取会命中 hive 快照缓存而误报不存在。
+    $relative = $Parent -replace '^HKCU:\\', ''
+    $parentKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($relative)
+    if ($null -eq $parentKey) { return @() }
+    return @(
+        $parentKey.GetSubKeyNames() |
+            Where-Object { $_ -eq 'com.ciaooo55.wanguan' } |
+            ForEach-Object {
+                $child = $parentKey.OpenSubKey($_)
+                if ($null -eq $child) { return }
+                $manifestPath = [string]$child.GetValue('')
+                [ordered]@{
+                    key = [string]$parentKey
+                    host_name = $_
+                    manifest = $manifestPath
+                    exists = (Test-Path -LiteralPath $manifestPath -PathType Leaf)
+                }
+            }
+    )
+}
+
+function Assert-NativeHostRegistration(
+    [string]$Parent,
+    [string]$Label,
+    [string]$AllowlistField,
+    [string]$ExpectedAllowlistValue,
+    [string]$ExpectedHostPath
+) {
+    $registrations = @(Get-NativeHostRegistration $Parent)
+    if ($registrations.Count -ne 1 -or -not [bool]$registrations[0].exists) {
+        throw "Candidate EXE did not install exactly one usable $Label Native Messaging registration: $($registrations | ConvertTo-Json -Compress)"
+    }
+
+    $entry = $registrations[0]
+    $manifestPath = [IO.Path]::GetFullPath([string]$entry.manifest)
+    try {
+        $nativeManifest = [IO.File]::ReadAllText($manifestPath, $utf8NoBom) | ConvertFrom-Json
+    } catch {
+        throw "$Label Native Messaging manifest is not valid UTF-8 JSON: $manifestPath; $($_.Exception.Message)"
+    }
+
+    if ([string]$nativeManifest.name -ne 'com.ciaooo55.wanguan' -or [string]$nativeManifest.type -ne 'stdio') {
+        throw "$Label Native Messaging manifest identity mismatch: $($nativeManifest | ConvertTo-Json -Compress)"
+    }
+    if ([String]::IsNullOrWhiteSpace([string]$nativeManifest.path)) {
+        throw "$Label Native Messaging manifest does not declare a host executable: $manifestPath"
+    }
+
+    $actualHostPath = [IO.Path]::GetFullPath([string]$nativeManifest.path)
+    $expectedHostFullPath = [IO.Path]::GetFullPath($ExpectedHostPath)
+    if (-not [String]::Equals($actualHostPath, $expectedHostFullPath, [StringComparison]::OrdinalIgnoreCase)) {
+        throw "$Label Native Messaging manifest is not bound to the installed candidate host: actual=$actualHostPath expected=$expectedHostFullPath"
+    }
+    if (-not (Test-Path -LiteralPath $actualHostPath -PathType Leaf)) {
+        throw "$Label Native Messaging host executable is missing: $actualHostPath"
+    }
+
+    $property = $nativeManifest.PSObject.Properties[$AllowlistField]
+    if ($null -eq $property) {
+        throw "$Label Native Messaging manifest is missing ${AllowlistField}: $manifestPath"
+    }
+    $allowlist = @($property.Value)
+    if ($allowlist.Count -ne 1 -or [string]$allowlist[0] -ne $ExpectedAllowlistValue) {
+        throw "$Label Native Messaging allowlist mismatch for ${AllowlistField}: $($allowlist | ConvertTo-Json -Compress)"
+    }
+
+    return [ordered]@{
+        key = [string]$entry.key
+        host_name = [string]$entry.host_name
+        manifest = $manifestPath
+        manifest_sha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        host = $actualHostPath
+        host_sha256 = (Get-FileHash -LiteralPath $actualHostPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        allowlist_field = $AllowlistField
+        allowlist = $allowlist
+    }
+}
+
+function Assert-Artifact([string]$Root, $Entry, [string]$Label) {
+    if ($null -eq $Entry -or [String]::IsNullOrWhiteSpace([string]$Entry.path)) { throw "Candidate manifest is missing $Label." }
+    $path = Resolve-FullPath ([string]$Entry.path) $Root
+    $rootPrefix = [IO.Path]::GetFullPath($Root).TrimEnd('\', '/') + [IO.Path]::DirectorySeparatorChar
+    if (-not $path.StartsWith($rootPrefix, [StringComparison]::OrdinalIgnoreCase)) { throw "$Label escaped the candidate root: $path" }
+    if (-not (Test-Path -LiteralPath $path -PathType Leaf)) { throw "$Label is missing: $path" }
+    $hash = (Get-FileHash -LiteralPath $path -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne ([string]$Entry.sha256).ToLowerInvariant()) { throw "$Label SHA-256 mismatch: $hash" }
+    return $path
+}
+
+$manifestPath = (Resolve-Path -LiteralPath $CandidateManifestPath).Path
+$manifestRoot = Split-Path $manifestPath -Parent
+$manifest = [IO.File]::ReadAllText($manifestPath, $utf8NoBom) | ConvertFrom-Json
+$currentCommit = (& git -C $repo rev-parse HEAD).Trim()
+$currentTree = (& git -C $repo rev-parse 'HEAD^{tree}').Trim()
+if ([int]$manifest.schema -ne 1 -or
+    [string]$manifest.package_tier -ne 'candidate' -or
+    [string]$manifest.source_commit -ne $currentCommit -or
+    [string]$manifest.source_tree -ne $currentTree) {
+    throw 'Browser media-push release gate requires a candidate manifest from the current source commit/tree.'
+}
+$candidate = Assert-Artifact $manifestRoot $manifest.artifacts.exe 'candidate EXE'
+$chromiumZip = Assert-Artifact $manifestRoot $manifest.extensions.Chromium 'candidate Chromium extension'
+$firefoxZip = Assert-Artifact $manifestRoot $manifest.extensions.Firefox 'candidate Firefox extension'
+if ((Test-Path -LiteralPath $v7NativeKey) -or (Get-V7InstalledProduct)) {
+    throw 'Browser media-push gate requires a clean dedicated release runner with no Wanguan product installed.'
+}
+
+$pythonCommand = Get-Command $(if ($Python) { $Python } else { 'python.exe' }) -ErrorAction Stop
+$pythonExe = $pythonCommand.Source
+$ffmpegExe = if ($Ffmpeg) { (Resolve-Path -LiteralPath $Ffmpeg).Path } elseif ($env:WANGUAN_FFMPEG_DIR) { Join-Path $env:WANGUAN_FFMPEG_DIR 'ffmpeg.exe' } else { (Get-Command ffmpeg.exe -ErrorAction Stop).Source }
+if (-not (Test-Path -LiteralPath $ffmpegExe -PathType Leaf)) { throw "FFmpeg is missing: $ffmpegExe" }
+$edgeExe = if ($EdgeBinary) { (Resolve-Path -LiteralPath $EdgeBinary).Path } else { '' }
+$firefoxExe = if ($FirefoxBinary) { (Resolve-Path -LiteralPath $FirefoxBinary).Path } else { '' }
+$edgeDriverPath = if ($EdgeDriver) { (Resolve-Path -LiteralPath $EdgeDriver).Path } else { '' }
+$firefoxDriverPath = if ($FirefoxDriver) { (Resolve-Path -LiteralPath $FirefoxDriver).Path } else { '' }
+
+$evidenceRoot = Join-Path $repo 'artifacts\v7-productization\release-evidence\browser-media-push'
+$tempRoot = Join-Path $env:RUNNER_TEMP ('hls-v7-browser-media-push-' + [guid]::NewGuid().ToString('n'))
+New-Item -ItemType Directory -Force -Path $evidenceRoot | Out-Null
+New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
+$installed = $false
+$previousDataDir = $env:WANGUAN_DATA_DIR
+$previousDownloadDir = $env:WANGUAN_DOWNLOAD_DIR
+$previousTcp = $env:WANGUAN_CORE_TCP
+$previousBind = $env:WANGUAN_CORE_BIND
+$result = $null
+$primaryFailure = $null
+$cleanupFailures = New-Object 'System.Collections.Generic.List[string]'
+$expectedNativeHost = [IO.Path]::GetFullPath((Join-Path $InstallDir 'app\resources\WanguanNativeHost.exe'))
+$packagedNativeHostInput = Join-Path $repo 'artifacts\v7-productization\media-push-input\WanguanNativeHost.exe'
+if (-not (Test-Path -LiteralPath $packagedNativeHostInput -PathType Leaf)) {
+    throw "Candidate build input Native Messaging host is missing: $packagedNativeHostInput"
+}
+$packagedNativeHostSha256 = (Get-FileHash -LiteralPath $packagedNativeHostInput -Algorithm SHA256).Hash.ToLowerInvariant()
+if (Test-Path -LiteralPath $expectedNativeHost -PathType Leaf) {
+    throw "Browser media-push gate requires no pre-existing installed Native Messaging host before candidate EXE install: $expectedNativeHost"
+}
+$preEdgeRegistration = @(Get-NativeHostRegistration 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts')
+$preFirefoxRegistration = @(Get-NativeHostRegistration 'HKCU:\Software\Mozilla\NativeMessagingHosts')
+if ($preEdgeRegistration.Count -gt 0 -or $preFirefoxRegistration.Count -gt 0) {
+    throw "Browser media-push gate requires no pre-existing HLS Native Messaging registration before candidate EXE install: edge=$($preEdgeRegistration | ConvertTo-Json -Compress) firefox=$($preFirefoxRegistration | ConvertTo-Json -Compress)"
+}
+try {
+    $installExit = Invoke-V7ExeInstall $candidate $InstallDir
+    if ($installExit -ne 0) { throw "Candidate EXE install failed with exit $installExit" }
+    $installed = $true
+    $product = Get-V7InstalledProduct
+    if ($null -eq $product -or [string]$product.version -ne [string]$manifest.product_version) {
+        throw "Installed candidate identity mismatch: $($product | ConvertTo-Json -Compress)"
+    }
+
+    if (-not (Test-Path -LiteralPath $expectedNativeHost -PathType Leaf)) {
+        throw "Installed candidate Native Messaging host is missing: $expectedNativeHost"
+    }
+    $expectedNativeHostSha256 = (Get-FileHash -LiteralPath $expectedNativeHost -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($expectedNativeHostSha256 -ne $packagedNativeHostSha256) {
+        throw "Installed Native Messaging host does not match the current candidate build input: installed=$expectedNativeHostSha256 packaged=$packagedNativeHostSha256"
+    }
+    $edgeRegistration = @(Assert-NativeHostRegistration `
+        'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts' `
+        'Edge' `
+        'allowed_origins' `
+        'chrome-extension://jpdockcjeepfcnjpjgmkpbhohbgkillb/' `
+        $expectedNativeHost)
+    $firefoxRegistration = @(Assert-NativeHostRegistration `
+        'HKCU:\Software\Mozilla\NativeMessagingHosts' `
+        'Firefox' `
+        'allowed_extensions' `
+        'wanguan@ciaooo55.com' `
+        $expectedNativeHost)
+    if ([string]$edgeRegistration[0].host_sha256 -ne $expectedNativeHostSha256 -or
+        [string]$firefoxRegistration[0].host_sha256 -ne $expectedNativeHostSha256) {
+        throw 'Native Messaging registration host digests do not match the installed candidate host.'
+    }
+
+    $chromiumDir = Join-Path $tempRoot 'chromium-extension'
+    $firefoxDir = Join-Path $tempRoot 'firefox-extension'
+    Expand-Archive -LiteralPath $chromiumZip -DestinationPath $chromiumDir -Force
+    Expand-Archive -LiteralPath $firefoxZip -DestinationPath $firefoxDir -Force
+    foreach ($extensionDir in @($chromiumDir, $firefoxDir)) {
+        if (-not (Test-Path -LiteralPath (Join-Path $extensionDir 'manifest.json') -PathType Leaf)) {
+            throw "Candidate extension archive is missing manifest.json after extraction: $extensionDir"
+        }
+    }
+
+    $corePort = Get-FreeTcpPort
+    $isolatedRoot = Join-Path $tempRoot 'runtime-state'
+    $env:WANGUAN_DATA_DIR = Join-Path $isolatedRoot 'data'
+    $env:WANGUAN_DOWNLOAD_DIR = Join-Path $isolatedRoot 'downloads'
+    $env:WANGUAN_CORE_TCP = '1'
+    $env:WANGUAN_CORE_BIND = "127.0.0.1:$corePort"
+    New-Item -ItemType Directory -Force -Path $env:WANGUAN_DATA_DIR, $env:WANGUAN_DOWNLOAD_DIR | Out-Null
+
+    $launcherPath = Join-Path $InstallDir 'Wanguan.exe'
+    if (-not (Test-Path -LiteralPath $launcherPath -PathType Leaf)) { throw "Installed launcher is missing: $launcherPath" }
+    $launcher = Start-Process -FilePath $launcherPath -WorkingDirectory $InstallDir -PassThru
+    $deadline = (Get-Date).AddSeconds(60)
+    do {
+        Start-Sleep -Milliseconds 250
+        $engine = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue | Where-Object {
+            $_.Name -eq 'WanguanEngine.exe' -and $_.ExecutablePath -and $_.ExecutablePath.StartsWith($InstallDir, [StringComparison]::OrdinalIgnoreCase)
+        }) | Select-Object -First 1
+    } while (-not $engine -and (Get-Date) -lt $deadline)
+    if (-not $engine) { throw 'Installed candidate did not start its Engine.' }
+
+    $reports = [ordered]@{}
+    foreach ($browser in @('edge', 'firefox')) {
+        $extensionDir = if ($browser -eq 'edge') { $chromiumDir } else { $firefoxDir }
+        $reportPath = Join-Path $evidenceRoot "$browser-tvbox-real.json"
+        if (Test-Path -LiteralPath $reportPath) {
+            Remove-Item -LiteralPath $reportPath -Force -ErrorAction Stop
+        }
+        $arguments = @(
+            (Join-Path $PSScriptRoot 'smoke_extension_tvbox_real.py'),
+            '--browser', $browser,
+            '--extension', $extensionDir,
+            '--core-port', [string]$corePort,
+            '--expected-host', $ExpectedTvboxHost,
+            '--ffmpeg', $ffmpegExe,
+            '--output', $reportPath
+        )
+        $binary = if ($browser -eq 'edge') { $edgeExe } else { $firefoxExe }
+        $driver = if ($browser -eq 'edge') { $edgeDriverPath } else { $firefoxDriverPath }
+        if ($binary) { $arguments += @('--browser-binary', $binary) }
+        if ($driver) { $arguments += @('--driver', $driver) }
+        $captured = @(& $pythonExe @arguments 2>&1 | ForEach-Object { $_.ToString() })
+        if ($LASTEXITCODE -ne 0) { throw "$browser installed-browser TVBox smoke failed: $($captured -join [Environment]::NewLine)" }
+        if (-not (Test-Path -LiteralPath $reportPath -PathType Leaf)) {
+            throw "$browser installed-browser TVBox smoke did not create a fresh report: $reportPath"
+        }
+        $report = [IO.File]::ReadAllText($reportPath, $utf8NoBom) | ConvertFrom-Json
+        if ($report.passed -ne $true -or [string]$report.expected_receiver_host -ne $ExpectedTvboxHost) {
+            throw "$browser TVBox report failed identity validation: $($report | ConvertTo-Json -Compress)"
+        }
+        $reports[$browser] = [ordered]@{
+            path = $reportPath.Substring($repo.Length + 1).Replace('\', '/')
+            sha256 = (Get-FileHash -LiteralPath $reportPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            receiver_host = [string]$report.expected_receiver_host
+            fixture_sha256 = [string]$report.fixture_sha256
+        }
+    }
+
+    $result = [ordered]@{
+        schema = 1
+        passed = $true
+        product_version = [string]$manifest.product_version
+        source_commit = $currentCommit
+        source_tree = $currentTree
+        candidate_manifest_sha256 = (Get-FileHash -LiteralPath $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+        candidate_exe_sha256 = (Get-FileHash -LiteralPath $candidate -Algorithm SHA256).Hash.ToLowerInvariant()
+        installed_product = $product
+        native_host_executable = [ordered]@{
+            path = $expectedNativeHost
+            sha256 = $expectedNativeHostSha256
+            packaged_input_path = 'artifacts/v7-productization/media-push-input/WanguanNativeHost.exe'
+            packaged_input_sha256 = $packagedNativeHostSha256
+        }
+        edge_registration = $edgeRegistration
+        firefox_registration = $firefoxRegistration
+        expected_receiver_host = $ExpectedTvboxHost
+        browser_reports = $reports
+    }
+} catch {
+    $primaryFailure = $_
+} finally {
+    try {
+        & powershell.exe -NoProfile -ExecutionPolicy Bypass -File (Join-Path $PSScriptRoot '..\install\shutdown-running.ps1') -InstallDir $InstallDir | Out-Null
+        if ($LASTEXITCODE -ne 0) {
+            $cleanupFailures.Add("shutdown-running.ps1 exited with $LASTEXITCODE")
+        }
+    } catch {
+        $cleanupFailures.Add("shutdown-running.ps1 failed: $($_.Exception.Message)")
+    }
+    if ($installed) {
+        try {
+            $uninstallExit = Invoke-V7ExeUninstall $InstallDir
+            if ($uninstallExit -ne 0) {
+                $cleanupFailures.Add("candidate EXE uninstall failed with exit $uninstallExit")
+            }
+        } catch {
+            $cleanupFailures.Add("candidate EXE uninstall threw: $($_.Exception.Message)")
+        }
+    }
+    try {
+        if ($null -ne (Get-V7InstalledProduct)) {
+            $cleanupFailures.Add('candidate EXE product registration survived cleanup')
+        }
+    } catch {
+        $cleanupFailures.Add("failed to verify EXE product cleanup: $($_.Exception.Message)")
+    }
+    if (Test-Path -LiteralPath $expectedNativeHost -PathType Leaf) {
+        $cleanupFailures.Add("installed Native Messaging host survived cleanup: $expectedNativeHost")
+    }
+    try {
+        $postEdgeRegistration = @(Get-NativeHostRegistration 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts')
+        if ($postEdgeRegistration.Count -gt 0) {
+            $cleanupFailures.Add('Edge Native Messaging registration survived cleanup')
+        }
+    } catch {
+        $cleanupFailures.Add("failed to verify Edge registration cleanup: $($_.Exception.Message)")
+    }
+    try {
+        $postFirefoxRegistration = @(Get-NativeHostRegistration 'HKCU:\Software\Mozilla\NativeMessagingHosts')
+        if ($postFirefoxRegistration.Count -gt 0) {
+            $cleanupFailures.Add('Firefox Native Messaging registration survived cleanup')
+        }
+    } catch {
+        $cleanupFailures.Add("failed to verify Firefox registration cleanup: $($_.Exception.Message)")
+    }
+    foreach ($name in @('WANGUAN_DATA_DIR','WANGUAN_DOWNLOAD_DIR','WANGUAN_CORE_TCP','WANGUAN_CORE_BIND')) {
+        $previous = switch ($name) {
+            'WANGUAN_DATA_DIR' { $previousDataDir }
+            'WANGUAN_DOWNLOAD_DIR' { $previousDownloadDir }
+            'WANGUAN_CORE_TCP' { $previousTcp }
+            'WANGUAN_CORE_BIND' { $previousBind }
+        }
+        if ($null -eq $previous -or [String]::IsNullOrEmpty([string]$previous)) { Remove-Item "Env:$name" -ErrorAction SilentlyContinue }
+        else { Set-Item "Env:$name" $previous }
+    }
+    try {
+        Remove-Item -LiteralPath $tempRoot -Recurse -Force -ErrorAction Stop
+    } catch {
+        $cleanupFailures.Add("temporary release-gate state survived cleanup: $($_.Exception.Message)")
+    }
+}
+
+if ($null -ne $primaryFailure) {
+    if ($cleanupFailures.Count -gt 0) {
+        throw "Browser media-push validation failed: $($primaryFailure.Exception.Message); cleanup also failed: $($cleanupFailures -join '; ')"
+    }
+    throw $primaryFailure
+}
+if ($cleanupFailures.Count -gt 0) {
+    throw "Browser media-push cleanup failed after validation: $($cleanupFailures -join '; ')"
+}
+if ($null -eq $result) {
+    throw 'Browser media-push validation completed without a result.'
+}
+Write-Output ($result | ConvertTo-Json -Depth 8 -Compress)

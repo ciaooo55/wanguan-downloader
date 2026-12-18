@@ -1,0 +1,828 @@
+import { Tokens, WorkbenchIcon, AppButton, FieldLabel, HotLineEdit, HotCheckBox, HotComboBox, CheckRow, WindowDragArea, SegmentBlock, SegmentMapBar, HotScrollView, FadePanel, RoundButton, MiddleElideText, SegmentedControl } from "theme.slint";
+export { Tokens, SegmentBlock } from "theme.slint";
+
+export { WorkbenchWindow, TaskRow, NavigationRow, TaskMenuRow, TaskColumn } from "workbench.slint";
+export { TaskEditorWindow } from "task_editor.slint";
+export { DetailsWindow, ConnectionRow } from "details.slint";
+export { SettingsWindow, SettingField, SiteRuleRow } from "settings.slint";
+export { QueueWindow } from "queues.slint";
+export { PlayerWindow, MediaPreviewWindow, MediaView } from "media.slint";
+export { SystemWindow, DecisionWindow } from "system.slint";
+export { ServiceSettingsWindow } from "service_settings.slint";
+export { CastWindow } from "cast_tools.slint";
+import { FileTile, SpeedHistory } from "workbench_components.slint";
+
+component ConfirmNotice inherits Rectangle {
+    in property <bool> error: false;
+    in property <string> text;
+    in property <string> primary-label;
+    in property <string> secondary-label;
+    in property <bool> enabled: true;
+    callback primary();
+    callback secondary();
+    private property <color> tone: root.error ? Tokens.fail : Tokens.warn;
+    private property <bool> entered: false;
+    init => { root.entered = true; }
+    opacity: root.entered ? 1 : 0;
+    animate opacity { duration: Tokens.motion-slow; easing: ease-out; }
+    border-radius: Tokens.card-radius;
+    background: root.error ? Tokens.fail-surface : Tokens.warn-surface;
+    border-width: 1px;
+    border-color: tone.with-alpha(Tokens.dark ? 0.36 : 0.26);
+    clip: true;
+    accessible-role: AccessibleRole.text;
+    accessible-label: root.text;
+    VerticalLayout {
+        padding: 10px;
+        padding-left: 12px;
+        spacing: 7px;
+        HorizontalLayout {
+            spacing: 8px;
+            WorkbenchIcon { name: root.error ? "failed" : "notices"; ink: root.tone; width: 16px; height: 16px; }
+            Text { text: root.text; color: Tokens.ink; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+        }
+        if root.primary-label != "" || root.secondary-label != "": HorizontalLayout {
+            padding-left: 24px;
+            spacing: 6px;
+            alignment: start;
+            if root.primary-label != "": AppButton { label: root.primary-label; enabled: root.enabled; clicked => { root.primary(); } }
+            if root.secondary-label != "": AppButton { label: root.secondary-label; enabled: root.enabled; clicked => { root.secondary(); } }
+        }
+    }
+}
+
+export struct RecentFolder {
+    path: string,
+    label: string,
+}
+
+export component ConfirmWindow inherits Window {
+    in-out property <bool> continuing-queue: false;
+    public function reset-scroll() { detail_scroll.viewport-y = 0px; }
+    icon: @image-url("../../assets/app-icon.png");
+    title: root.window_title;
+    default-font-family: Tokens.type-face;
+    default-font-size: Tokens.text-caption;
+    always-on-top: true;
+    no-frame: true;
+    min-width: 360px;
+    min-height: 240px;
+    preferred-width: 520px;
+    private property <length> queue-height: root.queue_names.length > 1 ? 40px : 0px;
+    out property <length> dialog-height: root.details_expanded ? 540px + root.queue-height + (root.compact ? 16px : 0px)
+        : root.duplicate_text != "" || root.error_text != "" || root.free_space_low ? 468px
+        : 340px + root.queue-height;
+    preferred-height: root.dialog-height;
+    background: Tokens.dialog;
+    in property <string> window_title;
+    in-out property <bool> is_local_payload: false;
+    in property <bool> live-recording;
+    in-out property <string> filename;
+    in-out property <string> download_dir;
+    in-out property <string> save_preview;
+    in-out property <string> free_space_hint;
+    in-out property <bool> free_space_low: false;
+    in-out property <string> url;
+    in-out property <string> source_url;
+    in-out property <string> source_host;
+    in-out property <string> resource_meta;
+    in-out property <string> request_context;
+    in-out property <string> request_details;
+    in-out property <string> category: "other";
+    in-out property <bool> category-overridden: false;
+    in-out property <bool> remember_directory: false;
+    in-out property <bool> suppress_site_kind: false;
+    in-out property <bool> busy: false;
+    in-out property <bool> rejecting: false;
+    in-out property <string> busy_action;
+    in-out property <string> error_text;
+    in-out property <string> error_primary_label;
+    in-out property <string> error_primary_command;
+    in-out property <string> error_secondary_label;
+    in-out property <string> error_secondary_command;
+    in-out property <string> duplicate_text;
+    in-out property <string> duplicate_task_id;
+    in-out property <string> remaining;
+    in-out property <bool> details_expanded: false;
+    in-out property <int> expansion-lift;
+    in property <[string]> queue_names: ["默认队列"];
+    in-out property <int> queue_index: 0;
+    in property <[RecentFolder]> recent_dirs;
+    in-out property <int> recent_dir_index: -1;
+    callback core-events-ready();
+    callback core-resynced(string);
+    callback core-connection-changed(bool);
+    callback open-workbench(bool, string);
+    callback notice(string);
+    callback command(string);
+    callback move-window(float, float);
+    // 每次从隐藏到显示时由 Rust 调用：内容淡入并从下方升起。
+    public function enter() { content.enter(); }
+    private property <bool> compact: false;
+    changed width => { root.compact = root.width < 496px; }
+
+    FocusScope {
+        width: parent.width;
+        height: parent.height;
+        key-pressed(event) => {
+            if (event.text == Key.Return) {
+                if (!root.busy && root.filename != "") { root.command("accept"); }
+                return accept;
+            }
+            if (event.text == Key.Escape) {
+                if (!root.busy) { root.command("reject"); }
+                return accept;
+            }
+            return reject;
+        }
+        // 无边框窗口的圆角、描边和阴影交给 DWM（Win11）或窗口区域（Win10），这里不再自画圆角边框。
+        content := FadePanel {
+            width: parent.width;
+            height: parent.height;
+            rise: 8px;
+            background: Tokens.dialog;
+            VerticalLayout {
+                padding: root.compact ? 14px : 18px;
+                padding-top: root.compact ? 15px : 18px;
+                padding-bottom: root.compact ? 12px : 15px;
+                spacing: 9px;
+                HorizontalLayout {
+                    height: 28px;
+                    spacing: 8px;
+                    WindowDragArea {
+                        horizontal-stretch: 1;
+                        drag(dx, dy) => { root.move-window(dx, dy); }
+                        HorizontalLayout {
+                            spacing: 10px;
+                            Rectangle {
+                                width: 24px; height: 24px; y: (parent.height - self.height) / 2;
+                                border-radius: Tokens.control-radius; background: Tokens.accent-soft; border-width: 1px; border-color: Tokens.accent-border;
+                                Image { source: @image-url("../../assets/app-icon.png"); width: 16px; height: 16px; image-fit: contain; }
+                            }
+                            Text { text: root.is_local_payload ? "保存已接收文件" : root.live-recording ? "确认录制直播" : "确认下载"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
+                            Rectangle { horizontal-stretch: 1; }
+                            if root.remaining != "": Rectangle {
+                                width: remaining-text.preferred-width + 16px; height: 21px; y: (parent.height - self.height) / 2; border-radius: self.height / 2; background: Tokens.info-bg; border-width: 1px; border-color: Tokens.accent-border;
+                                remaining-text := Text { text: root.remaining; color: Tokens.info; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; horizontal-alignment: center; }
+                            }
+                        }
+                    }
+                }
+
+                detail_scroll := HotScrollView {
+                    min-height: 0px;
+                    vertical-stretch: 1;
+                    viewport-height: detail_content.min-height;
+                    viewport-width: self.visible-width;
+                    horizontal-scrollbar-policy: always-off;
+                    vertical-scrollbar-policy: as-needed;
+                    detail_content := VerticalLayout {
+                        width: detail_scroll.visible-width;
+                        height: self.min-height;
+                        padding: 0px;
+                        // cupertino 的滚动条浮在内容上（macOS 样式），右侧始终留出滚动条的位置。
+                        padding-right: 12px;
+                        spacing: 8px;
+
+                        Rectangle {
+                            height: 68px;
+                            border-radius: Tokens.card-radius;
+                            background: Tokens.surface-2;
+                            border-width: 1px;
+                            border-color: Tokens.line;
+                            HorizontalLayout {
+                                padding: 9px;
+                                padding-left: 11px;
+                                spacing: 11px;
+                                // 布局里的子元素 y 会被布局覆盖，用 VerticalLayout 居中图标。
+                                VerticalLayout {
+                                    alignment: center;
+                                    FileTile { kind: root.category == "media" || root.category == "program" || root.category == "archive" ? root.category : "document"; }
+                                }
+                                VerticalLayout {
+                                    horizontal-stretch: 1;
+                                    spacing: 3px;
+                                    alignment: center;
+                                    HotLineEdit {
+                                        text <=> root.filename;
+                                        enabled: !root.busy;
+                                        accessible-label: "文件名";
+                                        placeholder-text: "文件名";
+                                        edited => { root.command("filename_edited"); }
+                                    }
+                                    Text { text: root.resource_meta; color: Tokens.muted; font-size: Tokens.text-caption; overflow: elide; }
+                                }
+                            }
+                        }
+
+                        if root.error_text != "" : ConfirmNotice {
+                            error: true;
+                            text: root.error_text;
+                            enabled: !root.busy;
+                            primary-label: root.error_primary_label;
+                            secondary-label: root.error_secondary_label;
+                            primary => { root.command(root.error_primary_command); }
+                            secondary => { root.command(root.error_secondary_command); }
+                        }
+
+                        if root.free_space_low && root.error_text == "" : ConfirmNotice {
+                            error: true;
+                            text: root.free_space_hint;
+                            enabled: !root.busy;
+                            primary-label: "选择其他位置";
+                            primary => { root.command("browse"); }
+                        }
+
+                        if root.duplicate_text != "" && root.error_text == "" : ConfirmNotice {
+                            text: root.duplicate_text;
+                            enabled: !root.busy;
+                            primary-label: "查看已有任务";
+                            secondary-label: "另存为新文件";
+                            primary => { root.command("open_existing"); }
+                            secondary => { root.command("rename_copy"); }
+                        }
+
+                        VerticalLayout {
+                            spacing: 4px;
+                            HorizontalLayout {
+                                height: Tokens.control-height;
+                                spacing: 8px;
+                                FieldLabel { label: "保存到"; width: 42px; vertical-alignment: center; }
+                                HotLineEdit {
+                                    text <=> root.download_dir;
+                                    show-end-when-unfocused: true;
+                                    Tooltip { text: @markdown("\{root.download_dir}"); }
+                                    enabled: !root.busy;
+                                    horizontal-stretch: 1;
+                                    accessible-label: "保存位置";
+                                    edited => { root.command("dir_edited"); }
+                                }
+                                if root.compact: AppButton { icon-only: true; icon: "folder"; label: "选择保存位置"; enabled: !root.busy; clicked => { root.command("browse"); } }
+                                if !root.compact: AppButton { label: "选择"; icon: "folder"; min-width: 64px; enabled: !root.busy; clicked => { root.command("browse"); } }
+                            }
+                            // 保存位置的附属信息一行放下：左边磁盘余量，右边「记住此分类的保存位置」。
+                            HorizontalLayout {
+                                padding-left: root.compact ? 0px : 50px;
+                                spacing: 5px;
+                                if root.free_space_hint != "" && !root.free_space_low: WorkbenchIcon { name: "disk"; ink: Tokens.faint; width: 12px; height: 12px; y: (parent.height - self.height) / 2; }
+                                if root.free_space_hint != "" && !root.free_space_low: Text {
+                                    text: root.free_space_hint;
+                                    color: Tokens.faint;
+                                    font-size: Tokens.text-caption;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                }
+                                Rectangle { horizontal-stretch: 1; }
+                                HotCheckBox {
+                                    font-size: Tokens.text-caption;
+                                    text: "记住此分类的位置";
+                                    enabled: !root.busy;
+                                    checked <=> root.remember_directory;
+                                }
+                            }
+                        }
+
+                        if root.recent_dirs.length > 1 : HorizontalLayout {
+                            height: Tokens.control-height-small;
+                            padding-left: 50px;
+                            spacing: 0px;
+                            alignment: start;
+                            HorizontalLayout {
+                                padding-right: 6px;
+                                Text {
+                                    text: "常用";
+                                    color: Tokens.faint;
+                                    font-size: Tokens.text-caption;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            for dir[idx] in root.recent_dirs: VerticalLayout {
+                                if idx != root.recent_dir_index && idx < 4: HorizontalLayout {
+                                    padding-right: 6px;
+                                    AppButton { height: Tokens.control-height-small;
+                                        label: dir.label;
+                                        accessible-label: dir.path;
+                                        icon: "folder";
+                                        hint: "常用保存位置 " + dir.path;
+                                        enabled: !root.busy;
+                                        clicked => {
+                                            root.recent_dir_index = idx;
+                                            root.download_dir = dir.path;
+                                            root.command("recent_dir");
+                                        }
+                                    }
+                                }
+                            }
+                        }
+
+                        HorizontalLayout {
+                            height: 34px;
+                            spacing: 8px;
+                            FieldLabel { label: "分类"; width: 42px; vertical-alignment: center; }
+                            SegmentedControl {
+                                horizontal-stretch: 1;
+                                y: (parent.height - self.height) / 2;
+                                a11y-label: "分类";
+                                enabled: !root.busy;
+                                labels: ["媒体", "程序", "压缩包", "其他"];
+                                current: root.category == "media" ? 0 : root.category == "program" ? 1 : root.category == "archive" ? 2 : 3;
+                                selected(index) => {
+                                    root.command("category:" + ["media", "program", "archive", "other"][index]);
+                                }
+                            }
+                        }
+
+                        if root.queue_names.length > 1: HorizontalLayout {
+                            height: Tokens.control-height;
+                            spacing: 8px;
+                            FieldLabel { label: "队列"; width: 42px; vertical-alignment: center; }
+                            HotComboBox {
+                                height: Tokens.control-height;
+                                horizontal-stretch: 1;
+                                model: root.queue_names;
+                                a11y-label: "下载队列";
+                                enabled: !root.busy;
+                                property <int> bound: root.queue_index;
+                                current-index: root.queue_index;
+                                changed bound => { self.current-index = root.queue_index; }
+                                selected(value) => { root.queue_index = self.current-index; }
+                            }
+                        }
+
+                        if (root.details_expanded || root.suppress_site_kind) && root.source_host != "" : CheckRow {
+                            label: "取消时，忽略本站同类下载提示";
+                            enabled: !root.busy;
+                            checked <=> root.suppress_site_kind;
+                            toggled(value) => { root.suppress_site_kind = value; }
+                        }
+                        if root.details_expanded && !root.is_local_payload: HorizontalLayout {
+                            spacing: 6px;
+                            Text { text: "请求头、代理、限速与计划"; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+                            AppButton {
+                                label: "在主窗口编辑";
+                                icon: "settings";
+                                enabled: !root.busy;
+                                clicked => { root.command("open_editor"); }
+                            }
+                        }
+                        Rectangle {
+                            height: root.details_expanded ? details.preferred-height : 0px;
+                            opacity: root.details_expanded ? 1 : 0;
+                            visible: self.height > 0px;
+                            clip: true;
+                            animate height, opacity { duration: Tokens.motion-slow; easing: ease-out; }
+                            border-radius: Tokens.card-radius;
+                            border-width: 1px;
+                            border-color: Tokens.line;
+                            background: Tokens.surface-2;
+                            details := VerticalLayout {
+                                y: 0px;
+                                height: self.preferred-height;
+                                padding: 10px;
+                                spacing: 5px;
+                                HorizontalLayout {
+                                    Text { text: "来源与请求"; color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; }
+                                    Rectangle { horizontal-stretch: 1; }
+                                    Text { text: root.request_context; color: Tokens.muted; font-size: Tokens.text-caption; }
+                                }
+                                if root.source_url != "" || root.source_host != "" : Text { text: "来源网页  " + (root.source_url != "" ? root.source_url : root.source_host); color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
+                                Text { text: "下载地址  " + root.url; color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
+                                Text { text: "保存为  " + (root.save_preview != "" ? root.save_preview : root.download_dir + (root.download_dir == "" ? "" : "\\") + root.filename); color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
+                                Text { text: root.request_details; color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap; }
+                            }
+                        }
+                    }
+                }
+                Rectangle { height: 1px; background: Tokens.line; }
+                HorizontalLayout {
+                    height: Tokens.control-height;
+                    spacing: root.compact ? 6px : 8px;
+                    AppButton {
+                        label: root.details_expanded ? "收起" : "更多";
+                        icon-only: root.compact;
+                        icon: root.details_expanded ? "chevron-up" : "chevron-down";
+                        checked: root.details_expanded;
+                        enabled: !root.busy;
+                        clicked => { root.reset-scroll(); root.command("more"); }
+                    }
+                    Rectangle { horizontal-stretch: 1; }
+                    AppButton { label: "取消"; busy-label: "正在取消"; min-width: root.compact ? 56px : 64px; busy: root.busy && root.rejecting; enabled: !root.busy; clicked => { root.command("reject"); } }
+                    AppButton { label: root.is_local_payload ? "暂存列表" : root.live-recording ? "稍后录制" : "稍后下载"; busy-label: "正在加入"; min-width: root.compact ? 72px : 78px; busy: root.busy && !root.rejecting && root.busy_action == "accept_paused"; enabled: !root.busy && root.filename != ""; clicked => { root.command("accept_paused"); } }
+                    AppButton { label: root.is_local_payload ? "保存文件" : root.live-recording ? "开始录制" : "开始下载"; busy-label: root.is_local_payload ? "正在保存" : "正在开始"; busy: root.busy && !root.rejecting && root.busy_action != "accept_paused"; min-width: root.compact ? 84px : 96px; primary: true; enabled: !root.busy && root.filename != ""; clicked => { root.command("accept"); } }
+                }
+            }
+        }
+    }
+}
+
+// 下载进度浮窗（iOS 风格）：默认只有状态标题（状态 + 百分比）、文件名、进度条 + 圆形按钮、一行状态；
+// 速度曲线和分段图收进「详情」。限速、完成后动作是全局设置，只在主窗口状态栏和设置里改，这里不再重复。
+export component ProgressWindow inherits Window {
+    icon: @image-url("../../assets/app-icon.png");
+    title: headline;
+    default-font-family: Tokens.type-face;
+    default-font-size: Tokens.text-caption;
+    min-width: 380px;
+    preferred-width: 380px;
+    min-height: 140px;
+    preferred-height: root.expanded ? 290px : root.failed ? 176px : 140px;
+    background: Tokens.dialog;
+    always-on-top: true;
+    no-frame: true;
+    // Rust 合成：「正在下载 · 42%」「已暂停 · 42%」「合并中」等，状态行就不再重复这些字。
+    in-out property <string> headline: "正在下载";
+    // 文件名按 split_name_tail 切成两段：filename 可省略，filename_tail（集数、扩展名）始终显示。
+    in-out property <string> filename;
+    in-out property <string> filename_tail;
+    // Rust 合成的一行状态：已下载 / 总大小 · 速度 · 剩余（暂停、本地处理时换成对应说明）。
+    in-out property <string> status_line;
+    in-out property <float> progress;
+    in-out property <[SegmentBlock]> segments;
+    in-out property <bool> processing: false;
+    in-out property <bool> progress_known;
+    in-out property <bool> hidden_by_user: false;
+    in-out property <bool> action_busy: false;
+    in-out property <bool> action_error: false;
+    in-out property <string> action_text;
+    in-out property <bool> expanded: false;
+    in-out property <int> expansion-lift;
+    in-out property <bool> paused: false;
+    in-out property <bool> failed: false;
+    in property <bool> can-pause: true;
+    in property <bool> can-finish: false;
+    in-out property <int> task_index: 1;
+    in-out property <int> task_count: 1;
+    in-out property <[float]> speed_history;
+    in-out property <string> speed_stats;
+    in-out property <string> connection_summary;
+    in-out property <bool> can_open_folder: true;
+    // Set by Rust when a task command is sent; the HUD renderer clears
+    // the busy state once the task snapshot reaches the requested state.
+    in-out property <string> pending_action;
+    callback command(string);
+    callback move-window(float, float);
+    public function enter() { content.enter(); }
+    private property <color> tint: root.failed || root.action_error ? Tokens.fail : (root.paused || root.processing) ? Tokens.warn : Tokens.accent;
+    // 圆角、描边交给 DWM / 窗口区域（见 round_native_window），不自画。
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Tokens.dialog;
+        content := FadePanel {
+            rise: 6px;
+            VerticalLayout {
+                padding: 14px;
+                padding-top: 10px;
+                spacing: 0px;
+                HorizontalLayout {
+                    height: Tokens.control-height;
+                    spacing: 2px;
+                    WindowDragArea {
+                        horizontal-stretch: 1;
+                        drag(dx, dy) => { root.move-window(dx, dy); }
+                        HorizontalLayout {
+                            spacing: 7px;
+                            WorkbenchIcon {
+                                name: root.failed || root.action_error ? "failed" : root.paused ? "paused" : root.processing ? "queued" : "running";
+                                width: 16px; height: 16px; y: (parent.height - self.height) / 2;
+                                ink: root.tint;
+                            }
+                            Text { text: root.headline; color: root.tint; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; overflow: elide; }
+                            Rectangle { horizontal-stretch: 1; }
+                        }
+                    }
+                    if root.task_count > 1: HorizontalLayout {
+                        spacing: 0px;
+                        AppButton { subtle: true; icon-only: true; icon: "chevron-left"; label: "上一个下载任务"; clicked => { root.command("prev_task"); } }
+                        Text {
+                            text: "\{root.task_index}/\{root.task_count}";
+                            color: Tokens.muted;
+                            font-size: Tokens.text-caption;
+                            vertical-alignment: center;
+                            horizontal-alignment: center;
+                            min-width: 26px;
+                        }
+                        AppButton { subtle: true; icon-only: true; icon: "chevron-right"; label: "下一个下载任务"; clicked => { root.command("next_task"); } }
+                    }
+                    AppButton {
+                        subtle: true;
+                        icon-only: true;
+                        icon: root.expanded ? "chevron-up" : "chevron-down";
+                        checked: root.expanded;
+                        label: root.expanded ? "隐藏详情" : "显示详情";
+                        clicked => { root.command("toggle_expand"); }
+                    }
+                    AppButton { subtle: true; icon-only: true; icon: "close"; label: root.failed || root.paused ? "隐藏进度窗口" : root.can-finish ? "隐藏进度窗口，录制继续" : "关闭进度窗口，下载继续"; clicked => { root.command("hide_progress"); } }
+                }
+                Rectangle { height: 6px; }
+                MiddleElideText { head: root.filename; tail: root.filename_tail; font-size: Tokens.text-subtitle; font-weight: 600; }
+                Rectangle { height: 8px; }
+                HorizontalLayout {
+                    height: Tokens.control-height;
+                    spacing: 8px;
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        height: 6px;
+                        y: (parent.height - self.height) / 2;
+                        border-radius: self.height / 2;
+                        background: Tokens.surface-3;
+                        clip: true;
+                        private property <bool> determinate: root.progress_known && !root.processing;
+                        // 不定进度扫光：只有不定态、未暂停、未失败、未减弱动效时才读 animation-tick()，确定进度时不逐帧重绘。
+                        private property <length> sweep-x: self.determinate || Tokens.reduce-motion || root.paused || root.failed ? self.width * 0.35 : (self.width * 1.3) * Math.mod(animation-tick() / 1800ms, 1) - self.width * 0.3;
+                        // 确定进度：宽度平滑追到新值（事件约每 250ms 一次，过渡 320ms 衔接成连续的推进）。
+                        Rectangle {
+                            x: 0px;
+                            width: parent.width * Math.clamp(root.progress, 0, 1);
+                            height: parent.height;
+                            border-radius: parent.border-radius;
+                            background: root.tint;
+                            opacity: parent.determinate ? 1 : 0;
+                            animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                            animate background, opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                        }
+                        Rectangle {
+                            x: max(0px, parent.sweep-x);
+                            width: max(0px, min(parent.width, parent.sweep-x + parent.width * 0.3) - max(0px, parent.sweep-x));
+                            height: parent.height;
+                            border-radius: parent.border-radius;
+                            background: root.tint;
+                            opacity: parent.determinate || root.failed ? 0 : 1;
+                            animate background, opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                        }
+                    }
+                    Rectangle { width: 2px; }
+                    if root.can-pause || root.paused || root.failed: RoundButton {
+                        icon: "pause";
+                        alt-icon: root.failed ? "retry" : "play";
+                        alternate: root.paused || root.failed;
+                        label: root.failed ? "重试" : root.paused ? "继续" : "暂停";
+                        busy: root.action_busy && (root.pending_action == "pause" || root.pending_action == "resume" || root.pending_action == "retry");
+                        enabled: !root.action_busy && !root.processing;
+                        clicked => { root.command(root.failed ? "retry" : root.paused ? "resume" : "pause"); }
+                    }
+                    if root.can-finish: AppButton {
+                        icon: "save";
+                        label: "结束并保存";
+                        busy: root.action_busy && root.pending_action == "finish";
+                        enabled: !root.action_busy;
+                        clicked => { root.command("finish"); }
+                    }
+                    if root.can-finish: AppButton {
+                        label: "取消录制";
+                        danger: true;
+                        busy: root.action_busy && root.pending_action == "cancel";
+                        enabled: !root.action_busy;
+                        clicked => { root.command("cancel"); }
+                    }
+                    if !root.can-finish: RoundButton {
+                        icon: root.failed ? "close" : "stop";
+                        label: root.failed ? "关闭失败提示" : "取消下载";
+                        busy: root.action_busy && root.pending_action == "cancel";
+                        enabled: !root.action_busy;
+                        clicked => { root.command(root.failed ? "dismiss_failed" : "cancel"); }
+                    }
+                }
+                Text {
+                    text: root.action_text != "" ? root.action_text : root.status_line;
+                    color: root.failed || root.action_error ? Tokens.fail : Tokens.muted;
+                    font-size: Tokens.text-caption;
+                    overflow: elide;
+                    animate color { duration: Tokens.motion-fast; }
+                    Tooltip { text: @markdown("\{root.action_text != "" ? root.action_text : root.status_line}"); }
+                }
+                if root.failed && !root.expanded: HorizontalLayout {
+                    padding-top: 8px;
+                    alignment: end;
+                    AppButton { label: "查看失败任务"; icon: "details"; clicked => { root.command("open_workbench"); } }
+                }
+                // 详情：不用 if，高度从 0 展开到内容高度并淡入（收起反之）；窗口尺寸由 Rust 同步切换。
+                Rectangle {
+                    height: root.expanded ? expand-body.preferred-height : 0px;
+                    opacity: root.expanded ? 1 : 0;
+                    visible: self.height > 0.5px;
+                    clip: true;
+                    animate height { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                    animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+                expand-body := VerticalLayout {
+                    y: 0px;
+                    height: self.preferred-height;
+                    padding-top: 12px;
+                    spacing: 10px;
+                    Rectangle {
+                        border-radius: Tokens.card-radius;
+                        background: Tokens.surface;
+                        border-width: 1px;
+                        border-color: Tokens.hairline;
+                        VerticalLayout {
+                            padding: 10px;
+                            padding-left: 12px;
+                            padding-right: 12px;
+                            spacing: 8px;
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "速度"; color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
+                                Text {
+                                    text: root.speed_stats != "" ? root.speed_stats : "等待采样";
+                                    color: Tokens.muted;
+                                    font-size: Tokens.text-caption;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            SpeedHistory { height: 30px; samples: root.speed_history; tint: root.tint; }
+                            HorizontalLayout {
+                                spacing: 6px;
+                                Text { text: "连接"; color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
+                                Text {
+                                    text: root.connection_summary;
+                                    color: Tokens.muted;
+                                    font-size: Tokens.text-caption;
+                                    horizontal-alignment: right;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    horizontal-stretch: 1;
+                                }
+                            }
+                            if root.segments.length > 1: SegmentMapBar { height: 6px; border-radius: self.height / 2; segments: root.segments; }
+                        }
+                    }
+                    // 两个去处靠右并排（macOS 面板的按钮习惯），不再左右各贴一边。
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: end;
+                        AppButton { label: "打开目录"; icon: "folder"; enabled: root.can_open_folder; clicked => { root.command("open_folder"); } }
+                        AppButton { label: root.failed ? "查看失败任务" : "在主窗口查看"; icon: "details"; clicked => { root.command("open_workbench"); } }
+                    }
+                }
+                }
+                Rectangle { vertical-stretch: 1; }
+            }
+        }
+    }
+}
+
+export component CompleteWindow inherits Window {
+    icon: @image-url("../../assets/app-icon.png");
+    title: root.window_title;
+    default-font-family: Tokens.type-face;
+    default-font-size: Tokens.text-caption;
+    always-on-top: true;
+    no-frame: true;
+    min-width: 330px;
+    // 报错只占一行（省略 + 悬停看全文），所以固定增量即可，底部按钮不会被挤出窗口。
+    min-height: 160px + (root.power_hint != "" ? 80px : 0px) + (root.action_text != "" ? 24px : 0px);
+    preferred-width: 330px;
+    preferred-height: self.min-height;
+    background: Tokens.dialog;
+    in property <string> window_title;
+    in-out property <string> filename;
+    in-out property <string> filename_tail;
+    // 文件类型（media / program / archive / document / file），文件卡显示对应图标。
+    in-out property <string> kind: "file";
+    in-out property <string> details;
+    in property <string> compact-details;
+    in-out property <string> power_hint;
+    in-out property <string> power_action_label;
+    in-out property <int> power_seconds: 0;
+    in-out property <string> task_id;
+    in-out property <string> pending-action;
+    in-out property <int> action-generation: 0;
+    out property <bool> opening-file: root.action_busy && (root.pending-action == "open_file" || root.pending-action == "open_folder");
+    in-out property <bool> entered: true;
+    in-out property <bool> action_busy;
+    in-out property <string> action_text;
+    callback command(string);
+    callback move-window(float, float);
+    // 圆角、描边交给 DWM / 窗口区域，不自画。
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        background: Tokens.dialog;
+        // 进场：淡入并从下方 10px 弹上来（macOS 通知横幅的动效）。
+        opacity: Tokens.reduce-motion || root.entered ? 1 : 0;
+        y: Tokens.reduce-motion || root.entered ? 0px : 10px;
+        animate opacity { duration: root.entered ? Tokens.motion : 0ms; easing: ease-out; }
+        animate y { duration: root.entered ? Tokens.motion-slow : 0ms; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        VerticalLayout {
+            padding: 12px;
+            padding-top: 13px;
+            spacing: 8px;
+            HorizontalLayout {
+                height: Tokens.control-height;
+                WindowDragArea {
+                    horizontal-stretch: 1;
+                    drag(dx, dy) => { root.move-window(dx, dy); }
+                    HorizontalLayout {
+                        spacing: 8px;
+                        Rectangle { width: 20px; height: 20px;
+                            Rectangle {
+                                width: Tokens.reduce-motion || root.entered ? 20px : 12px; height: self.width;
+                                x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
+                                border-radius: self.width / 2; background: Tokens.done;
+                                animate width { duration: Tokens.motion-slow; easing: ease-out-back; }
+                                WorkbenchIcon { name: "check"; ink: Tokens.on-accent; width: parent.width * 0.7; height: self.width; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
+                            }
+                        }
+                        Text { text: "下载完成"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; }
+                        Rectangle { horizontal-stretch: 1; }
+                    }
+                }
+                if root.power_hint == "" && root.power_seconds <= 0 : AppButton {
+                    icon: "close"; icon-only: true; subtle: true; label: "关闭下载完成窗口";
+                    clicked => { root.command("hide_complete"); }
+                }
+            }
+            Rectangle {
+                height: 64px;
+                HorizontalLayout {
+                    padding: 2px; spacing: 10px;
+                    Rectangle {
+                        width: 40px; height: 40px; y: (parent.height - self.height) / 2; border-radius: Tokens.card-radius; background: Tokens.dark ? Tokens.surface-3 : Tokens.surface-2;
+                        FileTile { kind: root.kind; x: 10px; y: 10px; }
+                    }
+                    VerticalLayout {
+                        alignment: center; spacing: 3px; min-width: 0px;
+                        MiddleElideText { head: root.filename; tail: root.filename_tail; font-weight: 600; }
+                        full-details := Text {
+                            private property <bool> shorten: root.compact-details != "" && self.preferred-width > self.width;
+                            text: root.details; color: self.shorten ? transparent : Tokens.muted;
+                            font-size: Tokens.text-caption; overflow: elide;
+                            if full-details.shorten: Text {
+                                width: parent.width; height: parent.height; text: root.compact-details;
+                                color: Tokens.muted; font-size: Tokens.text-caption; overflow: elide; accessible-role: none;
+                            }
+                            Tooltip { text: @markdown("\{root.details}"); }
+                        }
+                    }
+                }
+            }
+            if root.power_hint != "" : Rectangle {
+                border-radius: Tokens.control-radius;
+                background: Tokens.warn-surface;
+                border-width: 1px;
+                border-color: Tokens.warn.with-alpha(Tokens.dark ? 0.36 : 0.26);
+                clip: true;
+                accessible-role: AccessibleRole.text;
+                accessible-label: power-text.text;
+                VerticalLayout {
+                    padding: 8px; padding-left: 12px; spacing: 6px;
+                    HorizontalLayout {
+                        spacing: 6px;
+                        WorkbenchIcon { name: "queued"; ink: Tokens.warn; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
+                        power-text := Text {
+                            text: root.power_action_label == "" ? root.power_hint : root.power_seconds > 0 ? "将在 \{root.power_seconds} 秒后\{root.power_action_label}" : "即将\{root.power_action_label}";
+                            color: Tokens.ink; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
+                        }
+                    }
+                    HorizontalLayout {
+                        spacing: 6px;
+                        alignment: start;
+                        AppButton {
+                            label: root.power_action_label != "" ? "取消" + root.power_action_label : "取消操作";
+                            busy-label: "正在取消";
+                            busy: root.action_busy && root.pending-action == "cancel_power";
+                            enabled: !root.action_busy || root.opening-file;
+                            danger: true;
+                            clicked => { root.command("cancel_power"); }
+                        }
+                        AppButton {
+                            label: "立即执行";
+                            busy-label: "正在执行";
+                            busy: root.action_busy && root.pending-action == "confirm_power";
+                            enabled: !root.action_busy;
+                            clicked => { root.command("confirm_power"); }
+                        }
+                    }
+                }
+            }
+            Timer {
+                interval: 1s;
+                running: root.power_hint != "" && root.power_seconds > 0;
+                triggered => {
+                    if root.power_seconds <= 1 {
+                        root.power_seconds = 0;
+                        root.power_hint = "";
+                        root.power_action_label = "";
+                        root.command("power_expired");
+                    } else {
+                        root.power_seconds -= 1;
+                    }
+                }
+            }
+            if root.action_text != "" : Rectangle {
+                height: error-text.preferred-height;
+                error-text := Text { width: parent.width; text: root.action_text; color: Tokens.fail; font-size: Tokens.text-caption; overflow: elide; }
+                Tooltip { text: @markdown("\{root.action_text}"); }
+            }
+            HorizontalLayout {
+                spacing: 8px;
+                Rectangle { horizontal-stretch: 1; }
+                AppButton { label: "打开目录"; icon: "folder"; busy-label: "正在打开"; busy: root.action_busy && root.pending-action == "open_folder"; enabled: root.task_id != "" && !root.action_busy; clicked => { root.command("open_folder"); } }
+                AppButton { label: "打开文件"; icon: "file"; busy-label: "正在打开"; busy: root.action_busy && root.pending-action == "open_file"; enabled: root.task_id != "" && !root.action_busy; primary: true; clicked => { root.command("open_file"); } }
+            }
+        }
+    }
+}

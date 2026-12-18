@@ -1,0 +1,105 @@
+name: Wanguan Downloader Candidate Installer Regression
+
+on:
+  workflow_dispatch:
+    inputs:
+      candidate_run_id:
+        description: Existing candidate package run whose exact EXE bytes are tested
+        required: true
+        type: string
+      exe_only:
+        description: Run only the EXE startup regression (lifecycle evidence is already available)
+        default: false
+        type: boolean
+
+permissions:
+  actions: read
+  contents: read
+
+jobs:
+  installers:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    env:
+      PYTHONUTF8: '1'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Prepare checkpoint validation
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check psutil==7.2.2
+      - name: Receive and bind candidate EXE
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CANDIDATE_RUN_ID: ${{ inputs.candidate_run_id }}
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          if ($env:CANDIDATE_RUN_ID -notmatch '^\d+$') { throw 'Candidate run ID must be numeric.' }
+          $run = gh api "repos/$env:GITHUB_REPOSITORY/actions/runs/$env:CANDIDATE_RUN_ID" | ConvertFrom-Json
+          if ($run.path -ne '.github/workflows/package-v7-candidate.yml' -or $run.event -ne 'workflow_dispatch' -or $run.head_repository.full_name -ne $env:GITHUB_REPOSITORY) { throw 'Not a candidate package run in this repository.' }
+          $root = 'artifacts/candidate-installer-regression'
+          gh run download $env:CANDIDATE_RUN_ID --name "Wanguan-v7-candidate-$($run.head_sha)" --dir "$root/candidate"
+          $manifestPath = "$root/candidate/ARTIFACT-MANIFEST.json"
+          $manifest = Get-Content $manifestPath -Raw -Encoding utf8 | ConvertFrom-Json
+          if ($manifest.source_commit -ne $run.head_sha) { throw 'Candidate source identity mismatch.' }
+          $exe = Join-Path "$root/candidate" $manifest.artifacts.exe.path
+          if ((Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() -ne $manifest.artifacts.exe.sha256) { throw 'EXE hash mismatch.' }
+          [ordered]@{
+            validation_source_commit = $env:GITHUB_SHA
+            candidate_source_commit = $manifest.source_commit
+            candidate_manifest_sha256 = (Get-FileHash $manifestPath -Algorithm SHA256).Hash.ToLowerInvariant()
+            candidate_exe_sha256 = $manifest.artifacts.exe.sha256
+            candidate_run_id = $env:CANDIDATE_RUN_ID
+          } | ConvertTo-Json | Set-Content "$root/identity.json" -Encoding utf8
+      - name: Verify installed in-place update and failure preservation
+        if: ${{ !inputs.exe_only }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $env:WANGUAN_PYTHON = (Get-Command python.exe -ErrorAction Stop).Source
+          foreach ($scenario in @('Upgrade', 'FailureRollback')) {
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\scripts\validation\verify-v7-exe-lifecycle.ps1 -Scenario $scenario -ApplicationLaunchMode Wmi -CandidateManifestPath artifacts/candidate-installer-regression/candidate/ARTIFACT-MANIFEST.json
+            if ($LASTEXITCODE -ne 0) { throw "EXE lifecycle failed: $scenario" }
+          }
+      - name: Verify EXE uninstall leaves no install directory
+        if: ${{ !inputs.exe_only }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          foreach ($scenario in @('Fresh', 'Upgrade')) {
+            & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\scripts\validation\verify-v7-exe-uninstall-residue.ps1 -Scenario $scenario -CandidateManifestPath artifacts/candidate-installer-regression/candidate/ARTIFACT-MANIFEST.json
+            if ($LASTEXITCODE -ne 0) { throw "EXE uninstall residue check failed: $scenario" }
+          }
+      - name: Verify EXE installation, shortcut and browser startup
+        shell: pwsh
+        run: |
+          $PSNativeCommandUseErrorActionPreference = $true
+          python -m pip install --disable-pip-version-check selenium websocket-client
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\scripts\validation\verify-v7-exe-startup.ps1 -CandidateManifestPath artifacts/candidate-installer-regression/candidate/ARTIFACT-MANIFEST.json -CheckBrowserLaunch
+          if ($LASTEXITCODE -ne 0) { throw 'EXE installation/startup regression failed.' }
+      - name: Verify real EXE repair with an unknown private Core endpoint
+        if: ${{ !inputs.exe_only }}
+        shell: pwsh
+        run: |
+          & powershell.exe -NoProfile -NonInteractive -ExecutionPolicy Bypass -File .\scripts\validation\verify-v7-custom-pipe-maintenance.ps1 -CandidateManifestPath artifacts/candidate-installer-regression/candidate/ARTIFACT-MANIFEST.json
+          if ($LASTEXITCODE -ne 0) { throw 'Private Core maintenance regression failed.' }
+      - name: Upload installer lifecycle evidence
+        if: always()
+        uses: actions/upload-artifact@043fb46d1a93c77aae656e7c1c64a875d1fc6a0a
+        with:
+          name: Wanguan-installer-regression-${{ github.sha }}
+          path: |
+            artifacts/candidate-installer-regression/identity.json
+            artifacts/v7-productization/exe-lifecycle/*.json
+            artifacts/v7-productization/exe-lifecycle/*.log
+            artifacts/v7-productization/exe-lifecycle/*-checkpoint/*.json
+            artifacts/v7-productization/exe-uninstall-residue/*.json
+            artifacts/v7-productization/exe-uninstall-residue/*.log
+            artifacts/v7-productization/exe-startup/**
+            artifacts/v7-productization/custom-pipe-maintenance/**
+            !artifacts/v7-productization/exe-startup/fresh-default/*/extension/**
+          if-no-files-found: error
+          retention-days: 14

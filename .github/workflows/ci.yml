@@ -1,0 +1,264 @@
+name: Wanguan Downloader CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    paths:
+      - '.github/workflows/ci.yml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'crates/**'
+      - 'native_clients/**'
+      - 'native_shell/**'
+      - 'native_ui/**'
+      - 'extension/**'
+      - 'assets/**'
+      - 'config/**'
+      - 'scripts/**'
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+jobs:
+  validate:
+    name: Validate contracts
+    runs-on: windows-latest
+    timeout-minutes: 10
+    outputs:
+      extension_only: ${{ steps.scope.outputs.extension_only }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 2
+
+      - name: Identify extension-only pull requests
+        id: scope
+        if: github.event_name == 'pull_request'
+        shell: bash
+        run: |
+          if git rev-parse --verify -q HEAD^2 >/dev/null && git diff --quiet HEAD^1 HEAD -- . ':(exclude)extension/**'; then
+            echo 'extension_only=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Guard active v7 source ownership
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if (Test-Path -LiteralPath 'config.default.json') {
+            throw 'Legacy config.default.json must not return: Rust Core and the versioned protocol own active v7 settings/defaults.'
+          }
+          # Release scripts must not depend on a developer-specific Windows user
+          # profile path. That scan now lives in validate-powershell.ps1 so it runs
+          # locally and under both PowerShell editions in CI; it used to be checked
+          # against build-v7.ps1 only, which let two personal conda fallbacks ship.
+
+          foreach ($path in @('scripts\build-v7.ps1')) {
+            $source = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+            if ($source -match '(?i)[A-Z]:\\WanguanBuildCache\\') {
+              throw "$path must not fall back to a legacy fixed-drive build cache."
+            }
+          }
+          foreach ($path in @('scripts\build-v7.ps1', 'scripts\cleanup-v7-build-cache.ps1')) {
+            $source = Get-Content -LiteralPath $path -Raw -Encoding UTF8
+            if ($source -notmatch '\$env:WANGUAN_BUILD_CACHE') {
+              throw "$path must honor the shared WANGUAN_BUILD_CACHE override."
+            }
+          }
+
+      - name: Validate PowerShell 5.1 and 7
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/validate-powershell.ps1
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/validate-powershell.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify-v7-feature-parity.ps1
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/release/verify-v7-feature-parity.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-release-gap-contract.ps1 -Shell powershell.exe
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-release-gap-contract.ps1 -Shell pwsh.exe
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-received-exe.ps1
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-received-exe.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-media-push-wrapper.ps1
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-media-push-wrapper.ps1
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-portable-upgrade.ps1 -Shell powershell.exe
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-portable-upgrade.ps1 -Shell pwsh.exe
+          # Release scripts must not carry a developer-specific profile path. The
+          # guard lives in validate-powershell.ps1, but a guard nobody exercises can
+          # be narrowed back to one file without anyone noticing.
+          powershell.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-script-hygiene.ps1 -Shell powershell.exe
+          pwsh.exe -NoProfile -ExecutionPolicy Bypass -File scripts/validation/test-v7-script-hygiene.ps1 -Shell pwsh.exe
+          # Every Python tool in scripts/ used to be unchecked except one file, so a
+          # syntax error in a validator could sit there until an operator ran it by hand.
+          # py_compile only checks syntax, so a broken tool now fails CI instead.
+          Get-ChildItem -Path scripts -Filter *.py -File -Recurse | ForEach-Object {
+            python.exe -m py_compile $_.FullName
+          }
+          python.exe -m unittest discover -s scripts/validation -p test_v7_core_ipc.py
+          python.exe -m unittest discover -s scripts/validation -p test_v7_received_regression.py
+          python.exe -m unittest discover -s scripts/validation -p test_native_soak_resources.py
+          python.exe -m unittest discover -s scripts/validation -p test_native_tvbox_ui.py
+          python.exe -m unittest discover -s scripts/validation -p test_native_workbench_ui.py
+          python.exe -m unittest discover -s scripts/validation -p test_v7_sbom_ffmpeg_identity.py
+
+  rust_core:
+    name: Rust Core
+    needs: validate
+    if: needs.validate.outputs.extension_only != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.98.1"
+          components: clippy,rustfmt
+
+      - name: Cache Rust Core dependencies and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tool-cache/build-cache/cargo-target
+          key: v7-rust-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            v7-rust-core-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Test, build and lint Rust Core
+        working-directory: native_shell
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo fmt --all -- --check
+          if (-not (Get-Command ffmpeg.exe -ErrorAction SilentlyContinue)) {
+            $mediaDir = & ..\scripts\build\bootstrap-v7-media-tools.ps1
+            $env:WANGUAN_FFMPEG = Join-Path $mediaDir 'ffmpeg.exe'
+          }
+          # Player tests intentionally toggle process-wide backend env hooks; serial execution prevents cross-test contamination.
+          cargo test --locked --lib --tests -- --test-threads=1
+          # The updater binary owns runtime release-signer authorization tests, including the Windows WinTrust path.
+          cargo test --locked -p wanguan-protocol -p wanguan-client -p wanguan-native-clients -- --test-threads=1
+          cargo build --locked -p wanguan-native-clients --bins
+          ../scripts/validation/verify-native-boundaries.ps1
+          # Stable IPC/media interfaces intentionally retain these structural lints.
+          # Keep every other Clippy warning fatal so new actionable warnings still fail CI.
+          cargo clippy --locked --all-targets -- -D warnings -A clippy::large_enum_variant -A clippy::too_many_arguments -A clippy::type_complexity
+          cargo clippy --locked -p wanguan-protocol -p wanguan-client -p wanguan-native-clients --all-targets -- -D warnings
+
+  presenter:
+    name: Native presenter
+    needs: validate
+    if: needs.validate.outputs.extension_only != 'true'
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Rust
+        uses: dtolnay/rust-toolchain@6c977a6ca4077a0ceb28ffbe03f59d46e9ac8772
+        with:
+          toolchain: "1.98.1"
+          components: clippy,rustfmt
+
+      - name: Cache presenter dependencies and target
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .tool-cache/build-cache/cargo-target
+          key: v7-presenter-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock', '**/Cargo.toml') }}
+          restore-keys: |
+            v7-presenter-${{ runner.os }}-${{ runner.arch }}-
+
+      - name: Test, build and lint native presenter
+        working-directory: native_ui
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          cargo test --locked
+          cargo build --locked --bin wanguan-presenter
+          # The explicit loop keeps the disconnect branch visible beside the event body.
+          # Preserve that readability choice while still failing CI on every other warning.
+          cargo clippy --locked --bin wanguan-presenter -- -D warnings -A clippy::while_let_loop
+
+      - name: Verify presenter Windows identity
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $presenter = Get-Item -LiteralPath '.tool-cache\build-cache\cargo-target\debug\wanguan-presenter.exe'
+          $version = $presenter.VersionInfo
+          if ($version.OriginalFilename -ne 'WanguanPresenter.exe') {
+            throw "Presenter OriginalFilename is incorrect: $($version.OriginalFilename)"
+          }
+          if ($version.FileDescription -ne 'Wanguan Downloader Presenter') {
+            throw "Presenter FileDescription is incorrect: $($version.FileDescription)"
+          }
+          if ($version.InternalName -ne 'WanguanPresenter') {
+            throw "Presenter InternalName is incorrect: $($version.InternalName)"
+          }
+
+  extension:
+    name: Browser extensions
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+
+      - name: Set up Node.js
+        uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020
+        with:
+          node-version: "24.20.0"
+
+      - name: Enable pnpm
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          corepack enable
+          corepack prepare pnpm@11.7.0 --activate
+          if ((pnpm --version).Trim() -ne '11.7.0') { throw 'pnpm 11.7.0 activation failed.' }
+
+      - name: Install extension dependencies
+        working-directory: extension
+        shell: pwsh
+        run: pnpm install --frozen-lockfile
+
+      - name: Test and build browser extensions
+        working-directory: extension
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $PSNativeCommandUseErrorActionPreference = $true
+          pnpm test
+          pnpm run build
+
+  test:
+    name: test
+    needs: [validate, rust_core, presenter, extension]
+    if: ${{ always() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Require every v7 source gate
+        shell: bash
+        env:
+          VALIDATE_RESULT: ${{ needs.validate.result }}
+          RUST_CORE_RESULT: ${{ needs.rust_core.result }}
+          PRESENTER_RESULT: ${{ needs.presenter.result }}
+          EXTENSION_RESULT: ${{ needs.extension.result }}
+          EXTENSION_ONLY: ${{ needs.validate.outputs.extension_only }}
+        run: |
+          [[ "$VALIDATE_RESULT" == success && "$EXTENSION_RESULT" == success ]] || exit 1
+          expected=success
+          if [[ "$EXTENSION_ONLY" == true ]]; then expected=skipped; fi
+          [[ "$RUST_CORE_RESULT" == "$expected" && "$PRESENTER_RESULT" == "$expected" ]]

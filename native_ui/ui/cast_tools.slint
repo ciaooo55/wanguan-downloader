@@ -1,0 +1,146 @@
+import { MediaSeek } from "media.slint";
+import { HotLineEdit as LineEdit, Tokens, AppButton, ChoiceButton, HotScrollView, HotComboBox, FadePanel } from "theme.slint";
+import { DialogHeader, DialogFooter } from "dialog_components.slint";
+
+export component CastWindow inherits Window {
+    icon: @image-url("../../assets/app-icon.png");
+    title: "投屏与媒体推送";
+    default-font-family: Tokens.type-face;
+    default-font-size: Tokens.text-body;
+    background: Tokens.dialog;
+    preferred-width: 720px; preferred-height: 610px;
+    min-width: 480px; min-height: 360px;
+    in-out property <string> page: "source";
+    in-out property <string> mode: "cast";
+    in-out property <string> source-kind: "url";
+    in-out property <string> path;
+    in-out property <string> url;
+    in-out property <string> media-title;
+    in property <bool> locked-source;
+    in property <string> source-label;
+    in property <[string]> devices;
+    in-out property <int> selected-device: -1;
+    in property <bool> discovering;
+    in property <bool> busy;
+    in property <string> notice;
+    // 页脚状态语气：info / success / warning / error，由 Rust 随状态文字一起设置。
+    in property <string> notice-tone: "warning";
+    in property <bool> active;
+    in property <string> session-label;
+    in property <string> session-status;
+    in property <string> session-url;
+    in property <bool> can-pause;
+    in property <bool> playing;
+    in property <bool> can-play;
+    in property <bool> can-seek;
+    in property <bool> can-stop;
+    in property <float> position;
+    in property <float> duration;
+    in property <string> time;
+    in property <bool> browser-request;
+    callback action(string);
+    callback seek(float);
+    VerticalLayout {
+        spacing: 0px;
+        DialogHeader { title: root.title; }
+        // 与页脚按钮同一条 24px 边线；滚动条落在滚动区自身的右侧内边距里，
+        // 不再额外预留一条只在滚动时才需要的空白。
+        VerticalLayout {
+        padding-top: 6px; spacing: 16px;
+        HorizontalLayout {
+            padding-left: 24px; padding-right: 24px;
+            spacing: 8px; alignment: start;
+            ChoiceButton { label: "来源与设备"; icon: "cast"; selected: root.page == "source"; clicked => { root.page = "source"; } }
+            ChoiceButton { label: "当前会话"; icon: "play"; selected: root.page == "session"; clicked => { root.page = "session"; } }
+        }
+        HotScrollView {
+            horizontal-scrollbar-policy: always-off;
+            viewport-width: self.width;
+            viewport-height: page-content.preferred-height;
+            FadePanel {
+            page: root.page;
+            height: page-content.preferred-height;
+            page-content := VerticalLayout {
+                height: self.preferred-height;
+                spacing: 14px; alignment: start; padding-left: 24px; padding-right: 24px; padding-bottom: 20px;
+                if root.page == "source": VerticalLayout {
+                    spacing: 12px; alignment: start;
+                    Text { text: root.browser-request ? "浏览器媒体推送 · 请选择接收端" : "选择媒体来源"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; }
+                    if root.locked-source: Text { text: root.source-label; color: Tokens.ink; wrap: word-wrap; }
+                    if !root.locked-source: VerticalLayout {
+                        spacing: Tokens.control-gap;
+                        HotComboBox {
+                            height: Tokens.control-height; model: ["媒体链接", "本机文件"]; enabled: !root.busy;
+                            property <string> bound: root.source-kind;
+                            current-index: root.source-kind == "file" ? 1 : 0;
+                            changed bound => { self.current-index = root.source-kind == "file" ? 1 : 0; }
+                            selected(value) => { root.source-kind = self.current-index == 1 ? "file" : "url"; }
+                        }
+                        if root.source-kind == "url": LineEdit { height: Tokens.control-height; text <=> root.url; placeholder-text: "https://…"; enabled: !root.busy; accessible-label: "投送媒体链接"; }
+                        if root.source-kind == "file": HorizontalLayout {
+                            spacing: Tokens.control-gap;
+                            LineEdit { height: Tokens.control-height; text <=> root.path; placeholder-text: "本机媒体路径"; enabled: !root.busy; accessible-label: "投送媒体路径"; }
+                            AppButton { label: "选择文件"; icon: "folder"; enabled: !root.busy; clicked => { root.action("file"); } }
+                        }
+                        LineEdit { height: Tokens.control-height; text <=> root.media-title; placeholder-text: "显示名称（可选）"; enabled: !root.busy; accessible-label: "投送媒体名称"; }
+                    }
+                    HorizontalLayout {
+                        padding-top: 8px;
+                        spacing: 8px;
+                        Text { text: "接收设备"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                        HotComboBox {
+                            height: Tokens.control-height; min-width: 170px; model: ["DLNA / Chromecast", "TVBox"]; enabled: !root.busy && !root.discovering && !root.browser-request;
+                            property <string> bound: root.mode;
+                            current-index: root.mode == "tvbox" ? 1 : 0;
+                            changed bound => { self.current-index = root.mode == "tvbox" ? 1 : 0; }
+                            selected(value) => { root.mode = self.current-index == 1 ? "tvbox" : "cast"; root.action("mode"); }
+                        }
+                        AppButton { label: "搜索设备"; busy-label: "正在搜索"; busy: root.discovering; icon: "search"; enabled: !root.busy && !root.discovering; clicked => { root.action("scan"); } }
+                    }
+                    // 设备是单选列表：用选择态（浅色强调背景 + 勾），不再用与“发送”主按钮相同的实心主色按钮。
+                    if root.devices.length > 0: VerticalLayout {
+                        spacing: 6px;
+                        for device[index] in root.devices: ChoiceButton {
+                            label: device; icon: root.mode == "tvbox" ? "tvbox" : "cast"; align-start: true;
+                            height: 40px; selected: index == root.selected-device; enabled: !root.busy;
+                            clicked => { root.selected-device = index; }
+                        }
+                    }
+                    if root.devices.length == 0: Text { text: root.discovering ? "正在搜索局域网接收端…" : "尚未发现设备。请确认接收设备与电脑在同一局域网，然后重新搜索；TVBox 地址可在设置的媒体页填写。"; color: Tokens.muted; wrap: word-wrap; }
+                    HorizontalLayout {
+                        spacing: 8px; alignment: start;
+                        AppButton { label: "发送到所选设备"; busy-label: "正在提交"; busy: root.busy && !root.discovering; icon: "cast"; primary: true; enabled: !root.busy && !root.discovering && root.selected-device >= 0; clicked => { root.action("connect"); } }
+                        AppButton { label: "发布局域网播放地址"; icon: "network"; enabled: !root.busy && !root.discovering; clicked => { root.action("publish"); } }
+                    }
+                    if root.browser-request: HorizontalLayout { alignment: start; AppButton { label: "取消这次浏览器推送"; enabled: !root.busy; clicked => { root.action("cancel_push"); } } }
+                    Text { text: "接收设备仅获取媒体播放地址，网页登录凭据保存在本机不会外泄。TVBox 的暂停、进度等控制以接收端实际能力为准。"; color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; }
+                }
+                if root.page == "session": VerticalLayout {
+                    spacing: 12px; alignment: start;
+                    Text { text: root.active ? root.session-label : "当前没有投屏会话"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; wrap: word-wrap; }
+                    Text { text: root.session-status; color: Tokens.muted; wrap: word-wrap; }
+                    LineEdit { height: Tokens.control-height; text: root.session-url; read-only: true; accessible-label: "局域网播放地址"; }
+                    // 与播放器同款进度条，时间显示在右侧。
+                    HorizontalLayout {
+                        spacing: 12px;
+                        MediaSeek { cinema: false; maximum: max(1, root.duration); value: root.position; enabled: root.active && root.can-seek && !root.busy; seek(value) => { root.seek(value); } }
+                        Text { text: root.time; color: Tokens.muted; font-size: Tokens.text-caption; min-width: 96px; horizontal-alignment: right; vertical-alignment: center; }
+                    }
+                    HorizontalLayout {
+                        spacing: Tokens.control-gap; alignment: start;
+                        AppButton { label: root.playing ? "暂停" : "播放"; icon: root.playing ? "pause" : "play"; enabled: root.active && (root.playing ? root.can-pause : root.can-play) && !root.busy; clicked => { root.action(root.playing ? "control:pause" : "control:play"); } }
+                        AppButton { label: "−10 秒"; icon: "back"; enabled: root.active && root.can-seek && !root.busy; clicked => { root.action("control:seek_back"); } }
+                        AppButton { label: "+10 秒"; icon: "forward"; enabled: root.active && root.can-seek && !root.busy; clicked => { root.action("control:seek_forward"); } }
+                    }
+                    HorizontalLayout {
+                        spacing: Tokens.control-gap; alignment: start;
+                        AppButton { label: "停止分享 / 投屏"; icon: "stop"; danger: true; enabled: root.active && root.can-stop && !root.busy; clicked => { root.action("control:stop"); } }
+                    }
+                }
+            }
+            }
+        }
+        }
+        DialogFooter { status: root.notice; tone: root.notice-tone; AppButton { label: "关闭窗口"; enabled: !root.busy; clicked => { root.action("close"); } } }
+    }
+}
