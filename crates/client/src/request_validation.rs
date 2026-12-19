@@ -2,6 +2,18 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub fn sensitive_header_name(name: &str) -> bool {
+    let normalized = name.trim().to_ascii_lowercase();
+    normalized == "cookie"
+        || normalized == "authorization"
+        || normalized == "proxy-authorization"
+        || normalized.contains("token")
+        || normalized.contains("secret")
+        || normalized.contains("password")
+        || normalized.contains("api-key")
+        || normalized.contains("apikey")
+}
+
 /// Whether the file name has a reserved Windows device name before its extension.
 pub fn reserved_dos_device_name(name: &str) -> bool {
     let stem = name.split('.').next().unwrap_or(name).trim();

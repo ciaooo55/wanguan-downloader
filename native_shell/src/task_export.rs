@@ -43,6 +43,35 @@ struct ExportDocument {
     tasks: Vec<ExportTask>,
 }
 
+// Whitelist durable choices. Never serialize the full TaskSpec (headers, credentials, body).
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+pub(crate) struct ExportOptions {
+    #[serde(skip_serializing_if = "String::is_empty")]
+    audio_url: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    expected_size: Option<u64>,
+    preferred_bandwidth: u64,
+    preferred_height: u32,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    preferred_variant_id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    preferred_audio: String,
+}
+
+impl From<&TaskSpec> for ExportOptions {
+    fn from(spec: &TaskSpec) -> Self {
+        Self {
+            audio_url: redact_export_url(&spec.audio_url),
+            expected_size: spec.expected_size,
+            preferred_bandwidth: spec.preferred_bandwidth,
+            preferred_height: spec.preferred_height,
+            preferred_variant_id: redact_export_url(&spec.preferred_variant_id),
+            preferred_audio: redact_export_url(&spec.preferred_audio),
+        }
+    }
+}
+
 #[derive(Serialize, Deserialize)]
 struct ExportTask {
     #[serde(default)]
@@ -53,8 +82,8 @@ struct ExportTask {
     filename: String,
     #[serde(default)]
     url: String,
-    #[serde(default, skip_serializing_if = "String::is_empty")]
-    audio_url: String,
+    #[serde(flatten)]
+    options: ExportOptions,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     source_page_url: String,
     #[serde(default, deserialize_with = "deserialize_resource_kind")]
@@ -102,7 +131,7 @@ impl From<&TaskSnapshot> for ExportTask {
             title: task.title.clone(),
             filename: task.filename.clone(),
             url: redact_export_url(&task.url),
-            audio_url: String::new(),
+            options: ExportOptions::default(),
             source_page_url: String::new(),
             resource_kind: Some(task.resource_kind),
             status: task.status.clone(),
@@ -187,7 +216,7 @@ pub fn import_tasks(text: &str) -> Result<Vec<TaskSpec>, String> {
                 return Err("任务 JSON 包含不受支持的链接".to_string());
             }
             let url = url.trim_matches(|ch: char| ch.is_whitespace() || ch == '\u{feff}');
-            let audio_url = task.audio_url.trim().to_string();
+            let audio_url = task.options.audio_url.trim().to_string();
             if !audio_url.is_empty() && !crate::http_engine::http_fetch_url_allowed(&audio_url) {
                 return Err("任务 JSON 包含不受支持的音轨链接".to_string());
             }
@@ -214,7 +243,11 @@ pub fn import_tasks(text: &str) -> Result<Vec<TaskSpec>, String> {
                 concurrency: task.max_workers.min(128),
                 checksum: (!task.expected_checksum.trim().is_empty())
                     .then_some(task.expected_checksum),
-                expected_size: task.total_bytes.filter(|size| *size > 0),
+                expected_size: task.options.expected_size.filter(|size| *size > 0),
+                preferred_height: task.options.preferred_height,
+                preferred_bandwidth: task.options.preferred_bandwidth,
+                preferred_variant_id: task.options.preferred_variant_id,
+                preferred_audio: task.options.preferred_audio,
                 mirrors: task.mirrors,
                 speed_limit_kib: task.speed_limit_kib.min(1_048_576),
                 scheduled_start_at: task.scheduled_start_at,
@@ -242,7 +275,7 @@ pub(crate) fn export_tasks_with_media(
     tasks: &[TaskSnapshot],
     task_ids: &[String],
     requested_format: &str,
-    mut media: HashMap<String, String>,
+    mut media: HashMap<String, ExportOptions>,
 ) -> Result<(String, String, usize), String> {
     let selected: HashSet<&str> = task_ids.iter().map(String::as_str).collect();
     let mut tasks: Vec<&TaskSnapshot> = tasks
@@ -300,9 +333,9 @@ pub(crate) fn export_tasks_with_media(
                 .into_iter()
                 .map(|task| {
                     let mut entry = ExportTask::from(task);
-                    if let Some(audio_url) = media.remove(&task.task_id) {
-                        entry.audio_url = redact_export_url(&audio_url);
-                        if !audio_url.is_empty() {
+                    if let Some(options) = media.remove(&task.task_id) {
+                        entry.options = options;
+                        if !entry.options.audio_url.is_empty() {
                             entry.source_page_url = crate::motw::redact_url(&task.source_page_url);
                         }
                     }
@@ -495,6 +528,28 @@ mod tests {
         assert_eq!(imported[0].scheduled_start_at, "22:30");
         assert!(imported[0].credential_ref.is_none());
         assert!(imported[0].replay_context_ref.is_none());
+    }
+
+    #[test]
+    fn json_round_trip_preserves_track_choices_without_turning_history_into_a_size_check() {
+        let mut source = task("video", 0, "video.mp4", "https://cdn.test/master.m3u8");
+        source.resource_kind = ResourceKind::Hls;
+        source.total_bytes = Some(1234);
+        let spec = TaskSpec {
+            preferred_height: 720,
+            preferred_bandwidth: 2_000_000,
+            preferred_variant_id: "720p".into(),
+            preferred_audio: "zh".into(),
+            ..Default::default()
+        };
+        let media = HashMap::from([(source.task_id.clone(), ExportOptions::from(&spec))]);
+        let (_, data, _) = export_tasks_with_media(&[source], &[], "json", media).unwrap();
+        let restored = import_tasks(&data).unwrap().remove(0);
+        assert_eq!(restored.preferred_height, 720);
+        assert_eq!(restored.preferred_bandwidth, 2_000_000);
+        assert_eq!(restored.preferred_variant_id, "720p");
+        assert_eq!(restored.preferred_audio, "zh");
+        assert_eq!(restored.expected_size, None);
     }
 
     #[test]

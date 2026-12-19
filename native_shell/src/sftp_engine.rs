@@ -1,7 +1,7 @@
 //! SFTP: one stream, STAT identity, seek-resume. Matches Python `sftp_file.py`.
 //!
 //! The live path is an in-process russh session: password (or default keys),
-//! TOFU host key, STAT, then seek. OpenSSH `sftp get -a` is only the key-agent
+//! TOFU host key, STAT, then seek. OpenSSH `ssh -s sftp` is only the key-agent
 //! fallback when the URL has no password. URL passwords never go to OpenSSH.
 
 use std::fs::{self, File, OpenOptions};
@@ -830,7 +830,11 @@ pub(crate) fn download_sftp_routed(
         Err(error) => return Err(error),
     }
     let known_hosts = pin_remote_host(&target.host, target.port)?;
-    openssh_get(&target, output, control, &known_hosts)
+    let ssh = which("ssh").ok_or_else(|| "找不到系统 OpenSSH 客户端 ssh".to_string())?;
+    let mut command = Command::new(ssh);
+    configure_openssh(&mut command, &target, &known_hosts);
+    let session = crate::sftp_live::open_openssh_session(&mut command, control)?;
+    download_with_session(&target, output, control, &session)
 }
 
 fn openssh_fallback_ok(error: &str) -> bool {
@@ -845,48 +849,13 @@ pub(crate) fn check_sftp_control(control: &Path) -> Result<(), String> {
     }
 }
 
-fn openssh_destination(host: &str) -> String {
-    if host.contains(':') {
-        format!("[{host}]")
-    } else {
-        host.to_string()
-    }
-}
-
-fn openssh_get(
-    target: &SftpTarget,
-    output: &Path,
-    control: &Path,
-    known_hosts: &Path,
-) -> Result<u64, String> {
-    if let Some(parent) = output.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let sftp = which("sftp").ok_or_else(|| "OpenSSH sftp not found".to_string())?;
-    let local = output.to_str().ok_or("OpenSSH 无法准确编码本地文件路径")?;
-    #[cfg(windows)]
-    let local = local.replace('\\', "/");
-    // OpenSSH `sftp -b -` cannot verify the remote file's exact `mtime` or
-    // size before deciding whether to run `get -a`, and `ls -l` only reports
-    // human-formatted timestamps after the batch finishes. Appending to a
-    // partial file without verified remote identity risks silently splicing
-    // bytes from two different revisions, so this fallback always fetches a
-    // clean copy and drops stale resume metadata.
-    #[cfg(windows)]
-    let local = local.as_str();
-    let batch = openssh_batch_script(&target.path, local)?;
-    check_sftp_control(control)?;
-    for path in [state_path(output).as_path(), output] {
-        match fs::remove_file(path) {
-            Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-            _ => {}
-        }
-    }
-    let destination = openssh_destination(&target.host);
-    let mut command = Command::new(sftp);
+// Keep the same SFTP protocol and transfer loop for both SSH transports.
+// Remote and local paths never become shell or sftp batch commands.
+fn configure_openssh(command: &mut Command, target: &SftpTarget, known_hosts: &Path) {
     command
         .args([
-            "-P",
+            "-T",
+            "-p",
             &target.port.to_string(),
             "-o",
             "BatchMode=yes",
@@ -911,119 +880,24 @@ fn openssh_get(
             ),
             "-o",
             &ssh_option("User", &target.user),
-            "-b",
-            "-",
+            "-s",
             "--",
-            &destination,
+            &target.host,
+            "sftp",
         ])
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+        .stderr(Stdio::null());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let mut child = command.spawn().map_err(|e| e.to_string())?;
-    crate::job_object::assign_child(&child);
-    // Output from an SSH server is untrusted. Keep diagnostics bounded while
-    // draining both pipes so a full pipe cannot block the transfer.
-    fn capture(mut pipe: impl Read + Send + 'static) -> std::sync::mpsc::Receiver<Vec<u8>> {
-        let (tx, rx) = std::sync::mpsc::channel();
-        std::thread::spawn(move || {
-            let mut prefix = Vec::new();
-            let _ = (&mut pipe).take(64 * 1024).read_to_end(&mut prefix);
-            let _ = std::io::copy(&mut pipe, &mut std::io::sink());
-            let _ = tx.send(prefix);
-        });
-        rx
-    }
-    let stdout = capture(child.stdout.take().expect("piped stdout"));
-    let stderr = capture(child.stderr.take().expect("piped stderr"));
-    let status = (|| {
-        child
-            .stdin
-            .take()
-            .expect("piped stdin")
-            .write_all(batch.as_bytes())
-            .map_err(|e| e.to_string())?;
-        loop {
-            check_sftp_control(control)?;
-            if let Some(status) = child.try_wait().map_err(|e| e.to_string())? {
-                return Ok::<_, String>(status);
-            }
-            std::thread::sleep(std::time::Duration::from_millis(100));
-        }
-    })();
-    let status = status.inspect_err(|_| {
-        let _ = child.kill();
-        let _ = child.wait();
-    })?;
-    let wait = std::time::Duration::from_secs(1);
-    if !status.success() {
-        let bytes = stderr.recv_timeout(wait).unwrap_or_default();
-        return Err(format!("sftp failed: {}", String::from_utf8_lossy(&bytes)));
-    }
-    let listing = stdout.recv_timeout(wait).map_err(|e| e.to_string())?;
-    let written = fs::metadata(output)
-        .map(|meta| meta.len())
-        .map_err(|error| error.to_string())?;
-    // The returned byte count is treated as success by every caller, so a short
-    // or mis-targeted transfer must surface as an error.  The native path already
-    // enforces `stat`; this one reports its own length, which is exactly why it
-    // needs the same check before it claims the download fit.
-    match parse_ls_size(&String::from_utf8_lossy(&listing), &target.path) {
-        Some(remote) if remote == written => {
-            let _ = fs::remove_file(state_path(output));
-            Ok(remote)
-        }
-        Some(remote) => Err(format!("文件长度不匹配，期望 {remote}，实际 {written}")),
-        None => Err("OpenSSH sftp 未返回远程文件大小，无法校验下载结果".to_string()),
-    }
 }
 
-fn openssh_batch_script(remote: &str, local: &str) -> Result<String, String> {
-    // OpenSSH batch commands are line-oriented. Never silently strip quotes
-    // or let a platform-specific local filename introduce another command.
-    if [remote, local]
-        .iter()
-        .any(|s| s.chars().any(char::is_control) || s.contains('"'))
-    {
-        return Err("OpenSSH 批处理无法准确表示文件路径".into());
-    }
-    Ok(format!(
-        "ls -l \"{remote}\"\nget \"{remote}\" \"{local}\"\n"
-    ))
-}
-
-/// Parse the remote size out of one `ls -l` line from the OpenSSH sftp client.
-///
-/// A line looks like `-rw-r--r--    0 1000     1000        12345 Sep 24 15:00
-/// file.mp4`: permissions, links, uid, gid, size, then the date.  OpenSSH prints
-/// numeric uid/gid, so the size is always whitespace field 4 after the
-/// permissions.  Anything whose permissions do not start with `-` is a directory
-/// or a symlink, neither of which is a downloadable entity, so such a line is
-/// rejected rather than guessed at, and a listing that never mentions the
-/// requested path yields `None` so the caller fails closed.
-fn parse_ls_size(listing: &str, remote_path: &str) -> Option<u64> {
-    listing
-        .lines()
-        .filter_map(|line| line.strip_suffix(remote_path))
-        .filter(|prefix| {
-            prefix.ends_with(char::is_whitespace) && prefix.split_whitespace().count() == 8
-        })
-        .find_map(|line| {
-            let mut fields = line.split_whitespace();
-            let permissions = fields.next()?;
-            if !permissions.starts_with('-') {
-                return None;
-            }
-            fields.nth(3)?.parse::<u64>().ok()
-        })
-}
 /// Resolve an OpenSSH tool by name.
 ///
-/// `sftp` and `ssh-keyscan` are spawned with the user's own privileges, so the
+/// `ssh` and `ssh-keyscan` are spawned with the user's own privileges, so the
 /// resolver decides which binary actually runs.  On Windows a PATH-first lookup
 /// hands execution to any attacker-writable directory that happens to precede
 /// the real OpenSSH, so the admin-writable `%SystemRoot%\System32\OpenSSH` copy

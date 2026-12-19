@@ -172,6 +172,9 @@ pub struct TaskSnapshot {
     pub queue_id: String,
     #[serde(default)]
     pub output_missing: bool,
+    /// Only a fresh disk check can authorize removal of the browser's original.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub local_copy_verified: bool,
     #[serde(default)]
     pub output_path: String,
     #[serde(default)]
@@ -244,6 +247,7 @@ impl Default for TaskSnapshot {
             queue_index: 0,
             queue_id: default_queue_id(),
             output_missing: false,
+            local_copy_verified: false,
             output_path: String::new(),
             connection_hint: String::new(),
             connection_parts: Vec::new(),
@@ -298,6 +302,9 @@ pub struct TaskSpec {
     /// Create without scheduling a worker; resume is a separate explicit action.
     #[serde(default)]
     pub start_paused: bool,
+    /// Save an HTTP resource as bytes, even for playlist or Metalink URLs.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub force_file: bool,
     pub url: String,
     pub resource_kind: ResourceKind,
     #[serde(default)]
@@ -381,6 +388,7 @@ impl Default for TaskSpec {
     fn default() -> Self {
         Self {
             start_paused: false,
+            force_file: false,
             origin_boundary: String::new(),
             url: String::new(),
             resource_kind: ResourceKind::File,
@@ -1085,6 +1093,7 @@ mod tests {
                 queue_index: 0,
                 queue_id: DEFAULT_QUEUE_ID.into(),
                 output_missing: false,
+                local_copy_verified: false,
                 output_path: String::new(),
                 connection_hint: String::new(),
                 connection_parts: Vec::new(),

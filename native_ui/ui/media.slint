@@ -109,6 +109,7 @@ export component MediaSurface inherits Rectangle {
     background: Tokens.cinema-bar;
     in property <MediaView> state;
     in-out property <bool> track-options: false;
+    private property <bool> translation-failed: !root.state.translating && root.state.translation-notice != "";
     private property <string> track-kind: "audio";
     private property <[string]> speeds: ["0.25×", "0.5×", "0.75×", "1×", "1.25×", "1.5×", "2×", "4×"];
     private property <int> speed-index: root.state.speed == 0.25 ? 0 : root.state.speed == 0.5 ? 1 : root.state.speed == 0.75 ? 2 : root.state.speed == 1 ? 3 : root.state.speed == 1.25 ? 4 : root.state.speed == 1.5 ? 5 : root.state.speed == 2 ? 6 : root.state.speed == 4 ? 7 : -1;
@@ -191,7 +192,12 @@ export component MediaSurface inherits Rectangle {
                             if root.track-kind != "speed": MediaButton { label: "选择字幕"; text: "字幕"; active: root.track-kind == "subtitle"; clicked => { root.track-kind = "subtitle"; } }
                             if root.track-kind == "speed": Text { text: "播放速度"; color: Tokens.cinema-ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
                             Rectangle { horizontal-stretch: 1; }
-                            if root.track-kind != "speed": MediaButton { label: root.state.translating ? "停止字幕翻译" : "开启字幕翻译"; icon: "subtitle"; active: root.state.translating; clicked => { root.action("translate"); } }
+                            if root.track-kind != "speed": MediaButton {
+                                label: root.state.translating ? "停止字幕翻译" : root.translation-failed ? "重试字幕翻译" : "开启字幕翻译";
+                                text: root.translation-failed ? "重试翻译" : "";
+                                icon: "subtitle"; active: root.state.translating;
+                                clicked => { root.action("translate"); }
+                            }
                             MediaButton { label: "返回播放控制"; icon: "close"; clicked => { root.track-options = false; keys.focus(); } }
                         }
                         Rectangle {
@@ -219,7 +225,12 @@ export component MediaSurface inherits Rectangle {
                         }
                     }
                     }
-                    if !root.track-options: Text { text: root.notice; color: Tokens.cinema-warn; font-size: Tokens.text-caption; overflow: elide; height: 14px; }
+                    if !root.track-options || root.state.translation-notice != "": Text {
+                        text: root.track-options || (root.translation-failed && root.notice == "") ? root.state.translation-notice : root.notice;
+                        color: root.track-options && !root.translation-failed ? Tokens.cinema-muted : Tokens.cinema-warn;
+                        font-size: Tokens.text-caption; overflow: elide; height: 14px;
+                        Tooltip { text: @markdown("\{parent.text}"); }
+                    }
                 }
             }
         }
@@ -227,6 +238,7 @@ export component MediaSurface inherits Rectangle {
 }
 
 export component MediaPreviewWindow inherits Window {
+    icon: @image-url("../../assets/app-icon.png");
     title: "播放预览"; no-frame: true; always-on-top: true;
     width: 240px; height: 160px;
     background: Tokens.cinema-bar;
@@ -246,7 +258,7 @@ export component MediaPreviewWindow inherits Window {
 // 标题栏用系统原生的（窗口标题就是文件名），关闭即停止播放；画面内不再重复一条标题栏和关闭按钮。
 export component PlayerWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: root.state.title != "" ? root.state.title : "HLS 播放器";
+    title: root.state.title != "" ? root.state.title : "Wanguan Downloader 播放器";
     background: Tokens.cinema-bar;
     default-font-family: Tokens.type-face;
     default-font-size: Tokens.text-caption;

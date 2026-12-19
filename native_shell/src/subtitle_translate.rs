@@ -231,6 +231,12 @@ impl SubtitleService {
                 return Err("字幕语种不受支持".into());
             }
             let config = configuration(core)?;
+            // 未保存过全局选项时，旧版浏览器扩展仍使用其原有的站点设置。
+            if (request.get("player_generation").is_some() || !config["preferences"].is_null())
+                && config["preferences"]["enabled"] != true
+            {
+                return Err("在线字幕翻译已关闭，请在设置 → 媒体中启用".into());
+            }
             let provider = string(&config, "provider");
             let workspace = string(&config, "workspace");
             if provider == DASHSCOPE && workspace.is_empty() {
@@ -557,7 +563,7 @@ fn setup(source: &str, target: &str) -> Value {
     if source != "auto" {
         transcription["language"] = json!(source);
     }
-    json!({"event_id": "hls_setup", "type": "session.update", "session": {
+    json!({"event_id": "wanguan_setup", "type": "session.update", "session": {
         "modalities": ["text"], "sample_rate": 16_000, "input_audio_format": "pcm",
         "input_audio_transcription": transcription, "translation": {"language": target}
     }})

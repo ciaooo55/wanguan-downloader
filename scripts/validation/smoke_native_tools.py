@@ -89,7 +89,7 @@ def main():
 
     directory = None
     try:
-        with tempfile.TemporaryDirectory(prefix="hls-native-tools-", dir=temporary) as name:
+        with tempfile.TemporaryDirectory(prefix="wanguan-native-tools-", dir=temporary) as name:
             directory = Path(name)
             archive = directory / "bundle.zip"
             with zipfile.ZipFile(archive, "w", zipfile.ZIP_DEFLATED) as output:

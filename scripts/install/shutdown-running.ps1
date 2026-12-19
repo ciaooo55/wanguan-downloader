@@ -101,8 +101,8 @@ function Read-CheckpointBytes($Pipe, [byte[]]$Buffer, [DateTime]$Deadline) {
 function Request-Checkpoint([Diagnostics.Process]$Engine) {
     # Send on the handle whose server PID was checked. Engine --shutdown
     # opens a new connection and can select a different installation.
-    if (-not ('HlsShutdown.Pipe' -as [type])) {
-        Add-Type -Namespace HlsShutdown -Name Pipe -MemberDefinition '
+    if (-not ('WanguanShutdown.Pipe' -as [type])) {
+        Add-Type -Namespace WanguanShutdown -Name Pipe -MemberDefinition '
             [System.Runtime.InteropServices.DllImport("kernel32.dll")]
             public static extern bool GetNamedPipeServerProcessId(Microsoft.Win32.SafeHandles.SafePipeHandle pipe, out uint pid);'
     }
@@ -118,7 +118,7 @@ function Request-Checkpoint([Diagnostics.Process]$Engine) {
         try {
             try { $pipe.Connect(250) } catch [TimeoutException] { continue }
             $serverId = [uint32]0
-            if (-not [HlsShutdown.Pipe]::GetNamedPipeServerProcessId($pipe.SafePipeHandle, [ref]$serverId) -or
+            if (-not [WanguanShutdown.Pipe]::GetNamedPipeServerProcessId($pipe.SafePipeHandle, [ref]$serverId) -or
                 $serverId -ne $Engine.Id -or $Engine.HasExited) { continue }
             $body = [Text.Encoding]::UTF8.GetBytes('{"type":"command","request_id":1,"command":{"kind":"shutdown"}}')
             [byte[]]$frame = [BitConverter]::GetBytes([int]$body.Length) + $body

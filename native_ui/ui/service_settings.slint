@@ -39,6 +39,10 @@ export component ServiceSettingsWindow inherits Window {
     pure function language-index(code: string) -> int {
         return code == "zh" ? 1 : code == "en" ? 2 : code == "ja" ? 3 : code == "ko" ? 4 : code == "fr" ? 5 : code == "de" ? 6 : code == "es" ? 7 : code == "ru" ? 8 : code == "pt" ? 9 : code == "it" ? 10 : code == "ar" ? 11 : code == "id" ? 12 : code == "vi" ? 13 : code == "th" ? 14 : 0;
     }
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         DialogHeader { title: root.title; }
@@ -137,5 +141,6 @@ export component ServiceSettingsWindow inherits Window {
             AppButton { label: "关闭"; clicked => { root.action("close"); } }
             AppButton { label: root.busy ? "保存中…" : "保存"; icon: "save"; primary: true; enabled: root.loaded && !root.busy; clicked => { root.action("save"); } }
         }
+    }
     }
 }

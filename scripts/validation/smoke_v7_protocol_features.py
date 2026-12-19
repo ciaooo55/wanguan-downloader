@@ -47,7 +47,7 @@ def run(args):
         firewall_add_attempted = False
         if vm_acceptance and not args.no_firewall_rule:
             firewall_rule = {
-                "name": f"HLS-v7-protocol-features-{root.name}",
+                "name": f"Wanguan-v7-protocol-features-{root.name}",
                 "program": str(engine.resolve()),
                 "add_returncode": None,
                 "delete_returncode": None,
@@ -478,7 +478,7 @@ def run(args):
                     # A failed task can retain its private payload for a retry.
                     output = Path(failed['output_path'])
                     if output.is_file():
-                        cache = root/'downloads'/'.hls-tasks'/failed['task_id']/'payload.downloading'
+                        cache = root/'downloads'/'.wanguan-tasks'/failed['task_id']/'payload.downloading'
                         assert output.resolve() == cache.resolve(), failed
                     assert not (root/'downloads'/failed['filename']).exists(), failed
                     assert published_files() == before, failed
@@ -703,7 +703,7 @@ def run(args):
                                 connection_count = len(set(transfers[boundary:]))
                                 assert connection_count >= 2, transfers[boundary:]
                                 action(task, "pause")
-                                ranges_file = root/"downloads"/".hls-tasks"/task["task_id"]/"payload.ftp-ranges.json"
+                                ranges_file = root/"downloads"/".wanguan-tasks"/task["task_id"]/"payload.ftp-ranges.json"
 
                                 def checkpointed(current):
                                     if current["status"] != "paused" or current["active_workers"] or not ranges_file.is_file():

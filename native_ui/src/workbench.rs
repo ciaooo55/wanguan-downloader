@@ -1454,7 +1454,7 @@ fn task_action_ids(state: &TaskList, action: &str) -> Vec<String> {
     ids
 }
 
-fn task_action_allowed(task: &TaskSnapshot, action: &str) -> bool {
+pub(crate) fn task_action_allowed(task: &TaskSnapshot, action: &str) -> bool {
     let available = |action: &str| task.available_actions.iter().any(|value| value == action);
     match action {
         "details" => true,

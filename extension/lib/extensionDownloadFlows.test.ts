@@ -6,6 +6,7 @@ import { mediaElementAtPoint } from './mediaOverlay'
 import { extractBilibiliPlayinfo, sitePageVideoId } from './siteManifest'
 import { isDefaultPopupResource, isPlayableMediaResource, isSiteHostExcluded, playerPlaybackResources, selectMediaVariant, type MediaResource } from './resources'
 import { isDirectDownloadLink } from './directLink'
+import { interceptDownload } from './takeover'
 import { resolveMediaPushResource, SPLIT_AUDIO_PUSH_ERROR } from './mediaPush'
 import { engineStatusCopy } from './productCopy'
 import { SEND_TITLES } from './downloadSendState'
@@ -147,18 +148,37 @@ describe('extension content script flows (page links, shadow players, Bilibili M
     expect(popupMain).toContain('DRM 加密保护 · 不支持直接下载')
     expect(popupMain).toContain('tvboxConfigured === false')
 
-    // 3. takeover.content.ts falls back cleanly when runtime.sendMessage rejects instead of swallowing the click.
-    expect(takeoverContent).toContain('void fallback()')
-
-    // 4. Expanded directLink extensions (.safetensors, .gguf, .whl, .mp4, .pdf, .zst, .appimage).
+    // 3. Expanded directLink extensions (.safetensors, .gguf, .whl, .mp4, .pdf, .zst, .appimage).
     for (const ext of ['model.safetensors', 'weights.gguf', 'pkg-1.0-py3-none-any.whl', 'video.mp4', 'paper.pdf', 'archive.tar.zst', 'tool.AppImage']) {
       expect(isDirectDownloadLink(`https://cdn.test/files/${ext}`, 'https://site.test/', false)).toBe(true)
     }
 
-    // 5. Popup default view includes high-confidence inspected manifests, Bilibili dual-track, and audio/current_src media.
+    // 4. Popup default view includes high-confidence inspected manifests, Bilibili dual-track, and audio/current_src media.
     expect(isDefaultPopupResource({ id: '1', url: 'https://cdn.test/master.m3u8', kind: 'hls', inspected: true, seenAt: 1 })).toBe(true)
     expect(isDefaultPopupResource({ id: '2', url: 'https://cdn.test/song.mp3', kind: 'media', mimeType: 'audio/mpeg', seenAt: 1 })).toBe(true)
     expect(isDefaultPopupResource({ id: '3', url: 'https://cdn.test/paused.mp4', kind: 'media', evidence: ['current_src'], seenAt: 1 })).toBe(true)
+  })
+
+  it.each(['download', 'export'])('never replays a %s after losing the offer reply and receipt channel', async prefix => {
+    const message = { requestId: `${prefix}:${'a'.repeat(32)}`, payload: 'do-not-resend' }
+    const send = vi.fn().mockRejectedValue(new Error('Message channel closed'))
+    expect(await interceptDownload(message, send)).toBe('disconnected')
+    expect(send.mock.calls.map(([payload]) => payload)).toEqual([message, { type: 'check-intercept', requestId: message.requestId }])
+    send.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ ok: true })
+    expect(await interceptDownload(message, send)).toBe('handled')
+    send.mockResolvedValueOnce(undefined).mockResolvedValueOnce({ browserFallback: true })
+    expect(await interceptDownload(message, send)).toBe('disconnected')
+    send.mockResolvedValueOnce({ browserFallback: true, ownership_uncertain: true })
+    expect(await interceptDownload(message, send)).toBe('handled')
+  })
+
+  it('preserves browser download or local import on a definite refusal', async () => {
+    const message = { requestId: 'download:unsent' }
+    const send = vi.fn().mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+      .mockResolvedValueOnce({ browserFallback: true }).mockResolvedValueOnce({ browserFallback: true, preserveLocal: true })
+    expect(await interceptDownload(message, send)).toBe('browser')
+    expect(await interceptDownload(message, send)).toBe('browser')
+    expect(await interceptDownload(message, send)).toBe('import')
   })
 
   it('guards content overlay 2.5s auto-reset timers by generation and prioritizes active download-states in popup (G8-7, G8-1)', async () => {

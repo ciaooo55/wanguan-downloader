@@ -91,15 +91,15 @@ pub(super) fn set_task_speed(
     task_id: &str,
     kib: u32,
 ) -> Result<Vec<EventEnvelope>, String> {
-    let mut spec = coordinator
-        .lock()?
+    let mut core = coordinator.lock()?;
+    let mut spec = core
         .task_spec(task_id)
         .cloned()
         .ok_or_else(|| format!("unknown task {task_id}"))?;
     spec.speed_limit_kib = kib;
-    coordinator.lock()?.replace_spec(task_id, spec)?;
+    core.replace_spec(task_id, spec)?;
     crate::net_policy::configure_scoped_limit(&format!("task:{task_id}"), u64::from(kib));
-    coordinator.lock()?.emit(CoreEvent::Toast {
+    core.emit(CoreEvent::Toast {
         level: wanguan_protocol::ToastLevel::Success,
         message: if kib == 0 {
             "已取消任务限速".into()

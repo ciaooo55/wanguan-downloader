@@ -191,7 +191,7 @@ if (Test-Path -LiteralPath $expectedNativeHost -PathType Leaf) {
 $preEdgeRegistration = @(Get-NativeHostRegistration 'HKCU:\Software\Microsoft\Edge\NativeMessagingHosts')
 $preFirefoxRegistration = @(Get-NativeHostRegistration 'HKCU:\Software\Mozilla\NativeMessagingHosts')
 if ($preEdgeRegistration.Count -gt 0 -or $preFirefoxRegistration.Count -gt 0) {
-    throw "Browser media-push gate requires no pre-existing HLS Native Messaging registration before candidate EXE install: edge=$($preEdgeRegistration | ConvertTo-Json -Compress) firefox=$($preFirefoxRegistration | ConvertTo-Json -Compress)"
+    throw "Browser media-push gate requires no pre-existing Wanguan Downloader Native Messaging registration before candidate EXE install: edge=$($preEdgeRegistration | ConvertTo-Json -Compress) firefox=$($preFirefoxRegistration | ConvertTo-Json -Compress)"
 }
 try {
     $installExit = Invoke-V7ExeInstall $candidate $InstallDir

@@ -25,9 +25,9 @@ fn last_info() -> &'static Mutex<Option<UpdateInfo>> {
     LAST.get_or_init(|| Mutex::new(None))
 }
 
-pub fn remember_update(info: UpdateInfo) {
+pub(crate) fn set_last_update(info: Option<UpdateInfo>) {
     if let Ok(mut slot) = last_info().lock() {
-        *slot = Some(info);
+        *slot = info;
     }
 }
 
@@ -79,7 +79,7 @@ pub fn parse_github_release(json: &str, current: &str) -> Result<UpdateInfo, Str
         .collect();
     let (installer_url, installer_name, expected_sha256, installer_size) =
         pick_installer_asset(&value, &latest);
-    let info = UpdateInfo {
+    Ok(UpdateInfo {
         newer: is_newer_version(&latest, current),
         current: current.trim().trim_start_matches('v').to_string(),
         latest,
@@ -89,9 +89,7 @@ pub fn parse_github_release(json: &str, current: &str) -> Result<UpdateInfo, Str
         installer_name,
         expected_sha256,
         installer_size,
-    };
-    remember_update(info.clone());
-    Ok(info)
+    })
 }
 
 pub fn pick_installer_asset(
@@ -153,10 +151,15 @@ pub fn check_for_update_with_proxy(current: &str, proxy: &str) -> Result<UpdateI
     let (status, body) =
         crate::http_engine::fetch_bytes_limited(LATEST_API, &headers, proxy, 1024 * 1024)
             .map_err(|error| error.to_string())?;
+    if status == 404 {
+        return Err("GitHub 暂无可访问的正式版本（HTTP 404）".into());
+    }
     if status != 200 {
         return Err(format!("GitHub releases HTTP {status}"));
     }
-    parse_github_release(&String::from_utf8_lossy(&body), current)
+    let info = parse_github_release(&String::from_utf8_lossy(&body), current)?;
+    set_last_update(Some(info.clone()));
+    Ok(info)
 }
 
 pub fn download_installer(info: &UpdateInfo) -> Result<PathBuf, String> {

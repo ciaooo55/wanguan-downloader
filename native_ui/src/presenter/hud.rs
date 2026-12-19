@@ -151,7 +151,14 @@ pub(crate) fn apply_hud_task_action_result(
     item.set_action_busy(false);
     item.set_action_error(result.is_err());
     item.set_action_text(match result {
-        Ok(()) if matches!(sent_action, "pause" | "resume" | "retry" | "finish") => "".into(),
+        Ok(())
+            if matches!(
+                sent_action,
+                "pause" | "resume" | "retry" | "finish" | "refresh_url"
+            ) =>
+        {
+            "".into()
+        }
         Ok(()) => "指令已发送".into(),
         Err(error) => format!("操作失败：{error}").into(),
     });
@@ -718,6 +725,7 @@ pub(crate) fn reset_progress_action_for_new_task(
         item.set_action_busy(false);
         item.set_action_error(false);
         item.set_action_text("".into());
+        item.set_refresh_url("".into());
     }
 }
 
@@ -750,7 +758,9 @@ pub(crate) fn render_progress_hud(
     ));
     let failure_changed = item.get_failed() != failed;
     item.set_failed(failed);
+    item.set_can_refresh(failed && workbench::task_action_allowed(snapshot, "refresh_browser"));
     if failure_changed {
+        item.set_refresh_url("".into());
         resize_progress_window(&item, item.get_expanded());
     }
     let processing = is_processing_status(&snapshot.status);
@@ -772,7 +782,7 @@ pub(crate) fn render_progress_hud(
         && ((paused && pending == "pause")
             || (!paused && pending == "resume")
             || (!can_finish && pending == "finish")
-            || (!failed && pending == "retry"))
+            || (!failed && matches!(pending.as_str(), "retry" | "refresh_url")))
     {
         item.set_action_busy(false);
         item.set_pending_action("".into());
@@ -893,4 +903,19 @@ fn progress_actions_follow_live_recording_capabilities_when_switching_tasks() {
     render(&task);
     assert!(!window.get_can_finish());
     assert!(window.get_can_pause());
+
+    task.status = "failed".into();
+    task.url = "https://example.test/expired".into();
+    render(&task);
+    assert!(window.get_can_refresh());
+    window.set_refresh_url("https://example.test/new".into());
+    render(&task);
+    assert!(!window.get_refresh_url().is_empty());
+    task.status = "downloading".into();
+    render(&task);
+    assert!(window.get_refresh_url().is_empty());
+    task.status = "failed".into();
+    task.url = "blob:https://example.test/id".into();
+    render(&task);
+    assert!(!window.get_can_refresh());
 }

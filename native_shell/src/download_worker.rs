@@ -1112,7 +1112,10 @@ impl CoreCoordinator {
                     .iter()
                     .filter_map(|task| {
                         let spec = core.task_spec(&task.task_id)?;
-                        Some((task.task_id.clone(), spec.audio_url.clone()))
+                        Some((
+                            task.task_id.clone(),
+                            crate::task_export::ExportOptions::from(spec),
+                        ))
                     })
                     .collect();
                 (tasks, media)
@@ -1141,10 +1144,13 @@ impl CoreCoordinator {
             let mut events = self.dispatch_inner(CoreCommand::GetTask {
                 task_id: task_id.clone(),
             })?;
-            let armed = self.is_armed_refresh_for_task(&task_id);
             for envelope in &mut events {
                 if let CoreEvent::TaskUpdated { snapshot } = &mut envelope.event {
-                    snapshot.refresh_armed = armed;
+                    if matches!(snapshot.status.as_str(), "completed" | "done") {
+                        self.enrich_task_snapshots(std::slice::from_mut(snapshot), false)?;
+                    } else {
+                        snapshot.refresh_armed = self.is_armed_refresh_for_task(&task_id);
+                    }
                 }
             }
             return Ok(events);
@@ -1221,23 +1227,32 @@ impl CoreCoordinator {
             if task_ids.is_empty() || task_ids.len() > 10_000 {
                 return Err("请选择要移动的任务".into());
             }
-            if !self
-                .settings()?
-                .queue_profiles
-                .iter()
-                .any(|profile| profile.id == queue_id)
-            {
-                return Err("目标队列不存在".into());
-            }
-            let events = self.dispatch_inner(CoreCommand::AssignQueue { task_ids, queue_id })?;
+            let events = {
+                let mut core = self.lock()?;
+                let profile = load_queue_profiles(core.store())?
+                    .into_iter()
+                    .find(|profile| profile.id == queue_id)
+                    .ok_or("目标队列不存在")?;
+                let events = core.handle(CoreCommand::AssignQueue { task_ids, queue_id })?;
+                crate::net_policy::move_active_transfers(
+                    events.iter().filter_map(|envelope| match &envelope.event {
+                        CoreEvent::TaskUpdated { snapshot } => Some(snapshot.task_id.as_str()),
+                        _ => None,
+                    }),
+                    &profile,
+                );
+                events
+            };
             self.start_next_queued(false)?;
             return Ok(events);
         }
         if let CoreCommand::ControlCast { action } = command {
             return cast_control_events(self, &action, None);
         }
-        if let CoreCommand::CreateTask { spec } = command {
+        if let CoreCommand::CreateTask { mut spec } = command {
             self.require_legal()?;
+            // 显式另存副本保护原文件。全局允许重复只控制判重，仍遵循同名文件策略。
+            spec.preserve_existing_output |= spec.allow_duplicate;
             let explicit = ExplicitTaskSpecOverrides::from_raw(&spec);
             let (spec, explicit_proxy) =
                 self.apply_defaults_to_spec_with_explicit_proxy(spec, false)?;

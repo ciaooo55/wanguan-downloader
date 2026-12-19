@@ -10,10 +10,10 @@ export component DialogHeader inherits Rectangle {
 
 export component DialogFooter inherits Rectangle {
     in property <string> status;
-    // 状态语气：info（说明，蓝/中性）、success（完成，绿）、warning（需注意，琥珀）、error（失败，红）。
+    // 状态语气：info（说明，中性灰，不能像报错）、success（完成，绿）、warning（需注意，琥珀）、error（失败，红）。
     in property <string> tone: "warning";
-    private property <color> tone-ink: tone == "success" ? Tokens.done : tone == "error" ? Tokens.fail : tone == "info" ? Tokens.info : Tokens.warn;
-    private property <color> tone-icon-ink: tone == "info" ? Tokens.info : root.tone-ink;
+    private property <color> tone-ink: tone == "success" ? Tokens.done : tone == "error" ? Tokens.fail : tone == "info" ? Tokens.muted : Tokens.warn;
+    private property <color> tone-icon-ink: tone == "info" ? Tokens.faint : root.tone-ink;
     private property <string> tone-icon: tone == "success" ? "completed" : tone == "info" ? "info" : tone == "warning" ? "notices" : "failed";
     height: 48px;
     background: Tokens.rail;

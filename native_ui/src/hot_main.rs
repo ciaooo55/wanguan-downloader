@@ -77,7 +77,7 @@ fn install_panic_log() {
             .duration_since(std::time::UNIX_EPOCH)
             .map(|value| value.as_secs())
             .unwrap_or(0);
-        let text = format!("hls-v7-presenter panic (unix {}):\n{info}\n", seconds);
+        let text = format!("wanguan-presenter panic (unix {}):\n{info}\n", seconds);
         let path = env::temp_dir().join("wanguan-presenter-crash.log");
         if let Ok(mut file) = std::fs::OpenOptions::new()
             .create(true)
@@ -190,7 +190,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         confirm.hide()?;
         attach_parent_console();
         let mut stdout = std::io::stdout();
-        let _ = writeln!(stdout, "hls-v7-presenter/1 ok");
+        let _ = writeln!(stdout, "wanguan-presenter/1 ok");
         let _ = stdout.flush();
         return Ok(());
     }

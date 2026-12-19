@@ -59,7 +59,7 @@
 
 ## 安装与浏览器接管
 
-Wanguan Downloader 首版为 1.0.0。正式安装包发布前，请按下方说明从源码构建。Windows x64 安装包命名为 `Wanguan-版本号-Windows-x64.exe`，支持选择安装位置。任务和设置独立保存在 `%LOCALAPPDATA%\Wanguan Data`。
+从 [GitHub Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest) 下载 `Wanguan-版本号-Windows-x64.exe`。运行安装包即可选择安装位置。任务和设置独立保存在 `%LOCALAPPDATA%\Wanguan Data`。
 
 请使用 [Wanguan Downloader 浏览器扩展](extension/README.md)。测试前先停用旧版扩展，避免两个插件同时接管下载。[查看安装、升级与卸载说明](docs/guides/v7-local-upgrade.md)。
 

@@ -71,7 +71,7 @@ pub(super) fn create_curl_temp_dir() -> Result<PathBuf, EngineError> {
             .duration_since(std::time::UNIX_EPOCH)
             .unwrap_or_default()
             .as_nanos();
-        let candidate = base.join(format!("hls-curl-impersonate-{pid}-{seq}-{nanos}"));
+        let candidate = base.join(format!("wanguan-curl-impersonate-{pid}-{seq}-{nanos}"));
         match fs::create_dir(&candidate) {
             Ok(()) => return Ok(candidate),
             Err(err) if err.kind() == std::io::ErrorKind::AlreadyExists => continue,

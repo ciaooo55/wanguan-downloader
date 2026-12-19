@@ -70,6 +70,7 @@ export interface BrowserHandoffPayload {
   presentation_error?: string
   task_id?: string
   task_missing?: boolean
+  local_copy_verified?: boolean
   task_status?: string
   task_stage?: string
   task_downloaded_bytes?: number
@@ -81,10 +82,10 @@ export type DesktopTaskReadiness = 'waiting' | 'safe-to-remove' | 'browser-fallb
 
 export function localFileTaskReadiness(handoff: BrowserHandoffPayload): DesktopTaskReadiness {
   const readiness = desktopTaskReadiness(handoff)
-  if (readiness === 'browser-fallback') return readiness
-  // 本地文件是 Core 复制的源；即使已开始复制，也必须等最终发布成功才能删除。
-  return handoff.status === 'accepted' && ['done', 'completed'].includes(handoff.task_status || '')
-    ? 'safe-to-remove' : 'waiting'
+  if (handoff.task_missing || readiness === 'browser-fallback') return 'browser-fallback'
+  if (handoff.status !== 'accepted' || !['done', 'completed'].includes(handoff.task_status || '')) return 'waiting'
+  // 完成记录可能早于浏览器重启。仅在桌面端刚核对过独立副本时删除原件。
+  return handoff.local_copy_verified === true ? 'safe-to-remove' : 'browser-fallback'
 }
 
 /**
@@ -132,6 +133,33 @@ export function desktopAcceptedHandoff(response: unknown): boolean {
   const mode = value.handoff.presentation_mode
   if (mode === 'none') return false
   return true
+}
+
+type InterceptReply = { ok?: boolean; browserFallback?: boolean; preserveLocal?: boolean; ownership_uncertain?: boolean } | null | undefined
+
+// A closed reply channel does not mean that the background failed to send the
+// offer. Only a definite refusal or a missing listener permits a browser replay.
+export async function interceptDownload(
+  message: Record<string, unknown> & { requestId: string },
+  send: (message: Record<string, unknown>) => Promise<InterceptReply>,
+): Promise<'browser' | 'import' | 'handled' | 'disconnected'> {
+  let reply: InterceptReply
+  try {
+    reply = await send(message)
+  } catch (error) {
+    if (error instanceof Error && /Receiving end does not exist\.?$/i.test(error.message)) return 'browser'
+  }
+  if (!reply) {
+    try {
+      reply = await send({ type: 'check-intercept', requestId: message.requestId })
+    } catch {
+      return 'disconnected'
+    }
+    // A status query never grants ownership back to the browser.
+    return reply?.ok || reply?.ownership_uncertain ? 'handled' : 'disconnected'
+  }
+  if (reply.browserFallback !== true || reply.ownership_uncertain || desktopAcceptedHandoff(reply)) return 'handled'
+  return reply.preserveLocal ? 'import' : 'browser'
 }
 
 export function handoffTerminalStatus(status?: string): boolean {

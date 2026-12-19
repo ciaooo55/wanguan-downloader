@@ -18,9 +18,9 @@ export component SpeedHistory inherits Rectangle {
         y: parent.height - 1px - self.height;
         border-top-left-radius: min(self.width / 2, 3px);
         border-top-right-radius: self.border-top-left-radius;
-        background: root.tint;
-        opacity: index == root.samples.length - 1 ? 1 : 0.5 + sample * 0.3;
-        animate height { duration: Tokens.motion-fast; easing: ease-out; }
+        background: @linear-gradient(180deg, root.tint 0%, root.tint.with-alpha(0.55) 100%);
+        opacity: index == root.samples.length - 1 ? 1 : 0.55 + sample * 0.35;
+        animate height { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     }
 }
 
@@ -39,12 +39,13 @@ export component NavigationItem inherits Rectangle {
     PressSurface {
         pressed: touch.pressed && root.enabled;
         radius: Tokens.row-radius;
-        fill: root.active ? (touch.pressed ? Tokens.sidebar-selected.darker(0.2) : Tokens.sidebar-selected)
+        fill: root.active ? (touch.pressed ? Tokens.sidebar-selected.darker(0.06) : Tokens.sidebar-selected)
             : touch.pressed ? Tokens.control-pressed
-            : touch.has-hover ? Tokens.control-hover.with-alpha(0.04)
+            : touch.has-hover ? Tokens.control-hover
             : transparent;
     }
     opacity: root.enabled ? 1 : 0.45;
+    animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     accessible-role: tab;
     accessible-label: root.show-count ? root.label + "，" + root.count + " 项" : root.label;
     accessible-enabled: root.enabled;
@@ -56,18 +57,21 @@ export component NavigationItem inherits Rectangle {
     HorizontalLayout {
         padding-left: root.compact ? 0px : 10px; padding-right: root.compact ? 0px : 10px; spacing: 8px;
         alignment: root.compact ? center : stretch;
-        WorkbenchIcon { name: root.icon; ink: root.active ? Tokens.on-accent : Tokens.muted; width: 17px; height: 17px; y: (parent.height - self.height) / 2; }
+        WorkbenchIcon { name: root.icon; ink: root.active ? Tokens.sidebar-selected-icon : touch.has-hover ? Tokens.ink : Tokens.muted; width: 17px; height: 17px; y: (parent.height - self.height) / 2; }
         if !root.compact: Text {
-            text: root.label; color: root.active ? Tokens.on-accent : Tokens.muted; font-size: Tokens.text-body; font-weight: root.active ? 600 : 400;
+            text: root.label; color: root.active ? Tokens.sidebar-selected-ink : touch.has-hover ? Tokens.ink : Tokens.muted; font-size: Tokens.text-body; font-weight: root.active ? 600 : 400;
             overflow: elide; vertical-alignment: center; horizontal-stretch: 1;
+            animate color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         }
         if !root.compact && root.show-count && root.count > 0: Rectangle {
             width: max(22px, number.preferred-width + 12px); height: 19px;
-            y: (parent.height - self.height) / 2; border-radius: 6px;
-            background: transparent;
+            y: (parent.height - self.height) / 2; border-radius: Tokens.small-radius + 2px;
+            background: root.active ? Tokens.accent.with-alpha(Tokens.dark ? 0.20 : 0.12) : transparent;
+            animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
             number := Text {
-                text: root.count; color: root.active ? Tokens.on-accent : Tokens.muted;
+                text: root.count; color: root.active ? Tokens.accent : Tokens.faint;
                 font-size: Tokens.text-caption; font-weight: 600; horizontal-alignment: center; vertical-alignment: center;
+                animate color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
             }
         }
     }
@@ -85,7 +89,7 @@ export component NavigationItem inherits Rectangle {
 export component FileTile inherits Rectangle {
     in property <string> kind;
     width: 20px; height: 20px;
-    private property <color> tint: root.kind == "media" ? Tokens.media-ink : root.kind == "archive" ? Tokens.archive-ink : root.kind == "program" ? Tokens.program-ink : Tokens.document-ink;
+    in property <color> tint: root.kind == "media" ? Tokens.media-ink : root.kind == "archive" ? Tokens.archive-ink : root.kind == "program" ? Tokens.program-ink : Tokens.document-ink;
     background: self.width > 20px ? tint.with-alpha(Tokens.dark ? 0.18 : 0.10) : transparent;
     border-radius: Tokens.row-radius;
     WorkbenchIcon {
@@ -110,11 +114,12 @@ export component StatusBadge inherits HorizontalLayout {
     alignment: start;
     Rectangle {
         height: 22px;
-        border-radius: 6px;
+        border-radius: Tokens.small-radius + 2px;
         background: root.status-code == "completed" ? Tokens.success-surface
-            : root.status-code == "queued" ? Tokens.surface-2
+            : root.status-code == "queued" ? Tokens.control-fill
             : root.status-code == "failed" || root.status-code == "canceled" ? Tokens.fail-surface
             : root.status-code == "paused" || root.processing ? Tokens.warn-surface : Tokens.info-surface;
+        animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         HorizontalLayout {
             spacing: 4px; padding-left: 7px; padding-right: 7px;
             if root.show-icon: WorkbenchIcon {
@@ -122,7 +127,10 @@ export component StatusBadge inherits HorizontalLayout {
                     : root.status-code == "queued" ? "queued" : root.status-code == "failed" || root.status-code == "canceled" ? "failed" : "running";
                 ink: root.tone; width: 13px; height: 13px; y: (parent.height - self.height) / 2;
             }
-            Text { text: root.label; color: root.tone; font-size: Tokens.text-caption; vertical-alignment: center; overflow: elide; }
+            Text {
+                text: root.label; color: root.tone; font-size: Tokens.text-caption; vertical-alignment: center; overflow: elide;
+                animate color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            }
         }
     }
 }
@@ -138,15 +146,16 @@ export component SearchField inherits Rectangle {
     border-radius: Tokens.control-radius;
     background: input.has-focus ? Tokens.surface : Tokens.surface-2;
     border-width: 1px;
-    border-color: input.has-focus ? Tokens.accent-border : Tokens.line;
+    border-color: input.has-focus ? Tokens.accent-border : search-touch.has-hover ? Tokens.control-border.with-alpha(0.45) : Tokens.line;
+    animate background, border-color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     accessible-role: text-input;
     accessible-label: "搜索任务";
     accessible-value: root.text;
     FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: input.has-focus; }
-    TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    search-touch := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     HorizontalLayout {
         padding-left: 8px; padding-right: 4px; spacing: 6px;
-        WorkbenchIcon { name: "search"; ink: Tokens.faint; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
+        WorkbenchIcon { name: "search"; ink: input.has-focus ? Tokens.accent : Tokens.faint; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
         Rectangle {
             horizontal-stretch: 1;
             Text {
@@ -154,6 +163,7 @@ export component SearchField inherits Rectangle {
                 text: root.placeholder; color: Tokens.faint; font-size: Tokens.text-body;
                 vertical-alignment: center; overflow: elide;
                 opacity: root.text == "" ? 1 : 0;
+                animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
             }
             input := TextInput {
                 width: parent.width; height: parent.height;
@@ -176,9 +186,10 @@ export component SearchField inherits Rectangle {
                 width: 14px; height: 14px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2;
                 border-radius: self.height / 2;
                 background: clear-touch.has-hover ? Tokens.muted : Tokens.faint;
+                animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
                 WorkbenchIcon { name: "close"; ink: Tokens.canvas; width: 10px; height: 10px; x: 2px; y: 2px; }
             }
-            clear-touch := TouchArea { clicked => { root.text = ""; root.edited(""); input.focus(); } }
+            clear-touch := TouchArea { mouse-cursor: pointer; clicked => { root.text = ""; root.edited(""); input.focus(); } }
         }
     }
 }

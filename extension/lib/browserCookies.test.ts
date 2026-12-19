@@ -13,6 +13,7 @@ import {
   isSrcdocCookieHostPermissionError,
 } from './browserCookies'
 import { isExcludedHost, normalizeExcludedHosts, normalizeHost } from './resources'
+import { toggleSiteRule } from './siteRules'
 
 describe('cookieLookupUrl', () => {
   it('accepts http and https URLs', () => {
@@ -95,6 +96,27 @@ describe('cookie site permissions', () => {
       'https://other.test/watch',
       ['*.site.test'],
     )).toBe(true)
+  })
+
+  it('revokes just one cookie subtree and cannot bypass that choice via the other URL', () => {
+    const rules = normalizeCookiePermissionHosts(toggleSiteRule('private.site.test', ['site.test'], true))
+    expect(isCookieHostAuthorized('site.test', rules)).toBe(true)
+    expect(isCookieHostAuthorized('public.site.test', rules)).toBe(true)
+    expect(isCookieHostAuthorized('video.private.site.test', rules)).toBe(false)
+    expect(cookiePermissionAllows('https://public.site.test/a', 'https://private.site.test/', rules)).toBe(false)
+    expect(cookiePermissionAllows('https://private.site.test/a', 'https://public.site.test/', rules)).toBe(false)
+    expect(toggleSiteRule('private.site.test', rules, true)).toEqual(['site.test'])
+  })
+
+  it('lets a nested host restore overlays and takeover without changing parent or sibling sites', () => {
+    const rules = normalizeExcludedHosts(toggleSiteRule('show.site.test', ['site.test']))
+    expect(isExcludedHost('site.test', rules)).toBe(true)
+    expect(isExcludedHost('other.site.test', rules)).toBe(true)
+    expect(isExcludedHost('show.site.test', rules)).toBe(false)
+    const nested = toggleSiteRule('hide.show.site.test', rules)
+    expect(isExcludedHost('hide.show.site.test', nested)).toBe(true)
+    expect(isExcludedHost('cdn.show.site.test', nested)).toBe(false)
+    expect(toggleSiteRule('show.site.test', rules)).toEqual(['site.test'])
   })
 
   it('keeps grants within the registered site and ignores old public-suffix grants', () => {

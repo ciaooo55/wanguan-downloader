@@ -19,8 +19,8 @@ overrides:
 
 patchedDependencies:
   deepmerge@4.3.1: 8646457c298c599717a3623c17e9612e34444fbbbd7c13c65f56519d4a8dfbd9
-  picomatch@2.3.2: 698784c6f749083a583044e940c8b89cccbf860a5fb3b78195d030d78b35d860
-  picomatch@4.0.7: 2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc
+  picomatch@2.3.2: 1673d825f8a0d3c11c88efd86af25a2f89b6cb7f3fe294e4748ff87c228dc95f
+  picomatch@4.0.7: f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c
 
 importers:
 
@@ -2432,7 +2432,7 @@ snapshots:
   '@aklinker1/rollup-plugin-visualizer@5.12.0(rollup@4.63.1)':
     dependencies:
       open: 8.4.2
-      picomatch: 2.3.2(patch_hash=698784c6f749083a583044e940c8b89cccbf860a5fb3b78195d030d78b35d860)
+      picomatch: 2.3.2(patch_hash=1673d825f8a0d3c11c88efd86af25a2f89b6cb7f3fe294e4748ff87c228dc95f)
       source-map: 0.7.6
       yargs: 17.7.3
     optionalDependencies:
@@ -3465,9 +3465,9 @@ snapshots:
 
   fast-uri@3.1.9: {}
 
-  fdir@6.5.0(picomatch@4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)):
+  fdir@6.5.0(picomatch@4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)):
     optionalDependencies:
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
 
   file-entry-cache@8.0.0:
     dependencies:
@@ -3941,9 +3941,9 @@ snapshots:
 
   picocolors@1.1.1: {}
 
-  picomatch@2.3.2(patch_hash=698784c6f749083a583044e940c8b89cccbf860a5fb3b78195d030d78b35d860): {}
+  picomatch@2.3.2(patch_hash=1673d825f8a0d3c11c88efd86af25a2f89b6cb7f3fe294e4748ff87c228dc95f): {}
 
-  picomatch@4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc): {}
+  picomatch@4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c): {}
 
   pino-abstract-transport@3.0.0:
     dependencies:
@@ -4231,8 +4231,8 @@ snapshots:
 
   tinyglobby@0.2.17:
     dependencies:
-      fdir: 6.5.0(picomatch@4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc))
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      fdir: 6.5.0(picomatch@4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c))
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
 
   tldts-core@7.4.18: {}
 
@@ -4291,7 +4291,7 @@ snapshots:
       magic-string: 1.2.3
       mlly: 1.8.2
       pathe: 2.0.3
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
       pkg-types: 2.3.2
       scule: 1.3.0
       strip-literal: 4.0.0
@@ -4315,12 +4315,12 @@ snapshots:
   unplugin-utils@0.3.2:
     dependencies:
       pathe: 2.0.3
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
 
   unplugin@3.3.0(esbuild@0.28.2)(rolldown@1.1.8)(rollup@4.63.1)(vite@8.1.7(@types/node@26.4.1)(esbuild@0.28.2)(jiti@2.7.0)):
     dependencies:
       '@jridgewell/remapping': 2.3.5
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
       webpack-virtual-modules: 0.6.2
     optionalDependencies:
       esbuild: 0.28.2
@@ -4354,7 +4354,7 @@ snapshots:
   vite@8.1.7(@types/node@26.4.1)(esbuild@0.28.2)(jiti@2.7.0):
     dependencies:
       lightningcss: 1.33.0
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
       postcss: 8.5.28
       rolldown: 1.1.8
       tinyglobby: 0.2.17
@@ -4373,7 +4373,7 @@ snapshots:
       expect-type: 1.4.0
       magic-string: 1.2.3
       obug: 2.1.4
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
       std-env: 4.2.0
       tinybench: 6.1.4
       tinyexec: 1.3.1
@@ -4496,7 +4496,7 @@ snapshots:
       linkedom: 0.18.13
       magicast: 0.5.4
       nypm: 0.6.9
-      picomatch: 4.0.7(patch_hash=2b90190dc1ddee6a6a7890314d5a86e17135891d1e9c4e3ac9246118d99679fc)
+      picomatch: 4.0.7(patch_hash=f84bec315333da378b6272ec7ff738b12083e9379ec4ab1698110818d3685c2c)
       publish-browser-extension: 6.1.1
       superlock: 1.3.5
       tiny-open: 1.3.0

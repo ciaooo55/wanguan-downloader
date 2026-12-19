@@ -715,7 +715,7 @@ fn stage_copy(
     let parent = dest.parent().unwrap_or_else(|| Path::new("."));
     fs::create_dir_all(parent).map_err(|error| format!("create output directory: {error}"))?;
     let staging = parent.join(format!(
-        ".hls-stage-{}-{}.tmp",
+        ".wanguan-stage-{}-{}.tmp",
         std::process::id(),
         NEXT_STAGE.fetch_add(1, Ordering::Relaxed)
     ));
@@ -1464,14 +1464,14 @@ mod tests {
         });
         assert_eq!(aborted.unwrap_err(), "canceled");
         assert!(checks.get() >= 2);
-        // No leaked .hls-stage-*.tmp file left behind.
+        // No leaked .wanguan-stage-*.tmp file left behind.
         assert!(fs::read_dir(&dir)
             .unwrap()
             .filter_map(Result::ok)
             .all(|entry| !entry
                 .file_name()
                 .to_string_lossy()
-                .starts_with(".hls-stage-")));
+                .starts_with(".wanguan-stage-")));
         let _ = fs::remove_dir_all(dir);
     }
 }

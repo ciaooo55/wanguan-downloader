@@ -16,6 +16,10 @@ pub(super) fn check_update(
     coordinator: &CoreCoordinator,
     silent: bool,
 ) -> Result<Vec<EventEnvelope>, String> {
+    // 手动重新检查会撤销上次的安装候选，后台检查失败则不影响已确认的版本。
+    if !silent {
+        crate::updater::set_last_update(None);
+    }
     // 网络请求完成后再获取任务/数据库共享锁，避免阻塞进度写入和其他客户端。
     let event = match crate::updater::check_for_update_with_proxy(
         crate::updater::CURRENT_VERSION,

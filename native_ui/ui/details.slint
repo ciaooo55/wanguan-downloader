@@ -1,5 +1,4 @@
-import { SpinBox, TextEdit } from "std-widgets.slint";
-import { HotLineEdit as LineEdit, Tokens, AppButton, FieldLabel, Panel, SegmentBlock, SegmentMapBar, WorkbenchIcon, HotScrollView } from "theme.slint";
+import { HotLineEdit as LineEdit, HotTextEdit as TextEdit, HotSpinBox as SpinBox, Tokens, AppButton, FieldLabel, Panel, SegmentBlock, SegmentMapBar, WorkbenchIcon, HotScrollView, ProgressTrack } from "theme.slint";
 import { DialogFooter } from "dialog_components.slint";
 import { FileTile, StatusBadge, SpeedHistory } from "workbench_components.slint";
 
@@ -76,6 +75,10 @@ export component DetailsWindow inherits Window {
     in-out property <string> cookie;
     in-out property <int> speed-limit;
     callback action(string);
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         Rectangle {
@@ -100,13 +103,12 @@ export component DetailsWindow inherits Window {
                         font-weight: 600; font-size: Tokens.text-title; vertical-alignment: center;
                     }
                 }
-                if root.progress-known: Rectangle {
-                    height: 6px; border-radius: 3px; background: Tokens.surface-3;
-                    Rectangle {
-                        x: 0px; width: parent.width * Math.clamp(root.progress, 0, 1);
-                        border-radius: 3px; background: root.tint;
-                        animate width { duration: Tokens.motion; easing: ease-out; }
-                    }
+                if root.progress-known: ProgressTrack {
+                    progress: root.status-code == "completed" ? 1 : root.progress;
+                    determinate: true;
+                    paused: root.status-code == "paused";
+                    failed: root.failed;
+                    tone: root.tint;
                 }
             }
             Rectangle { height: 1px; y: parent.height - 1px; background: Tokens.line; }
@@ -211,5 +213,6 @@ export component DetailsWindow inherits Window {
             if !root.local-payload: AppButton { label: "保存站点配置"; icon: "save"; clicked => { root.action("profile"); } }
             AppButton { label: "关闭"; clicked => { root.action("close"); } }
         }
+    }
     }
 }

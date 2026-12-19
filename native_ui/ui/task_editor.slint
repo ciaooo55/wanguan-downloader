@@ -1,5 +1,4 @@
-import { TextEdit, SpinBox } from "std-widgets.slint";
-import { HotLineEdit as LineEdit, Tokens, AppButton, FieldLabel, HotCheckBox, HotScrollView, HotComboBox, Panel, WorkbenchIcon, FocusRing, PressSurface } from "theme.slint";
+import { HotLineEdit as LineEdit, HotTextEdit as TextEdit, HotSpinBox as SpinBox, Tokens, AppButton, FieldLabel, HotCheckBox, HotScrollView, HotComboBox, Panel, WorkbenchIcon, FocusRing, PressSurface } from "theme.slint";
 import { DialogHeader, DialogFooter } from "dialog_components.slint";
 
 export component TaskEditorWindow inherits Window {
@@ -55,6 +54,10 @@ export component TaskEditorWindow inherits Window {
     callback action(string);
     callback queue-selected(int);
     callback url-edited(string);
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         DialogHeader { title: root.title; }
@@ -168,7 +171,7 @@ export component TaskEditorWindow inherits Window {
                                 property <string> bound: root.kind;
                                 current-index: root.kind == "直播" ? 4 : root.kind == "DASH" ? 3 : root.kind == "HLS" ? 2 : root.kind == "普通文件" ? 1 : 0;
                                 changed bound => { self.current-index = root.kind == "直播" ? 4 : root.kind == "DASH" ? 3 : root.kind == "HLS" ? 2 : root.kind == "普通文件" ? 1 : 0; }
-                                selected(value) => { root.kind = value; root.manual-kind = true; }
+                                selected(value) => { root.kind = value; root.manual-kind = value != "自动识别"; }
                             }
                             }
                         }
@@ -223,7 +226,7 @@ export component TaskEditorWindow inherits Window {
                             opacity: root.show-advanced ? 1 : 0;
                             visible: self.height > 0px;
                             clip: true;
-                            animate height, opacity { duration: Tokens.motion-slow; easing: ease-out; }
+                            animate height, opacity { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
                             adv-body := VerticalLayout {
                                 y: 0px;
                                 height: self.preferred-height;
@@ -302,5 +305,6 @@ export component TaskEditorWindow inherits Window {
             AppButton { height: 32px; label: root.busy ? "关闭" : "取消"; clicked => { root.action("close"); } }
             AppButton { height: 32px; label: "添加任务"; busy-label: "正在添加"; busy: root.busy; icon: "new"; primary: true; enabled: !root.busy && root.url != ""; clicked => { root.action("create"); } }
         }
+    }
     }
 }

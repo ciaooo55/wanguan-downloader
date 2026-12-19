@@ -100,24 +100,24 @@ export function installSubtitleContent(ctx: { onInvalidated(callback: () => void
   const add = (media: HTMLMediaElement) => {
     if (players.has(media)) return
     const id = `media-${documentId}-${++nextId}`
-    const host = document.createElement('div'); host.dataset.hlsSubtitle = id
+    const host = document.createElement('div'); host.dataset.wanguanSubtitle = id
     host.style.display = 'none'
     const shadow = host.attachShadow({ mode: 'open' })
     const style = document.createElement('style')
     // 播放器顶行留给下载和更多操作；窄播放器也不能让字幕工具栏遮住它们。
-    style.textContent = `:host{--ivory:#f6f0e6;position:fixed;z-index:2147483646;pointer-events:none;display:block;box-sizing:border-box}
+    style.textContent = `:host{--ivory:#faf9f5;position:fixed;z-index:2147483646;pointer-events:none;display:block;box-sizing:border-box}
       *{box-sizing:border-box} [hidden]{display:none!important}
       .tools{position:absolute;right:10px;top:52px;display:flex;justify-content:flex-end;gap:5px;align-items:center;flex-wrap:wrap;max-width:calc(100% - 20px);pointer-events:auto;font:600 12px "Segoe UI Variable Text","Segoe UI",system-ui;color:var(--ivory);opacity:.86;transition:opacity .16s ease}
       .tools:hover,.tools:focus-within{opacity:1}
-      button{border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:5px 11px;background:rgba(25,29,34,.88);backdrop-filter:blur(12px) saturate(150%);color:var(--ivory);cursor:pointer;font:600 12px/1.2 "Segoe UI Variable Text","Segoe UI",system-ui;box-shadow:0 4px 12px rgba(0,0,0,.36);transition:background-color .14s ease,border-color .14s ease,transform .1s ease}
+      button{border:1px solid rgba(255,255,255,.16);border-radius:999px;padding:5px 11px;background:rgba(31,30,29,.88);backdrop-filter:blur(12px) saturate(150%);color:var(--ivory);cursor:pointer;font:600 12px/1.2 "Segoe UI Variable Text","Segoe UI",system-ui;box-shadow:0 4px 12px rgba(0,0,0,.36);transition:background-color .14s ease,border-color .14s ease,transform .1s ease}
       button:hover:not(:disabled){background:rgba(52,58,66,.94);border-color:rgba(246,240,230,.55)}
       @media(prefers-reduced-motion:no-preference){button:active:not(:disabled){transform:scale(.96)}}
-      button[data-active=true]{background:var(--ivory);border-color:var(--ivory);color:#20252b}
+      button[data-active=true]{background:var(--ivory);border-color:var(--ivory);color:#1f1e1d}
       button[data-active=true]:hover:not(:disabled){background:#e2d8c9}
       button:disabled{opacity:.52;cursor:default}
       button:focus-visible,summary:focus-visible{outline:2px solid var(--ivory);outline-offset:2px}
       details{position:relative}
-      summary{padding:5px 11px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(25,29,34,.88);backdrop-filter:blur(12px) saturate(150%);color:var(--ivory);cursor:pointer;list-style:none;font:600 12px/1.2 "Segoe UI Variable Text","Segoe UI",system-ui;box-shadow:0 4px 12px rgba(0,0,0,.36);transition:background-color .14s ease,border-color .14s ease}
+      summary{padding:5px 11px;border:1px solid rgba(255,255,255,.16);border-radius:999px;background:rgba(31,30,29,.88);backdrop-filter:blur(12px) saturate(150%);color:var(--ivory);cursor:pointer;list-style:none;font:600 12px/1.2 "Segoe UI Variable Text","Segoe UI",system-ui;box-shadow:0 4px 12px rgba(0,0,0,.36);transition:background-color .14s ease,border-color .14s ease}
       summary:hover{background:rgba(52,58,66,.94);border-color:rgba(246,240,230,.55)}
       summary::-webkit-details-marker{display:none}
       .options{position:absolute;right:0;top:34px;width:236px;max-width:calc(100vw - 24px);display:flex;flex-wrap:wrap;gap:6px;padding:9px;border:1px solid rgba(255,255,255,.16);border-radius:12px;background:rgba(16,19,25,.92);backdrop-filter:blur(16px) saturate(160%);box-shadow:0 12px 28px rgba(0,0,0,.55)}

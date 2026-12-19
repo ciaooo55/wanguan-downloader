@@ -10,7 +10,7 @@ const requireAdb = createRequire(requireWebExt.resolve('@devicefarmer/adbkit'));
 const forge = requireAdb('node-forge');
 const { asn1, pki, md } = forge;
 const key = pki.rsa.generateKeyPair({ bits: 1024, e: 0x10001 });
-const digest = md.sha256.create().update('HLS release signature regression');
+const digest = md.sha256.create().update('Wanguan Downloader release signature regression');
 const rawDigest = digest.digest().getBytes();
 assert.equal(key.publicKey.verify(rawDigest, key.privateKey.sign(digest)), true);
 
@@ -40,7 +40,7 @@ assert.throws(() => key.publicKey.verify(rawDigest, signed(asn1.toDer(nullAlgori
 // deepmerge 尚无已发布修复；验证锁定补丁保持数据属性，不调用 __proto__ setter。
 const requireLinter = createRequire(requireWebExt.resolve('addons-linter'));
 const merge = requireLinter('deepmerge');
-const poisoned = () => JSON.parse('{"__proto__":{"hlsPoisoned":true}}');
+const poisoned = () => JSON.parse('{"__proto__":{"wanguanPoisoned":true}}');
 for (const [target, source] of [
   [poisoned(), {}],
   [Object.create(null), poisoned()],
@@ -49,9 +49,9 @@ for (const [target, source] of [
 ]) {
   const result = merge(target, source);
   assert.equal(Object.getPrototypeOf(result), Object.prototype);
-  assert.equal(result.hlsPoisoned, undefined);
-  assert.equal(result.nested?.hlsPoisoned, undefined);
-  assert.equal({}.hlsPoisoned, undefined);
+  assert.equal(result.wanguanPoisoned, undefined);
+  assert.equal(result.nested?.wanguanPoisoned, undefined);
+  assert.equal({}.wanguanPoisoned, undefined);
 }
 const symbol = Symbol('merge');
 assert.deepEqual(merge({ a: { x: 1 }, values: [1] }, { a: { y: 2 }, values: [2], [symbol]: 3 }),
@@ -84,7 +84,7 @@ function checkedMatcherFinding(finding) {
     assert.equal(match('**/*.{js,ts}')('src/main.ts'), true);
     assert.equal(match('*.txt.+(test|spec)')('a.txt.testspec'), true);
     for (const pattern of ['+(file.name)', '*(file.name)']) {
-      assert.throws(() => match(pattern), /Unsupported repeated extglob in the HLS build/);
+      assert.throws(() => match(pattern), /Unsupported repeated extglob in the Wanguan Downloader build/);
     }
     checkedMatchers.add(manifest);
   }

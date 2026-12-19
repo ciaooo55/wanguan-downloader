@@ -35,7 +35,7 @@ OUT = (test_tmp() / 'comparison-clean') / RUN_ID
 PATTERN = bytes(range(256)) * 256
 REPORT = {'schema': 2, 'scope': 'loopback transfer, cold process startup and whole-product process resources; not UI response or public Internet', 'connection_limit': args.connections, 'samples': [], 'errors': []}
 IDM = args.idm
-APPS = {'hls': args.runtime/'Wanguan.exe', 'ab': args.ab, 'idm': IDM}
+APPS = {'wanguan': args.runtime/'Wanguan.exe', 'ab': args.ab, 'idm': IDM}
 assert all(p.is_file() for p in APPS.values()), APPS
 
 PREFIXES = {k: str(v.parent).lower() + '\\' for k, v in APPS.items()}
@@ -190,9 +190,9 @@ def start(product, round_index):
             assert actual == args.connections
             REPORT.setdefault('settings', {})['idm'] = {args.idm_connection_key: actual}
     log = (ROOT / f'{product}-{round_index}.log').open('wb')
-    environment = {**os.environ, 'WANGUAN_DATA_DIR': str(OUT / 'hls-data'), 'WANGUAN_DOWNLOAD_DIR': str(OUT / 'hls')}
+    environment = {**os.environ, 'WANGUAN_DATA_DIR': str(OUT / 'wanguan-data'), 'WANGUAN_DOWNLOAD_DIR': str(OUT / 'wanguan')}
     began = time.perf_counter()
-    if product.startswith('hls'):
+    if product == 'wanguan':
         subprocess.Popen([str(args.runtime/'app/resources/WanguanEngine.exe')], env=environment, stdout=log, stderr=log)
     subprocess.Popen([str(APPS[product])], env=environment, stdout=log, stderr=log)
     deadline = time.monotonic() + 45
@@ -200,7 +200,7 @@ def start(product, round_index):
         try:
             if product == 'ab':
                 request_json('http://127.0.0.1:15151/ping', {})
-            elif product.startswith('hls'):
+            elif product == 'wanguan':
                 assert core({'type': 'snapshot', 'request_id': 1}).get('type') == 'snapshot'
             else:
                 assert processes(product)
@@ -210,10 +210,10 @@ def start(product, round_index):
     else:
         raise RuntimeError(f'{product} did not become available')
     startup_ms = (time.perf_counter() - began) * 1000
-    if args.connections and product == 'hls':
+    if args.connections and product == 'wanguan':
         response = core({'type': 'store_settings', 'request_id': 1, 'values': {'default_concurrency': args.connections}})
         assert response['default_concurrency'] == args.connections
-        REPORT.setdefault('settings', {})['hls'] = {'default_concurrency': response['default_concurrency']}
+        REPORT.setdefault('settings', {})['wanguan'] = {'default_concurrency': response['default_concurrency']}
     time.sleep(8)
     before = resources(product)
     time.sleep(5)
@@ -235,7 +235,7 @@ def transfer(product, round_index, scenario, server):
     cpu_before = {p['pid']: p['cpu'] for p in before['processes']}
     cpu_observed = dict(cpu_before)
     began = time.perf_counter()
-    if product.startswith('hls'):
+    if product == 'wanguan':
         core({'type': 'store_setting', 'request_id': 1, 'key': 'download_dir', 'value': str(directory)})
         response = core({'type': 'command', 'request_id': 2, 'command': {'kind': 'create_task', 'spec': {'url': url, 'resource_kind': 'file', 'filename': key, 'expected_size': size, **({'concurrency': args.connections} if args.connections else {})}}})
         task_id = next(e['event']['snapshot']['task_id'] for e in response['events'] if e['event']['kind'] == 'task_created')
@@ -286,7 +286,7 @@ def transfer(product, round_index, scenario, server):
     sample['peak_overlapping_response_bodies'] = maximum
     save()
     print(json.dumps({k: sample[k] for k in ['product', 'round', 'scenario', 'verified_output_ms', 'cpu_seconds', 'server_bytes_sent']}), flush=True)
-    if product.startswith('hls'):
+    if product == 'wanguan':
         core({'type': 'command', 'request_id': 4, 'command': {'kind': 'task_action', 'task_id': task_id, 'action': 'delete_files'}})
     else:
         output.unlink()
@@ -306,7 +306,7 @@ def main():
     REPORT['binaries'] = {k: {'path': str(v), 'sha256': hashlib.file_digest(v.open('rb'), 'sha256').hexdigest()} for k, v in APPS.items()}
     save()
     try:
-        orders = [['hls', 'ab', 'idm'], ['ab', 'idm', 'hls'], ['idm', 'hls', 'ab']]
+        orders = [['wanguan', 'ab', 'idm'], ['ab', 'idm', 'wanguan'], ['idm', 'wanguan', 'ab']]
         REPORT['rounds_per_scenario'] = 5
         for round_index in range(1, 6):
             order = orders[(round_index - 1) % len(orders)]

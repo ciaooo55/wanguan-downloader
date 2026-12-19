@@ -1,4 +1,4 @@
-import { Tokens, HotCheckBox, AppButton, MiddleElideText, PressSurface } from "theme.slint";
+import { Tokens, HotCheckBox, AppButton, MiddleElideText, PressSurface, ProgressTrack } from "theme.slint";
 import { FileTile, StatusBadge, WorkbenchIcon } from "workbench_components.slint";
 
 export struct TaskRow {
@@ -39,6 +39,15 @@ export component TaskRowContent inherits Rectangle {
     callback end-drag();
     private property <string> code: root.task.status-code;
     private property <bool> processing: code == "merging" || code == "checking" || code == "processing" || code == "remuxing" || code == "finalizing";
+    private property <bool> determinate: !root.processing && (root.code == "completed" || root.code == "queued" || root.code == "paused" || root.code == "failed" || root.code == "canceled" || root.task.progress > 0);
+    // 列表滚动/排序复用行时瞬间对齐新任务进度，避免上一条任务的进度条扫过新行。
+    private property <string> bound-id: root.task.id;
+    private property <bool> snap: false;
+    changed bound-id => {
+        self.snap = true;
+        snap-reset.restart();
+    }
+    snap-reset := Timer { interval: 32ms; running: false; triggered => { root.snap = false; self.running = false; } }
     private property <color> tone: code == "paused" || processing ? Tokens.warn
         : code == "failed" || code == "canceled" ? Tokens.fail
         : code == "completed" ? Tokens.done
@@ -51,7 +60,7 @@ export component TaskRowContent inherits Rectangle {
     if root.compact: HorizontalLayout {
         padding-left: 12px; padding-right: 8px; spacing: 12px;
         HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: "选择 " + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
-        FileTile { width: 32px; height: 32px; kind: root.task.kind; y: (parent.height - self.height) / 2; }
+        FileTile { width: 28px; height: 28px; kind: root.task.kind; tint: Tokens.muted; y: (parent.height - self.height) / 2; }
         VerticalLayout {
             alignment: center; spacing: 4px; horizontal-stretch: 1; min-width: 0px;
             Rectangle { height: name-a.preferred-height; name-a := MiddleElideText { font-weight: 600; width: parent.width; head: root.task.name-head; tail: root.task.name-tail; color: Tokens.ink; } Tooltip { text: @markdown("\{root.task.name}"); } }
@@ -71,13 +80,16 @@ export component TaskRowContent inherits Rectangle {
                 }
                 Text { text: root.task.speed == "—" ? "" : root.task.eta == "" ? root.task.speed : root.task.speed + " · 剩余 " + root.task.eta; color: Tokens.ink; font-size: Tokens.text-caption; }
             }
-            if root.code != "completed": Rectangle {
-                height: 3px; border-radius: self.height / 2; background: Tokens.surface-3;
-                Rectangle {
-                    x: 0px; width: parent.width * Math.clamp(root.task.progress, 0, 1); border-radius: self.height / 2; background: root.tone;
-                    animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
-                    animate background { duration: Tokens.motion; }
-                }
+            ProgressTrack {
+                height: 3px;
+                progress: root.code == "completed" ? 1 : root.task.progress;
+                determinate: root.determinate;
+                paused: root.code == "paused";
+                failed: root.code == "failed" || root.code == "canceled";
+                snap: root.snap;
+                tone: root.tone;
+                opacity: root.code == "completed" ? 0 : 1;
+                animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
             }
         }
         HorizontalLayout {
@@ -103,7 +115,7 @@ export component TaskRowContent inherits Rectangle {
             if column.id == "name": HorizontalLayout {
                 padding-left: 12px; padding-right: 12px; spacing: 12px;
                 HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: "选择 " + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
-                FileTile { width: 32px; height: 32px; kind: root.task.kind; y: (parent.height - self.height) / 2; }
+                FileTile { width: 28px; height: 28px; kind: root.task.kind; tint: Tokens.muted; y: (parent.height - self.height) / 2; }
                 VerticalLayout {
                     alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0px;
                     Rectangle { height: name-b.preferred-height; name-b := MiddleElideText { font-weight: 600; width: parent.width; head: root.task.name-head; tail: root.task.name-tail; color: Tokens.ink; } Tooltip { text: @markdown("\{root.task.name}"); } }
@@ -117,18 +129,17 @@ export component TaskRowContent inherits Rectangle {
             if column.id == "progress": Rectangle {
                 private property <bool> stacked: root.compact-columns;
                 private property <length> inner: self.width - 24px;
-                Rectangle {
+                ProgressTrack {
                     x: 12px;
                     y: parent.stacked ? parent.height / 2 + 4px : (parent.height - self.height) / 2;
                     width: parent.stacked ? parent.inner : max(0px, parent.inner - 52px);
-                    height: 6px; border-radius: self.height / 2;
-                    background: Tokens.surface-3;
-                    Rectangle {
-                        x: 0px; border-radius: self.height / 2; background: root.tone;
-                        width: root.code == "completed" ? parent.width : root.task.progress <= 0 ? 0px : max(parent.height, parent.width * Math.clamp(root.task.progress, 0, 1));
-                        animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
-                        animate background { duration: Tokens.motion; }
-                    }
+                    height: 6px;
+                    progress: root.code == "completed" ? 1 : root.task.progress;
+                    determinate: root.determinate;
+                    paused: root.code == "paused";
+                    failed: root.code == "failed" || root.code == "canceled";
+                    snap: root.snap;
+                    tone: root.tone;
                 }
                 Text {
                     x: parent.stacked ? 12px : parent.width - 12px - self.width;

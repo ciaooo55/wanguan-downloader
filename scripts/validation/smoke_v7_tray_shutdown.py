@@ -90,7 +90,7 @@ def main() -> int:
             assert process.returncode == 0, process.returncode
             # The old process::exit path leaves this as "run". Require the
             # actual worker-stop boundary, not merely crash recovery on reopen.
-            control = downloads / ".hls-tasks" / task_id / "control"
+            control = downloads / ".wanguan-tasks" / task_id / "control"
             assert control.read_text(encoding="utf-8").strip() == "pause", control
             process = subprocess.Popen([str(args.engine), "--no-tray"], env=env,
                                        stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT,

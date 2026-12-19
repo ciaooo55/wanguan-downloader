@@ -64,9 +64,8 @@ pub struct MediaController {
     pending_embed: RefCell<Option<(u64, u64, VideoHost)>>,
     pending_status: Cell<Option<u64>>,
     pending_thumbnail: Cell<Option<(u64, u64, f64)>>,
-    hover_preview: Cell<Option<(f64, Instant)>>,
-    shown_preview: Cell<Option<f64>>,
-    thumbnail_shown: Cell<bool>,
+    hover_preview: Cell<Option<f64>>,
+    preview_due: Cell<Option<Instant>>,
     next_embed_attempt: Cell<Instant>,
     next_status: Cell<Instant>,
     seek: Cell<Option<f32>>,
@@ -119,8 +118,7 @@ impl MediaController {
             pending_status: Cell::new(None),
             pending_thumbnail: Cell::new(None),
             hover_preview: Cell::new(None),
-            shown_preview: Cell::new(None),
-            thumbnail_shown: Cell::new(false),
+            preview_due: Cell::new(None),
             next_embed_attempt: Cell::new(now),
             next_status: Cell::new(now),
             seek: Cell::new(None),
@@ -201,10 +199,7 @@ impl MediaController {
     fn action(self: &Rc<Self>, action: &str) {
         if matches!(action, "fullscreen" | "escape" | "stop") {
             self.pending_thumbnail.set(None);
-            self.hover_preview.set(None);
-            self.shown_preview.set(None);
-            self.thumbnail_shown.set(false);
-            self.set_thumbnail(slint::Image::default());
+            self.set_preview_target(None);
         }
         match action {
             "translate" => {
@@ -269,7 +264,9 @@ impl MediaController {
             let weak = Rc::downgrade(self);
             player.on_preview(move |value| {
                 if let Some(this) = weak.upgrade() {
-                    this.hover(value);
+                    this.set_preview_target(
+                        (value >= 0.0 && value.is_finite()).then(|| f64::from(value).floor()),
+                    );
                 }
             });
             let weak = Rc::downgrade(self);
@@ -325,25 +322,16 @@ impl MediaController {
         }
     }
 
-    fn hover(&self, seconds: f32) {
-        if seconds < 0.0 || !seconds.is_finite() {
-            self.hover_preview.set(None);
-            if self.thumbnail_shown.replace(false) {
-                self.shown_preview.set(None);
-                self.set_thumbnail(slint::Image::default());
-            }
+    fn set_preview_target(&self, seconds: Option<f64>) {
+        if self.hover_preview.replace(seconds) == seconds {
             return;
         }
-        // One-second buckets and a short quiet period avoid spawning FFmpeg
-        // for every mouse pixel. Late frames only apply to the hovered bucket.
-        let seconds = (seconds as f64).floor();
-        if self
-            .hover_preview
-            .get()
-            .is_none_or(|(target, _)| target != seconds)
-        {
-            self.hover_preview
-                .set(Some((seconds, Instant::now() + Duration::from_millis(300))));
+        // Decode once per hovered second. Leaving and returning permits a retry.
+        self.preview_due
+            .set(seconds.map(|_| Instant::now() + Duration::from_millis(300)));
+        if let Some(window) = self.preview_window.borrow().as_ref() {
+            window.set_thumbnail(slint::Image::default());
+            let _ = window.hide();
         }
     }
 
@@ -387,6 +375,7 @@ impl MediaController {
             .try_send((id, self.task.borrow().clone(), seconds))
             .is_ok()
         {
+            self.preview_due.set(None);
             self.pending_thumbnail
                 .set(Some((id, self.session.get(), seconds)));
         }
@@ -431,12 +420,9 @@ impl MediaController {
             self.confirmed_host.borrow_mut().take();
             self.pending_embed.borrow_mut().take();
             self.pending_thumbnail.set(None);
-            self.set_thumbnail(slint::Image::default());
+            self.set_preview_target(None);
             self.seek.set(None);
             self.volume.set(None);
-            self.hover_preview.set(None);
-            self.shown_preview.set(None);
-            self.thumbnail_shown.set(false);
         }
         self.layout.set(self.layout.get().max(*layout_generation));
         self.active.set(*active);
@@ -640,18 +626,13 @@ impl MediaController {
                 return;
             }
             // A late frame only applies while the pointer still hovers that second.
-            if self
-                .hover_preview
-                .get()
-                .is_none_or(|(target, _)| target != seconds)
-            {
+            if self.hover_preview.get() != Some(seconds) {
                 return;
             }
-            self.shown_preview.set(Some(seconds));
             if let CorePipeResponse::PlayerThumbnail { jpeg_base64, .. } = response {
                 if let Ok(image) = thumbnail(jpeg_base64) {
-                    self.set_thumbnail(image);
-                    self.thumbnail_shown.set(true);
+                    self.preview_due.set(None);
+                    self.show_thumbnail(image, seconds as u64);
                 }
             }
         }
@@ -680,22 +661,12 @@ impl MediaController {
             .retain(|id| Some(*id) == pending_stop);
         self.seek.set(None);
         self.volume.set(None);
-        self.set_thumbnail(slint::Image::default());
-        self.hover_preview.set(None);
-        self.shown_preview.set(None);
-        self.thumbnail_shown.set(false);
+        self.set_preview_target(None);
         self.subtitles.borrow().clear_pending_control();
         self.status();
     }
 
-    fn set_thumbnail(&self, image: slint::Image) {
-        if image.size().width == 0 {
-            if let Some(window) = self.preview_window.borrow().as_ref() {
-                window.set_thumbnail(image);
-                let _ = window.hide();
-            }
-            return;
-        }
+    fn show_thumbnail(&self, image: slint::Image, seconds: u64) {
         if self.preview_window.borrow().is_none() {
             let Ok(window) = native_window::create_media_preview() else {
                 return;
@@ -705,7 +676,6 @@ impl MediaController {
         }
         if let Some(window) = self.preview_window.borrow().as_ref() {
             window.set_thumbnail(image);
-            let seconds = self.shown_preview.get().unwrap_or_default() as u64;
             window.set_time(
                 format!(
                     "{:02}:{:02}:{:02}",
@@ -803,8 +773,8 @@ impl MediaController {
         {
             self.command(format!("volume:{value:.1}"));
         }
-        if let Some((seconds, ready)) = self.hover_preview.get() {
-            if Instant::now() >= ready && self.shown_preview.get() != Some(seconds) {
+        if let (Some(seconds), Some(ready)) = (self.hover_preview.get(), self.preview_due.get()) {
+            if Instant::now() >= ready {
                 self.preview(seconds);
             }
         }

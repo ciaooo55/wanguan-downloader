@@ -16,6 +16,7 @@ import { patchKeyedChildren, setAttrIfChanged, setTextIfChanged, syncSelectOptio
 import { resourceQuality } from '../../lib/hlsManifest'
 import { HANDOFF_SUPPRESSION_STORAGE_KEY, hostForPage, normalizeHandoffSuppressions, type HandoffSuppression } from '../../lib/handoffSuppression'
 import { cookiePermissionHost, isCookieHostAuthorized, normalizeCookiePermissionHosts } from '../../lib/browserCookies'
+import { toggleSiteRule } from '../../lib/siteRules'
 import { extensionNeedsUpgrade } from '../../lib/version'
 import {
   classifyEngineConnectionState,
@@ -80,8 +81,8 @@ const THEME_LABELS: Record<ThemePreference, string> = {
 const THEME_ORDER: ThemePreference[] = ['auto', 'dark', 'light']
 
 type PushState = 'working' | 'awaiting' | 'sent' | 'retry'
-const TVBOX_PUSH_LABELS: Record<PushState, string> = { working: '推送中', awaiting: '等待选择', sent: '已发送', retry: '重试' }
-const CAST_PUSH_LABELS: Record<PushState, string> = { working: '投屏中', awaiting: '等待选择', sent: '已发送', retry: '重试' }
+const TVBOX_PUSH_LABELS: Record<PushState, string> = { working: '推送中', awaiting: '等待选择', sent: '已完成', retry: '重试' }
+const CAST_PUSH_LABELS: Record<PushState, string> = { working: '投屏中', awaiting: '等待选择', sent: '已完成', retry: '重试' }
 const PUSH_BUSY: ReadonlySet<PushState> = new Set(['working', 'awaiting', 'sent'])
 const ICONS: Record<string, Array<['path' | 'circle' | 'rect', Record<string, string>]>> = {
   auto: [['path', { d: 'M12 3a9 9 0 1 0 9 9 7 7 0 0 1-9-9Z' }]],
@@ -388,17 +389,25 @@ async function main() {
   const updateNotice = el('div', 'update-notice')
   updateNotice.hidden = true
   const updateText = el('span')
-  const updateButton = el('button', '', '查看新版') as HTMLButtonElement
-  updateButton.type = 'button'
-  // 旧版 Native Host 为所有浏览器返回同一个 GitHub 地址。
-  updateButton.onclick = () => {
-    const url = import.meta.env.FIREFOX
-      ? 'https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox'
-      : DESKTOP_RELEASES_URL
-    void browser.tabs.create({ url })
+  updateNotice.append(updateText)
+  const updateLink = (label: string, url: string) => {
+    const button = el('button', '', label) as HTMLButtonElement
+    button.type = 'button'
+    button.onclick = () => { void browser.tabs.create({ url }) }
+    updateNotice.append(button)
   }
-  updateNotice.append(updateText, updateButton)
+  if (import.meta.env.FIREFOX) {
+    updateLink('扩展商店', 'https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/')
+    updateLink('安装说明', 'https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox')
+  } else {
+    updateLink('查看新版', DESKTOP_RELEASES_URL)
+  }
 
+  const pushResult = el('div', 'launch-status')
+  pushResult.hidden = true
+  pushResult.dataset.tone = 'success'
+  pushResult.setAttribute('role', 'status')
+  let pushResultTimer: ReturnType<typeof setTimeout>
   const errorBox = el('div', 'send-error')
   errorBox.hidden = true
   errorBox.setAttribute('role', 'alert')
@@ -507,7 +516,7 @@ async function main() {
   navigation.append(...tabs)
   views.append(...panels)
   selectPanel(0)
-  mainEl.append(header, connectionHelper, launchPanel, navigation, updateNotice, errorBox, views, quickDrawer, footer)
+  mainEl.append(header, connectionHelper, launchPanel, navigation, updateNotice, errorBox, pushResult, views, quickDrawer, footer)
   updatePopupMaxHeight(mainEl)
   root.append(mainEl)
   window.addEventListener('resize', () => updatePopupMaxHeight(mainEl))
@@ -663,6 +672,7 @@ async function main() {
   }
 
   const setError = (message = '') => {
+    pushResult.hidden = true
     errorBox.hidden = !message
     errorBox.textContent = message
   }
@@ -1259,15 +1269,17 @@ async function main() {
     const cookieAuthorized = isCookieHostAuthorized(cookieHost, authorizedCookieHosts)
     cookieBtn.textContent = cookieAuthorized ? '已授权' : '未授权'
     cookieBtn.setAttribute('aria-label', `本站 Cookie：${cookieBtn.textContent}`)
-    cookieBtn.title = cookieAuthorized
-      ? '\u5df2\u6388\u6743\uff1a\u53d1\u9001\u672c\u7ad9\u5a92\u4f53\u65f6\u4f1a\u53ea\u8bfb\u53d6\u6d4f\u89c8\u5668\u5bf9\u8be5\u8d44\u6e90\u5730\u5740\u53d1\u9001\u7684 Cookie\uff1b\u70b9\u51fb\u64a4\u9500\u6388\u6743'
-      : '点击允许向本机下载器移交本站下载所需的 Cookie'
+    cookieBtn.title = cookieHost
+      ? (cookieAuthorized ? '撤销 ' : '允许 ') + cookieHost + ' 及其子域向本机下载器移交下载所需的 Cookie'
+      : '仅支持网页站点'
     cookieBtn.setAttribute('aria-pressed', String(cookieAuthorized))
     cookieBtn.classList.toggle('active', cookieAuthorized)
     const siteExcluded = Boolean(host && isExcludedHost(host, excluded))
     excludeBtn.textContent = siteExcluded ? '已隐藏' : '已显示'
     excludeBtn.setAttribute('aria-label', `本站提示：${excludeBtn.textContent}`)
-    excludeBtn.title = siteExcluded ? '\u5f53\u524d\u5df2\u5728\u672c\u7ad9\u9690\u85cf\u81ea\u52a8\u63d0\u793a\uff1b\u70b9\u51fb\u6062\u590d' : '\u5f53\u524d\u4f1a\u5728\u672c\u7ad9\u663e\u793a\u81ea\u52a8\u63d0\u793a\uff1b\u70b9\u51fb\u9690\u85cf'
+    excludeBtn.title = host
+      ? (siteExcluded ? '恢复 ' : '暂停 ') + host + ' 及其子域的悬浮提示和自动接管'
+      : '仅支持网页站点'
     excludeBtn.setAttribute('aria-pressed', String(siteExcluded))
     excludeBtn.classList.toggle('active', siteExcluded)
     const suppressedKinds = suppressions
@@ -1310,7 +1322,10 @@ async function main() {
       )
       if (status.status !== 'done') throw new Error(status.message || copy.unfinished)
       pushing[key] = 'sent'
-      setError('')
+      pushResult.textContent = status.message || copy.done
+      pushResult.hidden = false
+      clearTimeout(pushResultTimer)
+      pushResultTimer = setTimeout(() => { pushResult.hidden = true }, 5_000)
       setTimeout(() => { delete pushing[key]; renderList() }, 2_000)
     } catch (reason) {
       pushing[key] = 'retry'
@@ -1599,13 +1614,11 @@ async function main() {
   cookieBtn.addEventListener('click', async () => {
     if (!siteSettingsLoaded || !cookieHost || settingsBusy) return
     const wasAuthorized = isCookieHostAuthorized(cookieHost, authorizedCookieHosts)
-    const next = wasAuthorized
-      ? authorizedCookieHosts.filter(rule => !isCookieHostAuthorized(cookieHost, [rule]))
-      : normalizeCookiePermissionHosts([...authorizedCookieHosts, cookieHost])
     settingsBusy = cookieBtn
     refreshButtons()
     setError('')
     try {
+      const next = toggleSiteRule(cookieHost, authorizedCookieHosts, true)
       await browser.storage.local.set({ authorizedCookieHosts: next, useBrowserCookies: false })
       authorizedCookieHosts = next
       if (!wasAuthorized && cookieDowngradedHosts.includes(cookieHost)) {
@@ -1623,13 +1636,11 @@ async function main() {
   })
   excludeBtn.addEventListener('click', async () => {
     if (!siteSettingsLoaded || !host || settingsBusy) return
-    const next = isExcludedHost(host, excluded)
-      ? excluded.filter(rule => !isExcludedHost(host, [rule]))
-      : normalizeExcludedHosts([...excluded, host])
     settingsBusy = excludeBtn
     refreshButtons()
     setError('')
     try {
+      const next = toggleSiteRule(host, excluded)
       await browser.storage.local.set({ excludedHosts: next })
       excluded = next
       refreshButtons()
@@ -1844,7 +1855,7 @@ async function main() {
     updateNotice.hidden = !extensionNeedsUpgrade(browser.runtime.getManifest().version, recommendedExtensionVersion)
     if (!updateNotice.hidden) {
       updateText.textContent = import.meta.env.FIREFOX
-        ? `桌面端建议使用插件 ${recommendedExtensionVersion}。请查看 Firefox 安装说明。`
+        ? `桌面端建议使用插件 ${recommendedExtensionVersion}。商店暂不可用时请查看安装说明。`
         : `桌面端建议使用插件 ${recommendedExtensionVersion}。请下载新版 Chromium.zip，解压后重新加载扩展。`
     }
   }

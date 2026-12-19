@@ -513,12 +513,19 @@ pub(crate) fn present_claimed_offer(
         .confirm_dir_overridden
         .store(false, std::sync::atomic::Ordering::Relaxed);
     item.set_live_recording(offer.resource_kind == ResourceKind::Live);
-    item.set_is_local_payload(
-        offer
-            .local_source_path
-            .as_deref()
-            .is_some_and(|path| !path.trim().is_empty()),
-    );
+    let local = offer
+        .local_source_path
+        .as_deref()
+        .filter(|path| !path.trim().is_empty());
+    let browser_saved = local.is_some_and(|path| {
+        std::path::Path::new(path)
+            .file_name()
+            .and_then(|name| name.to_str())
+            .and_then(wanguan_client::profile_paths::browser_export_id)
+            != Some(offer.handoff_id.as_str())
+    });
+    item.set_is_local_payload(local.is_some());
+    item.set_browser_saved(browser_saved);
     item.set_filename(filename.clone().into());
     item.set_download_dir(download_dir.clone().into());
     sync_confirm_save_preview(item);

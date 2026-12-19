@@ -51,7 +51,7 @@ export const MEDIA_PUSH_COPY: Record<MediaPushKind, {
     awaiting: '请在桌面下载器选择 TVBox 设备',
     requestFailed: '电视推送失败',
     unfinished: '电视推送未完成',
-    done: 'TVBox 推送成功',
+    done: '桌面端已完成处理',
   },
   cast: {
     messageType: 'cast-to-device',
@@ -59,7 +59,7 @@ export const MEDIA_PUSH_COPY: Record<MediaPushKind, {
     awaiting: '请在桌面下载器选择投屏设备',
     requestFailed: '投屏请求失败',
     unfinished: '投屏未完成',
-    done: '投屏成功',
+    done: '桌面端已完成处理',
   },
 }
 

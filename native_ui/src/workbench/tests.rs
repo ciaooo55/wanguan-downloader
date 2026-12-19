@@ -1749,7 +1749,10 @@ fn replacing_a_probed_link_discards_suggestions_but_keeps_manual_choices() {
     assert_eq!(editor.get_variants().row_count(), 0);
     editor.set_filename("lesson.mp4".into());
     editor.set_audio("en".into());
+    editor.set_kind("普通文件".into());
+    assert!(!editor_spec(&editor, &[], None).unwrap().force_file);
     editor.set_manual_kind(true);
+    assert!(editor_spec(&editor, &[], None).unwrap().force_file);
     editor.set_kind("DASH".into());
     editor.set_url("https://media.test/stream".into());
     editor.invoke_url_edited(editor.get_url());
@@ -3082,6 +3085,40 @@ fn row_note_explains_failure_scheduled_pause_and_missing_file() {
     task.status = "downloading".into();
     assert_eq!(row_note(&task), "");
     assert_eq!(row(&task, false).note.as_str(), "");
+}
+
+#[test]
+fn batch_private_data_is_checked_before_any_task_is_sent() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let workbench = Workbench::new(Vec::new(), 1, false, true, true).unwrap();
+    let (tx, rx) = mpsc::sync_channel(8);
+    *workbench.editor_commands.borrow_mut() = tx;
+    workbench.open_editor("batch");
+    let editor = workbench.editor.borrow().as_ref().unwrap().clone_strong();
+    editor.set_url(
+        "https://a.test/1.zip
+https://b.test/2.zip"
+            .into(),
+    );
+    editor.set_cookie("marker=yes".into());
+    workbench.editor_action("create");
+    assert!(rx.try_recv().is_err());
+    assert!(!editor.get_busy());
+    editor.set_cookie("".into());
+    editor.set_headers("Authorization: Bearer test".into());
+    workbench.editor_action("create");
+    assert!(rx.try_recv().is_err());
+    editor.set_url(
+        "https://a.test/1.zip
+https://a.test:443/2.zip"
+            .into(),
+    );
+    workbench.editor_action("create");
+    let WorkbenchJob::Batch(_, commands) = rx.try_recv().unwrap() else {
+        panic!()
+    };
+    assert_eq!(commands.len(), 2);
+    editor.hide().unwrap();
 }
 
 #[test]

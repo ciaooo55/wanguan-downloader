@@ -23,6 +23,10 @@ export component SystemWindow inherits Window {
     in property <bool> can-open-release;
     in property <bool> busy;
     callback action(string);
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         DialogHeader { title: root.title; }
@@ -59,20 +63,24 @@ export component SystemWindow inherits Window {
                     height: self.preferred-height; spacing: 14px; alignment: start;
                     if root.page == "browser": VerticalLayout {
                         spacing: 14px; alignment: start;
-                        Text { text: root.browser-status; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; wrap: word-wrap; }
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Text { text: root.browser-status; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                            AppButton { label: "刷新接管状态"; icon: "refresh"; subtle: true; y: (parent.height - self.height) / 2; clicked => { root.action("handoffs"); } }
+                        }
                         Text {
                             text: "识别网页音视频、HLS、DASH 和播放器；接管下载并保留请求身份。\n安装或重载扩展后，请刷新正在播放的网页。";
                             color: Tokens.muted; wrap: word-wrap;
                         }
                         HorizontalLayout {
                             spacing: 8px; alignment: start;
-                            AppButton { label: "Chrome / Edge 下载页"; icon: "extension"; clicked => { root.action("chromium"); } }
-                            AppButton { label: "Firefox 安装说明"; icon: "extension"; clicked => { root.action("firefox"); } }
-                            AppButton { label: "刷新接管状态"; icon: "refresh"; clicked => { root.action("handoffs"); } }
+                            AppButton { label: "Chrome / Edge 下载页"; icon: "extension"; primary: true; clicked => { root.action("chromium"); } }
+                            AppButton { label: "Firefox 扩展商店"; icon: "extension"; clicked => { root.action("firefox"); } }
+                            AppButton { label: "临时安装说明"; subtle: true; clicked => { root.action("firefox_guide"); } }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
                         Text {
-                            text: "Chrome / Edge：在 GitHub 发布页下载 Chromium.zip 结尾的扩展包，解压后在扩展管理页开启开发者模式，加载解压后的文件夹。\nFirefox：在 about:debugging 的「此 Firefox」中临时加载 Firefox.zip，重启后失效。";
+                            text: "Chrome / Edge：在 GitHub 发布页下载 Chromium.zip 结尾的扩展包，解压后在扩展管理页开启开发者模式，加载解压后的文件夹。\nFirefox：优先从扩展商店安装。如果页面暂不可用，可按临时安装说明加载 Firefox.zip，重启浏览器后需重新加载。";
                             color: Tokens.muted; wrap: word-wrap;
                         }
                         if root.content != "": Text {
@@ -83,7 +91,7 @@ export component SystemWindow inherits Window {
                     if root.page == "about" && !root.showing-legal: VerticalLayout {
                         spacing: 8px; padding-top: 8px; alignment: start;
                         HorizontalLayout { alignment: center; Image { source: @image-url("../../assets/app-icon.png"); width: 64px; height: 64px; image-fit: contain; } }
-                        Text { text: "Wanguan Downloader"; color: Tokens.ink; font-size: Tokens.text-title; font-weight: 600; horizontal-alignment: center; }
+                        Text { text: "Wanguan Downloader"; font-family: Tokens.display-face; color: Tokens.ink; font-size: Tokens.text-title; font-weight: 600; horizontal-alignment: center; }
                     }
                     if root.page != "browser" && root.content != "": Text {
                         text: root.content;
@@ -119,6 +127,7 @@ export component SystemWindow inherits Window {
             if root.page == "about": AppButton { label: "打开日志目录"; icon: "folder"; clicked => { root.action("logs"); } }
             AppButton { label: "关闭"; clicked => { root.action("close"); } }
         }
+    }
     }
 }
 

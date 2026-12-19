@@ -63,6 +63,7 @@ fn overnight_window_wraps_midnight() {
 fn running_workers_switch_the_shared_global_bucket_at_schedule_boundaries() {
     let mut state = ThrottleState {
         scoped: HashMap::new(),
+        task_queues: HashMap::new(),
         hourly: RollingQuota::new(),
         global_schedule: GlobalSchedule {
             global_limit_kib: 2048,
@@ -176,10 +177,10 @@ fn throttle_wait_can_stop_and_recheck_live_configuration() {
     let scope = "fixture:interruptible-wait";
     configure_scoped_limit(scope, 1);
     assert_eq!(
-        consume_bucket(scope, 64 * 1024, &mut || Err("paused")),
+        consume_bucket(scope, None, 64 * 1024, &mut || Err("paused")),
         Err("paused")
     );
-    consume_bucket(scope, 64 * 1024, &mut || {
+    consume_bucket(scope, None, 64 * 1024, &mut || {
         // 同步回调可取得限速锁，且解除限速后不再等待剩余字节。
         configure_scoped_limit(scope, 0);
         Ok::<(), ()>(())
@@ -225,6 +226,40 @@ fn scoped_throttle_shares_queue_bucket_and_separates_tasks() {
 }
 
 #[test]
+fn moving_a_running_task_switches_its_bucket_even_during_a_wait() {
+    let context = ThrottleContext {
+        queue_id: "test-unlimited".into(),
+        task_id: "queue-move".into(),
+        ..Default::default()
+    };
+    let limited = crate::QueueProfile {
+        id: "test-limited".into(),
+        speed_limit_kib: 1,
+        ..Default::default()
+    };
+    let unlimited = crate::QueueProfile {
+        id: context.queue_id.clone(),
+        speed_limit_kib: 0,
+        ..Default::default()
+    };
+    configure_throttle_context(&context);
+    let task = context.task_id.as_str();
+    move_active_transfers(std::iter::once(task), &limited);
+    let mut moved = false;
+    consume_bucket("queue:test-unlimited", Some(task), 64 * 1024, &mut || {
+        assert!(!moved);
+        move_active_transfers(std::iter::once(task), &unlimited);
+        moved = true;
+        Ok::<(), ()>(())
+    })
+    .unwrap();
+    assert!(moved);
+    clear_scoped_limit("task:queue-move");
+    clear_scoped_limit("queue:test-limited");
+    clear_scoped_limit("queue:test-unlimited");
+}
+
+#[test]
 fn scoped_queue_bucket_enforces_aggregate_bytes_across_workers() {
     // Queue configuration tests intentionally prune `queue:*` scopes and
     // run in parallel with this timing test. Use a private fixture scope so
@@ -238,7 +273,7 @@ fn scoped_queue_bucket_enforces_aggregate_bytes_across_workers() {
             let barrier = std::sync::Arc::clone(&barrier);
             std::thread::spawn(move || {
                 barrier.wait();
-                consume_bucket(scope, 32 * 1024, &mut || Ok::<(), ()>(())).unwrap();
+                consume_bucket(scope, None, 32 * 1024, &mut || Ok::<(), ()>(())).unwrap();
             })
         })
         .collect();

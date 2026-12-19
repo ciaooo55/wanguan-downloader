@@ -1,4 +1,5 @@
 import { getDomain, parse } from 'tldts'
+import { normalizeSiteRules, siteRule } from './siteRules'
 
 export function cookieLookupUrl(value = ''): string {
   try {
@@ -171,19 +172,14 @@ export function cookiePermissionHost(value = ''): string {
 }
 
 export function normalizeCookiePermissionHosts(values: unknown): string[] {
-  if (!Array.isArray(values)) return []
-  return [...new Set(values.map(value => cookiePermissionHost(String(value || ''))).filter(Boolean))].slice(0, 256)
-}
-
-function matchesCookieHost(host: string, rule: string): boolean {
-  return host === rule || (rule.includes('.') && host.endsWith(`.${rule}`))
+  return normalizeSiteRules(values, cookiePermissionHost)
 }
 
 export function isCookieHostAuthorized(value: string, authorizedHosts: unknown): boolean {
   const host = cookiePermissionHost(value)
   if (!host) return false
   const rules = normalizeCookiePermissionHosts(authorizedHosts)
-  return rules.some(rule => matchesCookieHost(host, rule))
+  return siteRule(host, rules, true) === true
 }
 
 export function cookiePermissionAllows(
@@ -194,7 +190,8 @@ export function cookiePermissionAllows(
   const resourceHost = cookiePermissionHost(resourceUrl)
   const pageHost = cookiePermissionHost(pageUrl)
   const rules = normalizeCookiePermissionHosts(authorizedHosts)
-  return rules.some(rule => [resourceHost, pageHost].some(host => (
-    matchesCookieHost(host, rule)
-  )))
+  // An explicit opt-out on either end cannot be bypassed by a grant on the other.
+  const resource = siteRule(resourceHost, rules, true)
+  const page = siteRule(pageHost, rules, true)
+  return resource !== false && page !== false && (resource === true || page === true)
 }

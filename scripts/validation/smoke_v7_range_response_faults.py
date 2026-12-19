@@ -112,7 +112,7 @@ def run(engine, root):
                 assert output.read_bytes() == payload
                 for tid in (bad, good):
                     core.command({'kind': 'task_action', 'task_id': tid, 'action': 'delete_files'})
-                    wait(lambda: not (root/'downloads/.hls-tasks'/tid).exists())
+                    wait(lambda: not (root/'downloads/.wanguan-tasks'/tid).exists())
                 assert not output.exists()
                 results.append({'case': name, 'fault_task_failed': True,
                                 'following_task_sha256': hashlib.sha256(payload).hexdigest(),

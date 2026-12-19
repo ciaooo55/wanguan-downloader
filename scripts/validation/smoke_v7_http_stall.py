@@ -136,7 +136,7 @@ def main() -> int:
             # 故意跨越多个轮询超时，服务端保持连接但不再发送任何数据。
             time.sleep(.8)
             assert task(tid)["status"] == "downloading", task(tid)
-            cache = downloads / ".hls-tasks" / tid
+            cache = downloads / ".wanguan-tasks" / tid
             assert cache.is_dir(), cache
             if name == "delete":
                 started = time.monotonic()
@@ -203,7 +203,7 @@ def main() -> int:
                     action(tid, "pause")
                     wait(lambda: task(tid)["status"] == "paused" and task(tid)["active_workers"] == 0,
                          name + ": throttled worker did not stop", 3)
-                    assert (downloads / ".hls-tasks" / tid).is_dir(), "pause lost resumable cache"
+                    assert (downloads / ".wanguan-tasks" / tid).is_dir(), "pause lost resumable cache"
                 elapsed = time.monotonic() - started
                 if name != "quota-disable":
                     action(tid, "resume")
@@ -215,7 +215,7 @@ def main() -> int:
                 assert task(tid)["status"] == "completed", task(tid)
                 output = Path(task(tid)["output_path"])
                 assert output.read_bytes() == body, name + ": resumed output differs"
-                wait(lambda: task(tid)["active_workers"] == 0 and not (downloads / ".hls-tasks" / tid).exists(),
+                wait(lambda: task(tid)["active_workers"] == 0 and not (downloads / ".wanguan-tasks" / tid).exists(),
                      name + ": cache retained")
                 report["checks"].append({"name": name + ": responsive control, resume hash and cache cleanup",
                                          "control_seconds": elapsed, "sha256": hashlib.sha256(body).hexdigest()})
@@ -234,7 +234,7 @@ def main() -> int:
                 wait(lambda: any(r["path"] == ("/slow-hls/source.ts" if kind == "hls" else path)
                                  for r in requests), name + ": no body request", 15)
                 time.sleep(.35)
-                cache = downloads / ".hls-tasks" / tid
+                cache = downloads / ".wanguan-tasks" / tid
                 assert cache.is_dir(), cache
                 started = time.monotonic()
                 action(tid, "delete")

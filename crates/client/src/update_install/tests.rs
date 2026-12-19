@@ -145,13 +145,13 @@ fn verifier_rejection_waits_for_running_product_shutdown_before_restarting() {
 
 #[test]
 fn auxiliary_process_selection_is_confined_to_install_components() {
-    let root = Path::new(r"C:\Apps\HLS");
+    let root = Path::new(r"C:\Apps\Wanguan");
     for path in [
-        r"C:\Apps\HLS\WanguanPresenter.exe",
-        r"C:\Apps\HLS\wanguan-presenter.exe",
-        r"C:\Apps\HLS\bin\WanguanNativeHost.exe",
-        r"C:\Apps\HLS\bin\wanguan-native-host.exe",
-        r"\\?\C:\Apps\HLS\WanguanPresenter.exe",
+        r"C:\Apps\Wanguan\WanguanPresenter.exe",
+        r"C:\Apps\Wanguan\wanguan-presenter.exe",
+        r"C:\Apps\Wanguan\bin\WanguanNativeHost.exe",
+        r"C:\Apps\Wanguan\bin\wanguan-native-host.exe",
+        r"\\?\C:\Apps\Wanguan\WanguanPresenter.exe",
     ] {
         assert!(
             should_terminate_auxiliary_process(Path::new(path), root, 12, 99),
@@ -160,16 +160,16 @@ fn auxiliary_process_selection_is_confined_to_install_components() {
     }
     for path in [
         r"C:\Other\WanguanPresenter.exe",
-        r"C:\Apps\HLS2\WanguanPresenter.exe",
-        r"C:\Apps\HLS\other.exe",
-        r"C:\Apps\HLS\..\Other\WanguanPresenter.exe",
+        r"C:\Apps\Wanguan2\WanguanPresenter.exe",
+        r"C:\Apps\Wanguan\other.exe",
+        r"C:\Apps\Wanguan\..\Other\WanguanPresenter.exe",
     ] {
         assert!(
             !should_terminate_auxiliary_process(Path::new(path), root, 12, 99),
             "{path}"
         );
     }
-    let exe = Path::new(r"C:\Apps\HLS\WanguanPresenter.exe");
+    let exe = Path::new(r"C:\Apps\Wanguan\WanguanPresenter.exe");
     assert!(!should_terminate_auxiliary_process(
         exe,
         Path::new(""),
@@ -181,26 +181,26 @@ fn auxiliary_process_selection_is_confined_to_install_components() {
     #[cfg(windows)]
     {
         assert!(should_terminate_auxiliary_process(
-            Path::new(r"c:/apps/hls/WanGuanPRESENTER.exe"),
+            Path::new(r"c:/apps/wanguan/WanGuanPRESENTER.exe"),
             root,
             12,
             99
         ));
         assert!(should_terminate_auxiliary_process(
-            Path::new(r"\\?\UNC\server\share\HLS\WanguanPresenter.exe"),
-            Path::new(r"\\server\share\HLS"),
+            Path::new(r"\\?\UNC\server\share\Wanguan\WanguanPresenter.exe"),
+            Path::new(r"\\server\share\Wanguan"),
             12,
             99
         ));
         assert!(should_terminate_auxiliary_process(
-            Path::new(r"\\?\unc\server\share\HLS\WanguanPresenter.exe"),
-            Path::new(r"\\server\share\HLS"),
+            Path::new(r"\\?\unc\server\share\Wanguan\WanguanPresenter.exe"),
+            Path::new(r"\\server\share\Wanguan"),
             12,
             99
         ));
         assert!(!should_terminate_auxiliary_process(
-            Path::new(r"server\share\HLS\WanguanPresenter.exe"),
-            Path::new(r"\\server\share\HLS"),
+            Path::new(r"server\share\Wanguan\WanguanPresenter.exe"),
+            Path::new(r"\\server\share\Wanguan"),
             12,
             99
         ));
@@ -210,7 +210,7 @@ fn auxiliary_process_selection_is_confined_to_install_components() {
 #[test]
 fn authenticode_rejects_unsigned_update_payload() {
     let path = std::env::temp_dir().join(format!(
-        "hls-updater-unsigned-{}-{}.exe",
+        "wanguan-updater-unsigned-{}-{}.exe",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -264,7 +264,7 @@ fn only_nsis_success_is_reported_as_an_upgrade() {
 #[test]
 fn windows_signer_extraction_rejects_unsigned_payload() {
     let path = std::env::temp_dir().join(format!(
-        "hls-updater-signer-unsigned-{}-{}.exe",
+        "wanguan-updater-signer-unsigned-{}-{}.exe",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -339,7 +339,7 @@ fn helper_arguments_keep_unicode_paths_and_reject_missing_values() {
 #[test]
 fn install_result_is_utf8_without_bom_and_round_trips() {
     let root = std::env::temp_dir().join(format!(
-        "hls-updater-result-{}-{}",
+        "wanguan-updater-result-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -372,7 +372,7 @@ fn an_install_result_interrupted_mid_publish_is_still_reported() {
     // the workbench was never told the upgrade had failed. Rebuild exactly that
     // on-disk state and require the result to survive it.
     let root = std::env::temp_dir().join(format!(
-        "hls-updater-part-{}-{}",
+        "wanguan-updater-part-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -466,7 +466,7 @@ fn concurrent_consumers_acknowledge_a_result_once() {
 #[test]
 fn corrupt_install_result_falls_back_to_valid_sidecar_and_never_wedges_subsequent_reads() {
     let root = std::env::temp_dir().join(format!(
-        "hls-updater-corrupt-{}-{}",
+        "wanguan-updater-corrupt-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

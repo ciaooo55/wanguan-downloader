@@ -20,10 +20,26 @@ const CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
 const IO_TIMEOUT: Duration = Duration::from_secs(90);
 const CONTROL_POLL_INTERVAL: Duration = Duration::from_millis(200);
 
+enum Transport {
+    Native { _session: Handle<TofuHandler> },
+    OpenSsh(std::process::Child),
+}
+
+impl Drop for Transport {
+    fn drop(&mut self) {
+        if let Self::OpenSsh(child) = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
+}
+
 pub(crate) struct LiveSession {
+    // Close the child before dropping the runtime: Windows pipe reads can block
+    // a runtime worker until the other end closes, even on setup failure.
+    _transport: Transport,
     rt: tokio::runtime::Runtime,
     sftp: RusshSftp,
-    _ssh: Handle<TofuHandler>,
     control: PathBuf,
 }
 
@@ -190,17 +206,54 @@ impl SftpSession for LiveSession {
     }
 }
 
+fn session_runtime() -> Result<tokio::runtime::Runtime, String> {
+    tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .map_err(|error| error.to_string())
+}
+
+pub(crate) fn open_openssh_session(
+    command: &mut std::process::Command,
+    control: &std::path::Path,
+) -> Result<LiveSession, String> {
+    crate::sftp_engine::check_sftp_control(control)?;
+    let rt = session_runtime()?;
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
+    crate::job_object::assign_child(&child);
+    let stdout = child.stdout.take().expect("piped stdout");
+    let stdin = child.stdin.take().expect("piped stdin");
+    let transport = Transport::OpenSsh(child);
+    let sftp = rt.block_on(run_controlled(
+        control,
+        CONNECT_TIMEOUT,
+        "OpenSSH 连接超时",
+        async {
+            let reader = tokio::process::ChildStdout::from_std(stdout).map_err(map_sftp_io)?;
+            let writer = tokio::process::ChildStdin::from_std(stdin).map_err(map_sftp_io)?;
+            RusshSftp::new(tokio::io::join(reader, writer))
+                .await
+                .map_err(|error| {
+                    format!("OpenSSH 无法打开 SFTP 会话，请检查登录信息和 SSH 配置：{error}")
+                })
+        },
+    ))?;
+    Ok(LiveSession {
+        _transport: transport,
+        rt,
+        sftp,
+        control: control.to_path_buf(),
+    })
+}
+
 pub(crate) fn open_live_session(
     target: &SftpTarget,
     proxy: Option<&crate::proxy_tunnel::Proxy>,
     control: &std::path::Path,
 ) -> Result<LiveSession, String> {
     crate::sftp_engine::check_sftp_control(control)?;
-    let rt = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .map_err(|error| error.to_string())?;
+    let rt = session_runtime()?;
     let tofu_error = Arc::new(Mutex::new(None));
     let handler = TofuHandler {
         host: target.host.clone(),
@@ -215,7 +268,7 @@ pub(crate) fn open_live_session(
     Ok(LiveSession {
         rt,
         sftp,
-        _ssh: ssh,
+        _transport: Transport::Native { _session: ssh },
         control: control.to_path_buf(),
     })
 }

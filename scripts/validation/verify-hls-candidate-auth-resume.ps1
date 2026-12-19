@@ -209,7 +209,7 @@ function Invoke-CandidateCase([string]$Mode, [int]$Ordinal, [string]$Engine) {
             # The pause event is published before the worker thread removes its
             # active registration. Let that transition settle before resume.
             Start-Sleep -Milliseconds 750
-            $checkpoint = Join-Path (Join-Path (Join-Path $workRoot '.hls-tasks') $taskId) 'live_state.json'
+            $checkpoint = Join-Path (Join-Path (Join-Path $workRoot '.wanguan-tasks') $taskId) 'live_state.json'
             $checkpointState = if ($Mode -eq 'live' -and (Test-Path -LiteralPath $checkpoint)) { 'present' } elseif ($Mode -eq 'live') { 'missing' } else { 'not_applicable' }
             $resume = [ordered]@{ type = 'command'; request_id = 76; command = [ordered]@{ kind = 'task_action'; task_id = $taskId; action = 'resume' } }
             $resumeResponse = Send-CoreRequest $client $resume

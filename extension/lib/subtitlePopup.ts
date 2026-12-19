@@ -32,6 +32,8 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
   root.append(heading, configuration, row, actionRow, error, settingsHint, advanced)
   let state: any
   let busy = false
+  let actionError = ''
+  let actionRevision = 0
   let refreshing = false
   let disposed = false
   let resourceKey = ''
@@ -86,9 +88,12 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
   const refresh = async () => {
     if (disposed || root.hidden || busy || refreshing || tabId == null) return
     refreshing = true
+    const revision = actionRevision
     try {
-      state = await withDeadline(send({ type: 'subtitle-state-get' }), 8_000, '字幕状态读取超时，请重试')
-      if (disposed || busy) return
+      const current = await withDeadline(send({ type: 'subtitle-state-get' }), 8_000, '字幕状态读取超时，请重试')
+      if (disposed || revision !== actionRevision) return
+      if (state?.pageUrl !== current.pageUrl) actionError = ''
+      state = current
       const settings = state.settings
       const language = (code: string) => code === 'auto' ? '自动识别' : SUBTITLE_LANGUAGES.find(([value]) => value === code)?.[1] || code
       configuration.textContent = `${language(settings.source)} → ${language(settings.target)} · ${settings.prefetch ? '同步字幕' : '实时翻译'}`
@@ -116,33 +121,35 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
         }
       }
       updateControls()
+      // Successful polling clears transport errors, not a failed user action.
+      report(actionError || (state.session?.status === 'failed' ? state.session.error || '字幕连接失败，请重试' : ''))
       await loadResources(state.pageUrl)
       renderTracks()
-      if (state.session?.status === 'failed') report(state.session.error || '字幕连接失败，请重试')
-      else if (live) report('')
     } catch (reason) {
+      if (disposed || revision !== actionRevision) return
       status.textContent = '状态读取失败'
       report(reason instanceof Error ? reason.message : String(reason))
     }
     finally { refreshing = false }
   }
-  const change = async (message: Record<string, unknown>) => {
+  const runAction = async (message: Record<string, unknown>) => {
     if (busy) return
+    actionRevision++
+    actionError = ''
     busy = true; updateControls(); report('')
-    try { await send({ type: 'subtitle-settings', ...message }) }
-    catch (reason) { report(reason instanceof Error ? reason.message : String(reason)) }
+    try { await send(message) }
+    catch (reason) {
+      actionError = reason instanceof Error ? reason.message : String(reason)
+      report(actionError)
+    }
     finally { busy = false; updateControls(); await refresh() }
   }
   const ruleValue = (select: HTMLSelectElement) => select.value === 'inherit' ? null : select.value === 'on'
-  site.onchange = () => void change({ scope: 'site', value: ruleValue(site) })
-  page.onchange = () => void change({ scope: 'page', value: ruleValue(page) })
+  site.onchange = () => void runAction({ type: 'subtitle-settings', scope: 'site', value: ruleValue(site) })
+  page.onchange = () => void runAction({ type: 'subtitle-settings', scope: 'page', value: ruleValue(page) })
   start.onclick = () => {
-    if (busy) return
-    busy = true; updateControls(); report('')
     const [frame, ...media] = player.value.split(':')
-    void send(live ? { type: 'subtitle-stop', sessionId: state.session.id } : { type: 'subtitle-start', frameId: Number(frame), mediaId: media.join(':') })
-      .catch(reason => report(reason instanceof Error ? reason.message : String(reason)))
-      .finally(() => { busy = false; updateControls(); void refresh() })
+    void runAction(live ? { type: 'subtitle-stop', sessionId: state.session.id } : { type: 'subtitle-start', frameId: Number(frame), mediaId: media.join(':') })
   }
   updateControls()
   browser.storage.onChanged.addListener(onResourcesChanged)

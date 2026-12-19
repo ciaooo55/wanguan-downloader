@@ -32,7 +32,7 @@ def main():
               'scope': 'One actual public HTTPS origin and frozen file; no whole-Internet compatibility assertion'}
     args.report.parent.mkdir(parents=True, exist_ok=True)
     try:
-        with urlopen(Request(url, headers={'User-Agent': 'HLS-release-acceptance'}), timeout=30) as response:
+        with urlopen(Request(url, headers={'User-Agent': 'Wanguan-release-acceptance'}), timeout=30) as response:
             expected = response.read(2*1024*1024+1)
         assert 0 < len(expected) <= 2*1024*1024
         digest = hashlib.sha256(expected).hexdigest()

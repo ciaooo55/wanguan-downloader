@@ -257,7 +257,7 @@ def run(args):
                 task = wait_task(ipc, tid, lambda t: (t['playback_ready']
                     and t['downloaded_bytes'] > 0) or t['status'] == 'failed', 90)
                 assert task['status'] not in ('failed', 'completed'), task
-                work = root/'downloads/.hls-tasks'/tid
+                work = root/'downloads/.wanguan-tasks'/tid
                 if name in ('external', 'dash'):
                     audio_playlist = work/'audio'/('preview-video.m3u8' if name == 'external' else 'preview-audio.m3u8')
                     media = [line.strip() for line in audio_playlist.read_text().splitlines()
@@ -291,7 +291,7 @@ def run(args):
                 assert seek['paused'] is True, seek
                 still = next(t for t in tasks() if t['task_id'] == tid)
                 assert still['status'] != 'completed', 'Seek was only tested after completion'
-                work = root/'downloads/.hls-tasks'/tid
+                work = root/'downloads/.wanguan-tasks'/tid
                 priority = work/('playback-byte-priority' if name == 'http' else 'playback-priority')
                 assert priority.is_file(), f'{name}: seek did not request download priority'
                 player('seek_to:12')
@@ -357,7 +357,7 @@ def run(args):
             pending = create('ts/index.m3u8', 'hls', 'unfinished.mp4')
             wait_task(ipc, pending, lambda t: t['downloaded_bytes'] > 0, 30)
             command({'kind': 'task_action', 'task_id': pending, 'action': 'pause'})
-            work = root/'downloads/.hls-tasks'/pending
+            work = root/'downloads/.wanguan-tasks'/pending
             assert work.is_dir(), 'Pause destroyed resumable fragments'
             sentinel = root/'downloads/unrelated.txt'
             sentinel.write_text('untouched')
@@ -376,7 +376,7 @@ def run(args):
             accelerated.set()
             completed = wait_task(ipc, closed, lambda t: t['status'] in ('completed', 'failed'), 90)
             assert completed['status'] == 'completed', completed
-            work = root/'downloads/.hls-tasks'/closed
+            work = root/'downloads/.wanguan-tasks'/closed
             wait(lambda: not work.exists(), 'Closed player prevented cache cleanup')
             assert not player_windows() and not player()['active'], 'Completion reopened a closed player'
             command({'kind': 'task_action', 'task_id': closed, 'action': 'delete'})
@@ -388,7 +388,7 @@ def run(args):
             completed = wait_task(ipc, kept, lambda t: t['status'] in ('completed', 'failed'), 90)
             assert completed['status'] == 'completed', completed
             output = Path(completed['output_path'])
-            work = root/'downloads/.hls-tasks'/kept
+            work = root/'downloads/.wanguan-tasks'/kept
             assert (work/'segments').is_dir()
             command({'kind': 'clear_completed'})
             assert not work.exists() and output.is_file()

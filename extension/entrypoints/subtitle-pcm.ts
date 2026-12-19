@@ -17,5 +17,5 @@ export default defineUnlistedScript(() => {
     }
     process(inputs: Float32Array[][]): boolean { this.pcm.push(inputs[0] || []); return true }
   }
-  registerProcessor('hls-subtitle-pcm', PcmProcessor)
+  registerProcessor('wanguan-subtitle-pcm', PcmProcessor)
 })

@@ -127,7 +127,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     for (const session of Object.values(sessions)) {
       if (!['stopped', 'failed'].includes(session.status) && (chromeAudio() || session.tabId === tabId)) await stop(session)
     }
-    const session: Session = { id: `hls-${crypto.randomUUID()}`, tabId, pageUrl, frameId: chosen.frameId,
+    const session: Session = { id: `wanguan-${crypto.randomUUID()}`, tabId, pageUrl, frameId: chosen.frameId,
       mediaId: chosen.mediaId, epoch: 0, sequence: 0, status: 'connecting' }
     sessions[String(tabId)] = session
     await persist()
@@ -186,7 +186,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
         catch (reason) {
           if (!/not been invoked|activeTab|Cannot capture/i.test(String(reason))) throw reason
           try { await captureElement() }
-          catch { throw new Error('请先点击浏览器工具栏的 HLS 插件，再点击开始翻译，授予本标签页采集权限') }
+          catch { throw new Error('请先点击浏览器工具栏的 Wanguan Downloader 插件，再点击开始翻译，授予本标签页采集权限') }
         }
         if (streamId) {
           session.capture = 'tab'
@@ -202,7 +202,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
       return { ok: true, session }
     } catch (reason) {
       const error = String(reason instanceof Error ? reason.message : reason)
-      await stop(session, /not been invoked|activeTab|Cannot capture/i.test(error) ? '请先点击浏览器工具栏的 HLS 插件，再点击开始翻译，授予本标签页采集权限' : error)
+      await stop(session, /not been invoked|activeTab|Cannot capture/i.test(error) ? '请先点击浏览器工具栏的 Wanguan Downloader 插件，再点击开始翻译，授予本标签页采集权限' : error)
       throw new Error(session.error)
     }
   }

@@ -80,6 +80,14 @@ impl russh::server::Server for Server {
 impl ServerHandler for SshSession {
     type Error = russh::Error;
 
+    async fn auth_none(&mut self, user: &str) -> Result<Auth, Self::Error> {
+        if self.state.password.is_empty() && user == self.state.user {
+            Ok(Auth::Accept)
+        } else {
+            Ok(Auth::reject())
+        }
+    }
+
     async fn auth_password(&mut self, user: &str, password: &str) -> Result<Auth, Self::Error> {
         if user == self.state.user && password == self.state.password {
             Ok(Auth::Accept)
@@ -211,7 +219,14 @@ impl russh_sftp::server::Handler for FileSftp {
 
 impl FileSftp {
     fn resolve(&self, path: &str) -> PathBuf {
-        self.root.join(path.trim_start_matches('/'))
+        let path = std::path::Path::new(path.trim_start_matches('/'));
+        if !path
+            .components()
+            .all(|part| matches!(part, std::path::Component::Normal(_)))
+        {
+            return self.root.clone();
+        }
+        self.root.join(path)
     }
 
     fn attrs(&self, id: u32, path: &str) -> Result<Attrs, StatusCode> {
@@ -233,6 +248,14 @@ fn ok_status(id: u32) -> Status {
         error_message: "Ok".into(),
         language_tag: "en-US".into(),
     }
+}
+
+pub(super) fn host_key() -> String {
+    PrivateKey::from_openssh(LOOPBACK_HOST_KEY)
+        .unwrap()
+        .public_key()
+        .to_openssh()
+        .unwrap()
 }
 
 pub(super) fn start(root: PathBuf, user: &str, password: &str) -> Result<Loopback, String> {

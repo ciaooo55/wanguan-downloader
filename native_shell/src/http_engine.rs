@@ -4,9 +4,9 @@
 //! Browser identity requests use a bounded curl-impersonate response stream.
 
 mod checkpoints;
-pub(crate) use checkpoints::checkpoint_progress;
 use checkpoints::*;
 pub(crate) use checkpoints::{canonical_url_key, transfer_url_key};
+pub(crate) use checkpoints::{checkpoint_progress, import_legacy_checkpoint};
 pub(crate) use checkpoints::{compare_validators, ValidatorMatch, Validators};
 mod range_scheduler;
 use range_scheduler::*;

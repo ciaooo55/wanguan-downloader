@@ -145,7 +145,7 @@ v.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(''' + json.dumps(encode
                 if args.authenticated and self.path.startswith(('/index.html', '/outer.html')):
                     for value, path in [('page', '/index.html'), ('manifest', '/hls' if args.media == 'hls' else '/dash'),
                                         ('manifest', '/opaque'), ('init', '/init'), ('chunks', '/chunks')]:
-                        self.send_header('Set-Cookie', f'hlsqa={value}; Path={path}; HttpOnly; SameSite=Lax')
+                        self.send_header('Set-Cookie', f'wanguanqa={value}; Path={path}; HttpOnly; SameSite=Lax')
                 super().end_headers()
 
             def translate_path(self, path):
@@ -172,7 +172,7 @@ v.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(''' + json.dumps(encode
                 if args.authenticated and not self.path.startswith(('/index.html', '/unresolved.html')):
                     expected = next((value for prefix, value in [('/hls/', 'manifest'), ('/dash/', 'manifest'),
                                     ('/opaque?', 'manifest'), ('/init/', 'init'), ('/chunks/', 'chunks')] if self.path.startswith(prefix)), None)
-                    if expected and (entry['cookie'] != f'hlsqa={expected}' or not entry['referer'].startswith(frame_origin + '/index.html')):
+                    if expected and (entry['cookie'] != f'wanguanqa={expected}' or not entry['referer'].startswith(frame_origin + '/index.html')):
                         entry['rejected'] = True
                         self.send_error(403, 'Wrong path cookie or source page'); return
                     if args.authenticated_headers and expected and (entry['authorization'] != f'Bearer {expected}' or entry['playback_token'] != expected):
@@ -461,7 +461,7 @@ v.src=URL.createObjectURL(new Blob([Uint8Array.from(atob(''' + json.dumps(encode
             assert requests and not any(r.get('rejected') for r in requests), 'Core sent incorrect credentials'
             required = [('/chunks/', 'chunks')] if args.media == 'file' else [('/opaque?' if args.opaque_manifest else '/hls/' if args.media == 'hls' else '/dash/', 'manifest'), ('/init/', 'init'), ('/chunks/', 'chunks')]
             for prefix, cookie in required:
-                assert any(r['path'].startswith(prefix) and r['cookie'] == f'hlsqa={cookie}' for r in requests), prefix
+                assert any(r['path'].startswith(prefix) and r['cookie'] == f'wanguanqa={cookie}' for r in requests), prefix
             record('per-path-httponly-cookie-and-real-frame-referer', requests)
         assert not user32.IsWindowVisible(workbench), 'Completion reopened workbench'
 

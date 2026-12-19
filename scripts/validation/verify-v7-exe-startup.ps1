@@ -20,7 +20,7 @@ if ($ProbeInstallDir) {
         Add-Type -TypeDefinition @'
 using System;
 using System.Runtime.InteropServices;
-public static class HlsStartupWindow {
+public static class WanguanStartupWindow {
     [StructLayout(LayoutKind.Sequential)] public struct Rect { public int Left, Top, Right, Bottom; }
     [DllImport("user32.dll")] public static extern bool IsWindowVisible(IntPtr window);
     [DllImport("user32.dll")] public static extern bool GetWindowRect(IntPtr window, out Rect rect);
@@ -34,7 +34,7 @@ public static class HlsStartupWindow {
             $presenter = @(Get-Process -Name WanguanPresenter -ErrorAction SilentlyContinue | Where-Object {
                 $_.Path -and $_.Path.StartsWith($ProbeInstallDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase) -and
                 $(if ($ProbeExpectedFailure) { $_.MainWindowTitle -eq 'Wanguan Downloader' } else { $_.MainWindowTitle -like 'Wanguan Downloader [0-9]*' }) -and
-                [HlsStartupWindow]::IsWindowVisible($_.MainWindowHandle)
+                [WanguanStartupWindow]::IsWindowVisible($_.MainWindowHandle)
             }) | Select-Object -First 1
             if ($presenter) { break }
             Start-Sleep -Milliseconds 200
@@ -49,16 +49,16 @@ public static class HlsStartupWindow {
             $probe.presenter_pid = $presenter.Id
             # Get-Process otherwise loses ExitCode after the process exits in PS 5.1.
             $null = $presenter.Handle
-            if (-not [HlsStartupWindow]::PostMessageW($presenter.MainWindowHandle, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not dismiss the startup error dialog.' }
+            if (-not [WanguanStartupWindow]::PostMessageW($presenter.MainWindowHandle, 0x0010, [UIntPtr]::Zero, [IntPtr]::Zero)) { throw 'Could not dismiss the startup error dialog.' }
             if (-not $presenter.WaitForExit(5000)) { throw 'Presenter did not exit after its startup error dialog was dismissed.' }
             $probe.exit_code = $presenter.ExitCode
             if ($probe.exit_code -ne 1) { throw "Unexpected failed-start exit code: $($probe.exit_code)" }
         } else {
-            $rect = New-Object HlsStartupWindow+Rect
-            if (-not [HlsStartupWindow]::GetWindowRect($presenter.MainWindowHandle, [ref]$rect)) { throw 'Cannot inspect workbench bounds.' }
+            $rect = New-Object WanguanStartupWindow+Rect
+            if (-not [WanguanStartupWindow]::GetWindowRect($presenter.MainWindowHandle, [ref]$rect)) { throw 'Cannot inspect workbench bounds.' }
             if (($rect.Right - $rect.Left) -lt 400 -or ($rect.Bottom - $rect.Top) -lt 250) { throw 'Workbench has invalid visible bounds.' }
             $reply = [UIntPtr]::Zero
-            if ([HlsStartupWindow]::SendMessageTimeoutW($presenter.MainWindowHandle, 0, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 3000, [ref]$reply) -eq [IntPtr]::Zero) { throw 'Visible workbench is unresponsive.' }
+            if ([WanguanStartupWindow]::SendMessageTimeoutW($presenter.MainWindowHandle, 0, [UIntPtr]::Zero, [IntPtr]::Zero, 2, 3000, [ref]$reply) -eq [IntPtr]::Zero) { throw 'Visible workbench is unresponsive.' }
             $core = @(Get-Process -Name WanguanEngine -ErrorAction SilentlyContinue | Where-Object {
                 $_.Path -and $_.Path.StartsWith($ProbeInstallDir.TrimEnd('\') + '\', [StringComparison]::OrdinalIgnoreCase)
             })
@@ -82,7 +82,7 @@ $artifacts = Join-Path $repo 'artifacts\v7-productization\exe-startup'
 $fixture = Join-Path $repo '.tool-cache\test-tmp\exe-startup'
 if (Test-Path -LiteralPath $fixture) { throw "EXE startup requires a fresh fixture: $fixture" }
 New-Item -ItemType Directory -Force -Path $artifacts, $fixture | Out-Null
-if ($null -ne (Get-V7InstalledProduct)) { throw 'EXE startup requires no existing HLS installation.' }
+if ($null -ne (Get-V7InstalledProduct)) { throw 'EXE startup requires no existing Wanguan Downloader installation.' }
 $nativeKey = 'HKCU:\Software\Wanguan\Native'
 if (Test-Path -LiteralPath $nativeKey) { throw 'EXE startup requires no existing native installation settings.' }
 $result = [ordered]@{ schema = 1; passed = $false; scenarios = @(); scope = 'Frozen EXE install, real Start Menu shortcut, visible responsive workbench; isolated hosted Windows only.' }
@@ -120,7 +120,7 @@ try {
     foreach ($scenario in @('fresh-default', 'fresh-custom', 'legacy-custom-path', 'unsupported-schema')) {
         $scenarioRoot = Join-Path $artifacts $scenario
         New-Item -ItemType Directory -Force -Path $scenarioRoot | Out-Null
-        $ownedInstallDir = if ($scenario -eq 'fresh-default') { Join-Path $env:LOCALAPPDATA 'Wanguan' } else { Join-Path $fixture ("$scenario\HLS " + [char]0x4e0b + [char]0x8f7d + [char]0x5668) }
+        $ownedInstallDir = if ($scenario -eq 'fresh-default') { Join-Path $env:LOCALAPPDATA 'Wanguan' } else { Join-Path $fixture ("$scenario\Wanguan " + [char]0x4e0b + [char]0x8f7d + [char]0x5668) }
         if (Test-Path -LiteralPath (Join-Path $ownedInstallDir 'Wanguan.exe')) { throw 'Refusing to replace an existing installation.' }
         $data = Join-Path $scenarioRoot 'data'
         New-Item -ItemType Directory -Force -Path $data | Out-Null

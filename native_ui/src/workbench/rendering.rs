@@ -346,21 +346,21 @@ impl Workbench {
         }
         self.window.set_task_count(state.tasks.len() as i32);
         self.window.set_visible_count(state.visible.len() as i32);
-        let can_start =
-            |tasks: &[&TaskSnapshot]| tasks.iter().any(|task| task_start_action(task).is_some());
-        let can_pause =
-            |tasks: &[&TaskSnapshot]| tasks.iter().any(|task| task_action_allowed(task, "pause"));
+        let can_start = |task: &&TaskSnapshot| task_start_action(task).is_some();
+        let can_pause = |task: &&TaskSnapshot| task_action_allowed(task, "pause");
         let selected = state.selected_tasks();
-        self.window.set_can_start(can_start(&selected));
-        self.window.set_can_pause(can_pause(&selected));
+        self.window.set_can_start(selected.iter().any(can_start));
+        self.window.set_can_pause(selected.iter().any(can_pause));
         self.window.set_can_delete(
             selected
                 .iter()
                 .any(|task| task_action_allowed(task, "delete")),
         );
         let all = state.all_tasks();
-        self.window.set_can_start_all(can_start(&all));
-        self.window.set_can_pause_all(can_pause(&all));
+        self.window
+            .set_start_count(all.iter().copied().filter(can_start).count() as i32);
+        self.window
+            .set_pause_count(all.iter().copied().filter(can_pause).count() as i32);
         let speed: u64 = state
             .tasks
             .values()
@@ -495,6 +495,7 @@ pub(super) fn row_note(task: &TaskSnapshot) -> String {
         Some(TaskStatus::Paused) if task.stage == "skipped_existing" => {
             "同名文件已存在，已跳过".into()
         }
+        Some(TaskStatus::Paused) if task.stage == "waiting_window" => "等待下一个下载时段".into(),
         Some(TaskStatus::Paused) if task.paused_by_schedule => "按计划暂停".into(),
         Some(TaskStatus::Completed) if task.output_missing => "文件已移除".into(),
         _ => String::new(),

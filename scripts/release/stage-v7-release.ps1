@@ -108,7 +108,7 @@ try {
 # 🚀 Wanguan Downloader $version
 
 > [!NOTE]
-> Windows 安装包暂未数字签名，首次运行如遇 SmartScreen 提示请选择继续，或按发布页的 ``SHA256SUMS.txt`` 校验文件。已安装 NSIS 版本的用户直接运行新版 EXE 即可覆盖升级，保留全部任务与设置。
+> Windows 安装包暂未数字签名。请从本发布页下载安装包，运行前与 ``SHA256SUMS.txt`` 核对 SHA-256。已有安装的用户可直接运行新版 EXE，保留任务与设置。
 
 ## 📦 快速下载
 
@@ -116,7 +116,7 @@ try {
 | :--- | :--- | :--- |
 | 🖥️ **Windows 桌面端 (x64)** | ``Wanguan-$version-Windows-x64.exe`` | 独立安装包，支持自选目录与直接覆盖升级 |
 | 🧩 **Chrome / Edge 扩展** | ``Wanguan-Extension-$version-Chromium.zip`` | 解压后在扩展页开启「开发者模式」→「加载已解压的扩展」 |
-| 🦊 **Firefox 扩展** | [Firefox 安装说明](https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox) | 临时加载 Firefox.zip，重启后失效 |
+| 🦊 **Firefox 扩展** | [Firefox 扩展商店](https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/) | 商店暂不可用时可[临时加载 Firefox.zip](https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox)，重启后失效 |
 "@.Trim())
     if (-not [String]::IsNullOrWhiteSpace($changelogBody)) {
         $notesSections.Add($changelogBody)

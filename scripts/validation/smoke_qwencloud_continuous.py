@@ -88,7 +88,7 @@ def run(args):
 
             def sample():
                 nonlocal sid, sequence
-                state = page_eval('const v=document.querySelector("#speech");return {time:v.currentTime,paused:v.paused,rate:v.playbackRate, captions:[...document.querySelectorAll("[data-hls-subtitle]")].map(h=>({text:h.shadowRoot?.querySelector(".translation")?.textContent||"",status:h.shadowRoot?.querySelector(".status")?.textContent||""}))}')
+                state = page_eval('const v=document.querySelector("#speech");return {time:v.currentTime,paused:v.paused,rate:v.playbackRate, captions:[...document.querySelectorAll("[data-wanguan-subtitle]")].map(h=>({text:h.shadowRoot?.querySelector(".translation")?.textContent||"",status:h.shadowRoot?.querySelector(".status")?.textContent||""}))}')
                 driver.switch_to.window(popup)
                 session = browser._extension_state(driver).get('session') or {}
                 sid = session.get('id') or sid
@@ -160,7 +160,7 @@ def run(args):
             report['checks'].append('production stop ends the cloud session')
             with contextlib.closing(Pipe()) as pipe:
                 assert pipe.request({'type':'snapshot','request_id':1})['tasks'] == [], 'subtitle preparation created a download task'
-            assert not list(Path(os.environ['WANGUAN_DOWNLOAD_DIR']).rglob('.hls-tasks')), 'subtitle preparation created task cache'
+            assert not list(Path(os.environ['WANGUAN_DOWNLOAD_DIR']).rglob('.wanguan-tasks')), 'subtitle preparation created task cache'
             assert not any(p.name().lower() == 'ffmpeg.exe' for p in psutil.process_iter()), 'FFmpeg survived stop'
             report['checks'].append('no download task, segment cache or decoder remains after stop')
             report['completed_windows'] = list(ready_seen.values())

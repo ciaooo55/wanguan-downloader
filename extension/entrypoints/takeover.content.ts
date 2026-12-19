@@ -2,7 +2,7 @@ import { browser } from 'wxt/browser'
 import { localDownloadIntentUrl } from '../lib/resources'
 import { encodeLocalExport } from '../lib/localExport'
 import { isDirectDownloadLink } from '../lib/directLink'
-import { desktopAcceptedHandoff } from '../lib/takeover'
+import { interceptDownload } from '../lib/takeover'
 import { isolatedBridgeEvents, randomNonce, startIsolatedBridge } from '../lib/pageBridge'
 import {
   DOWNLOAD_CONTROL_WINDOW_MS,
@@ -26,6 +26,20 @@ function isSvgLink(value: EventTarget | undefined): value is SVGAElement {
 
 function attribute(element: Element | undefined, name: string): string {
   return element?.getAttribute(name)?.trim() || ''
+}
+
+async function intercept(message: Record<string, unknown> & { requestId: string }) {
+  const result = await interceptDownload(message, payload => browser.runtime.sendMessage(payload))
+  if (result === 'disconnected') {
+    // Both message channels are down, so the usual background notification cannot reach this page.
+    const notice = document.createElement('div')
+    notice.setAttribute('role', 'alert')
+    notice.textContent = 'Wanguan Downloader 连接中断。请先检查下载列表，确认没有任务后可按住 Alt 再点击，用浏览器下载。'
+    notice.style.cssText = 'position:fixed;bottom:16px;right:16px;z-index:2147483647;padding:12px;border-radius:8px;background:Canvas;color:CanvasText;box-shadow:0 2px 10px #0004;font:14px system-ui;max-width:360px'
+    document.documentElement.append(notice)
+    setTimeout(() => notice.remove(), 8000)
+  }
+  return result
 }
 
 export default defineContentScript({
@@ -74,12 +88,13 @@ export default defineContentScript({
         || (downloadControl && age <= DOWNLOAD_CONTROL_WINDOW_MS && navigator.userActivation.isActive))
     }
     const rememberLocalClick = async (url: string, { alt, ctrl }: { alt: boolean, ctrl: boolean }) => {
-      const key = `${url}:${alt}:${ctrl}`
-      if (lastIntent.key === key && Date.now() - lastIntent.at < 1_500) return
-      lastIntent = { key, at: Date.now() }
       try {
+        const href = await localDownloadIntentUrl(url)
+        const key = `${href}:${alt}:${ctrl}`
+        if (lastIntent.key === key && Date.now() - lastIntent.at < 1_500) return
+        lastIntent = { key, at: Date.now() }
         await browser.runtime.sendMessage({
-          type: 'click-intent', href: await localDownloadIntentUrl(url), pageUrl: location.href,
+          type: 'click-intent', href, pageUrl: location.href,
           altBypass: alt, ctrlForce: ctrl, generic: false, controlHint: true,
         })
       } catch {}
@@ -88,7 +103,8 @@ export default defineContentScript({
       if (!exportsRemaining || !recentClick() || !/^https?:$/.test(location.protocol)) return
       let source: string, filename: string
       try {
-        const detail = JSON.parse((event as CustomEvent<string>).detail)
+        const raw = (event as CustomEvent<string>).detail
+        const detail = event.cancelable ? JSON.parse(raw) : { href: raw }
         source = detail.source
         filename = detail.filename
         if (lastTrustedClick.alt || !source) {
@@ -119,20 +135,11 @@ export default defineContentScript({
       void (async () => {
         const payload = await encodeLocalExport(source).catch(() => null)
         if (!payload) return fallback()
-        const requestId = `export:${randomNonce()}`
-        let response
-        try {
-          response = await browser.runtime.sendMessage({
-            type: 'intercept-local-export', requestId, filename, ctrlForce, ...payload,
-            url: source.startsWith('blob:') ? source : 'data:application/octet-stream,',
-          }).catch(() => null)
-          // The worker can disappear after admission. Query the same receipt
-          // before deciding whether to create a browser download.
-          if (!response) response = await browser.runtime.sendMessage({ type: 'check-local-export', requestId })
-        } catch {
-          return fallback()
-        }
-        if (!response || response.browserFallback === true) return fallback()
+        const outcome = await intercept({
+          type: 'intercept-local-export', requestId: `export:${randomNonce()}`, filename, ctrlForce, ...payload,
+          url: source.startsWith('blob:') ? source : 'data:application/octet-stream,',
+        })
+        if (outcome === 'browser') return fallback()
       })()
     }
     let listeningForTarget = false
@@ -324,17 +331,12 @@ export default defineContentScript({
         original.click()
         original.remove()
       }
-      void browser.runtime.sendMessage({
-        type: 'intercept-download-link', href, pageUrl, filename,
+      void intercept({
+        type: 'intercept-download-link', requestId: `download:${randomNonce()}`, href, pageUrl, filename,
         downloadAttribute: filename !== null,
         ctrlForce,
-      }).then(response => {
-        if (!desktopAcceptedHandoff(response) && response?.browserFallback === true) {
-          return fallback(response?.preserveLocal === true)
-        }
-      }).catch(() => {
-        // MV3 Service Worker 唤醒失败或扩展重载时回退到浏览器原生点击，避免吞掉用户点击。
-        void fallback()
+      }).then(outcome => {
+        if (outcome === 'browser' || outcome === 'import') return fallback(outcome === 'import')
       })
     })
   },

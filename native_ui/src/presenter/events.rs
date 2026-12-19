@@ -623,6 +623,6 @@ pub(crate) fn should_auto_open_workbench(
             CoreEvent::UiShow { surface } if surface == "main" || surface == "new_download"
         ) || matches!(
             event,
-            CoreEvent::DuplicateOffered { .. } | CoreEvent::UpdateInstallResult { .. }
-        ))
+            CoreEvent::DuplicateOffered { action, .. } if action != "save_as"
+        ) || matches!(event, CoreEvent::UpdateInstallResult { .. }))
 }

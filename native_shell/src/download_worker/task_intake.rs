@@ -81,6 +81,7 @@ impl CoreCoordinator {
                         imported.queue_id = crate::DEFAULT_QUEUE_ID.into();
                     }
                     imported.allow_duplicate = spec.allow_duplicate;
+                    imported.preserve_existing_output = spec.preserve_existing_output;
                     imported.start_paused = spec.start_paused;
                     if !crate::net_policy::url_allowed(&imported.url, &settings.allowed_hosts) {
                         return Err("地址不在允许的域名白名单中".into());
@@ -193,7 +194,7 @@ impl CoreCoordinator {
             return specs_from_metalink(&spec.url, &spec, auto, dirs);
         }
         let lower = spec.url.to_ascii_lowercase();
-        if lower.ends_with(".meta4") || lower.ends_with(".metalink") {
+        if !spec.force_file && (lower.ends_with(".meta4") || lower.ends_with(".metalink")) {
             let (hydrated, replay) = hydrate_replay_headers(&self.core(), spec.clone())?;
             let fetch_headers = hydrated
                 .headers
@@ -268,11 +269,19 @@ impl CoreCoordinator {
             // Duplicate lookup and durable creation share one lock. Concurrent
             // clients must not both commit after observing an absent task.
             match duplicate {
-                Some(duplicate) => {
+                Some((task_id, _, false)) => {
+                    return core.emit(CoreEvent::DuplicateOffered {
+                        task_id,
+                        action: "save_as".into(),
+                        output_missing: false,
+                        message: "已有相同链接的任务，保存位置或下载设置不同。原任务未变更".into(),
+                    });
+                }
+                Some((task_id, status, true)) => {
                     // A reused task keeps its original route. Only an admitted proxy may rotate its password.
                     spec.proxy.clear();
                     core.store().sanitize_urls(spec)?;
-                    duplicate
+                    (task_id, status)
                 }
                 None => {
                     return core.create_task_with_explicit_proxy(spec, explicit_proxy);
@@ -461,6 +470,14 @@ impl CoreCoordinator {
             return Err("代理地址无效".into());
         }
         let mut explicit_proxy = spec.proxy.trim().to_string();
+        if spec.force_file {
+            spec.resource_kind = crate::ResourceKind::File;
+            spec.audio_url.clear();
+            spec.preferred_audio.clear();
+            spec.preferred_variant_id.clear();
+            spec.preferred_height = 0;
+            spec.preferred_bandwidth = 0;
+        }
         spec.audio_url = spec.audio_url.trim().to_string();
         if let Some(source_path) = spec.local_source_path.as_deref() {
             if spec.resource_kind != crate::ResourceKind::File {
@@ -512,11 +529,7 @@ impl CoreCoordinator {
         if spec.concurrency == 0 {
             spec.concurrency = settings.default_concurrency.max(1) as u32;
         }
-        if spec.allow_duplicate {
-            // caller asked to keep a second copy
-        } else if settings.allow_duplicate {
-            spec.allow_duplicate = true;
-        }
+        spec.allow_duplicate |= settings.allow_duplicate;
         if !settings.ffmpeg_path.trim().is_empty() {
             validate_helper_executable(&settings.ffmpeg_path, &["ffmpeg", "ffmpeg.exe"])?;
         }
@@ -591,7 +604,10 @@ impl CoreCoordinator {
             && incoming.audio_url == stored.audio_url
     }
 
-    pub(super) fn duplicate_of(core: &PersistentCore, spec: &TaskSpec) -> Option<(String, String)> {
+    pub(super) fn duplicate_of(
+        core: &PersistentCore,
+        spec: &TaskSpec,
+    ) -> Option<(String, String, bool)> {
         let without_password = |url: &str| {
             crate::duplicate::canonicalize_url(
                 &wanguan_client::url_credentials::redact_ftp_passwords(url),
@@ -601,16 +617,39 @@ impl CoreCoordinator {
         if want.is_empty() {
             return None;
         }
+        // 恢复使用已存的配置。只要目标或执行条件不同，就让用户确认另存。
+        let mut conflict = None;
         for task in core.tasks() {
-            if let Some(stored) = core.task_spec(&task.task_id) {
-                if without_password(&stored.url) == want
-                    && Self::duplicate_request_identity_matches(spec, stored)
-                {
-                    return Some((task.task_id, task.status));
-                }
+            let Some(stored) = core.task_spec(&task.task_id) else {
+                continue;
+            };
+            if without_password(&stored.url) != want
+                || !Self::duplicate_request_identity_matches(spec, stored)
+            {
+                continue;
             }
+            if Path::new(&spec.download_dir) == Path::new(&stored.download_dir)
+                && (spec.filename.is_empty() || spec.filename == stored.filename)
+                && Path::new(&spec.work_dir) == Path::new(&stored.work_dir)
+                && spec.checksum == stored.checksum
+                && spec.expected_size == stored.expected_size
+                && spec.etag == stored.etag
+                && spec.last_modified == stored.last_modified
+                && spec.force_file == stored.force_file
+                && spec.mirrors == stored.mirrors
+                && spec.proxy == stored.proxy
+                && spec.concurrency == stored.concurrency
+                && spec.speed_limit_kib == stored.speed_limit_kib
+                && spec.scheduled_start_at == stored.scheduled_start_at
+                && spec.scheduled_stop_at == stored.scheduled_stop_at
+                && spec.queue_id == stored.queue_id
+                && spec.completion_action == stored.completion_action
+            {
+                return Some((task.task_id, task.status, true));
+            }
+            conflict = Some((task.task_id, task.status, false));
         }
-        None
+        conflict
     }
 
     pub(super) fn reuse_duplicate(
@@ -764,7 +803,9 @@ pub(super) fn spec_from_url(
     let changed_url = url != template.url;
     spec.url = url.to_string();
     // 已识别的同一资源保留媒体类型；导入的新 URL 才重新分类。
-    if let Some(kind) = known_kind {
+    if spec.force_file && crate::http_engine::http_fetch_url_allowed(url) {
+        spec.resource_kind = crate::ResourceKind::File;
+    } else if let Some(kind) = known_kind {
         spec.resource_kind = kind;
     } else if changed_url || spec.resource_kind == crate::ResourceKind::File {
         spec.resource_kind = if !changed_url && spec.request_method.eq_ignore_ascii_case("GET") {

@@ -85,7 +85,7 @@ def record(engine, host, ffmpeg, resource):
                     stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, timeout=30)
                 result["video_decodes"] = decoded.returncode == 0
                 result["live_detected"] = any(s["is_live"] and s["status"] == "recording" for s in result["samples"])
-                result["task_cache_removed"] = not (downloads / ".hls-tasks" / task_id).exists()
+                result["task_cache_removed"] = not (downloads / ".wanguan-tasks" / task_id).exists()
                 result["passed"] = result["video_decodes"] and result["live_detected"] and result["task_cache_removed"]
             except Exception as error:
                 # Exceptions from browser/native APIs may contain signed URLs.

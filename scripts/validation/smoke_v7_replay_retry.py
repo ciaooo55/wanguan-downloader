@@ -142,14 +142,14 @@ def run(engine, root):
                 output = Path(task['output_path']) if task['output_path'] else None
                 if not failed:
                     assert output.read_bytes() == payload
-                    wait(lambda: not (root/'downloads/.hls-tasks'/tid).exists())
+                    wait(lambda: not (root/'downloads/.wanguan-tasks'/tid).exists())
                 recorded = requests[start:]
                 assert recorded and len(recorded) < 20, recorded
                 if credential and name != 'unscoped_cross_origin':
                     assert any(r['status'] == 403 and r['stale_cookie'] for r in recorded), recorded
                     assert any(r['status'] == 200 and not r['stale_cookie'] for r in recorded), recorded
                 core.command({'kind': 'task_action', 'task_id': tid, 'action': 'delete_files'})
-                wait(lambda: not (root/'downloads/.hls-tasks'/tid).exists())
+                wait(lambda: not (root/'downloads/.wanguan-tasks'/tid).exists())
                 assert not output or not output.exists()
                 results.append({'case': name, 'expected_status': task['status'],
                     'requests': len(recorded), 'output_and_cache_cleaned': True})

@@ -76,7 +76,7 @@ class QuietStaticHandler(http.server.SimpleHTTPRequestHandler):
 @contextlib.contextmanager
 def browser_workspace(parent: Path):
     """Keep a cleanup failure from discarding completed browser assertions."""
-    root = Path(tempfile.mkdtemp(prefix="hls-extension-smoke-", dir=parent)).resolve()
+    root = Path(tempfile.mkdtemp(prefix="wanguan-extension-smoke-", dir=parent)).resolve()
     cleanup = {"complete": False, "path": str(root)}
     try:
         yield root, cleanup
@@ -459,7 +459,7 @@ def _current_frame_overlay_state(driver) -> dict:
           const point=wr&&wr.width&&wr.height?document.elementFromPoint(Math.max(0,Math.min(innerWidth-1,wr.x+wr.width/2)),Math.max(0,Math.min(innerHeight-1,wr.y+wr.height/2))):null;
           uiHost={tag:host.tagName,parent:host.parentElement?.tagName||'',rect:{x:r.x,y:r.y,width:r.width,height:r.height},style:{display:s.display,visibility:s.visibility,opacity:s.opacity,zIndex:s.zIndex,position:s.position},shadowRoot:Boolean(shadow),shadowChildren:shadow?.childElementCount||0,wrap:wrap?{className:wrap.className,rect:{x:wr.x,y:wr.y,width:wr.width,height:wr.height},display:ws.display,visibility:ws.visibility,opacity:ws.opacity,zIndex:ws.zIndex,position:ws.position}:null,panel:panel?{rect:{x:pr.x,y:pr.y,width:pr.width,height:pr.height},display:ps.display,visibility:ps.visibility,opacity:ps.opacity,overflow:ps.overflow}:null,hitAtWrapCenter:point?{tag:point.tagName,id:point.id,className:String(point.className||'').slice(0,160)}:null};
         }
-        return {marker:document.documentElement.getAttribute('data-wanguan-extension'),activationMarkerLimitation:'The content script sets marker 1 both before awaiting activation and after UI initialization; marker 1 alone does not prove activation completed.',uiHost,labels,resourceIds,moreButtons,panelActions,panelResources,videos,mediaOwnership:window.mediaOwnership||[],runtimeErrors:window.__hlsQaRuntimeErrors||[]};
+        return {marker:document.documentElement.getAttribute('data-wanguan-extension'),activationMarkerLimitation:'The content script sets marker 1 both before awaiting activation and after UI initialization; marker 1 alone does not prove activation completed.',uiHost,labels,resourceIds,moreButtons,panelActions,panelResources,videos,mediaOwnership:window.mediaOwnership||[],runtimeErrors:window.__wanguanQaRuntimeErrors||[]};
         """
     )
 

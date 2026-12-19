@@ -1169,13 +1169,14 @@ impl PersistentCore {
         self.persist_runtime_events(before, sequence)
     }
 
-    pub(crate) fn pause_for_schedule(
+    pub(crate) fn pause_task(
         &mut self,
         task_id: &str,
+        reason: crate::core_runtime::PauseReason,
     ) -> Result<Vec<EventEnvelope>, String> {
         let before = self.runtime.clone();
         let sequence = self.runtime.latest_sequence();
-        self.runtime.pause_for_schedule(task_id);
+        self.runtime.pause_task(task_id, reason);
         self.persist_runtime_events(before, sequence)
     }
 

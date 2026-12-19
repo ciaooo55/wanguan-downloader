@@ -16,7 +16,7 @@ def run(args):
     assert os.environ.get('WANGUAN_VM_ACCEPTANCE') == '1', 'Sandbox only'
     report = {'passed': False}
     server = None
-    with tempfile.TemporaryDirectory(prefix='hls-subtitle-decode-', dir=test_tmp()) as temporary:
+    with tempfile.TemporaryDirectory(prefix='wanguan-subtitle-decode-', dir=test_tmp()) as temporary:
         root = Path(temporary)
 
         def ff(*values):

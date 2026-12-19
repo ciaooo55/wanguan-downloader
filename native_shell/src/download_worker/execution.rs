@@ -32,7 +32,6 @@ pub(super) fn run_task_with_progress(
     let spec = apply_site_rules_to_spec(SiteRuleStage::Worker, &core, spec)?;
     let (spec, replay_json) = hydrate_replay_headers(&core, spec)?;
     let throttle = task_throttle_context(&core, task_id, &spec)?;
-    crate::net_policy::configure_throttle_context(&throttle);
     crate::net_policy::with_network_policy(Some(net_policy), || {
         crate::net_policy::with_throttle_context(Some(throttle), || {
             run_task_with_throttle(core, task_id, spec, replay_json)

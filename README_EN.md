@@ -59,7 +59,7 @@ Active downloads live inside an independent background **Rust Core** — **closi
 
 ## Windows installation
 
-Wanguan Downloader starts at version 1.0.0. Until the first installer is published, use the build instructions below. The Windows x64 installer uses the filename pattern `Wanguan-<version>-Windows-x64.exe`. It installs one application for the current user. The installation directory is selectable. User data lives in `%LOCALAPPDATA%\Wanguan Data`.
+Download `Wanguan-<version>-Windows-x64.exe` from [GitHub Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest). Run the installer and choose an installation directory for the current user. User data lives in `%LOCALAPPDATA%\Wanguan Data`.
 
 Read the [browser extension instructions](extension/README.md) for Firefox, Chrome and Edge. Use the extension built for Wanguan Downloader. Disable the previous extension before testing to avoid two download prompts.
 

@@ -20,7 +20,7 @@ $desktopShell = @(Get-Process -Name explorer -ErrorAction SilentlyContinue | Whe
     [int]$_.SessionId -eq $sessionId
 })
 if ($desktopShell.Count -eq 0) {
-    throw "Installed-browser media-push validation requires an Explorer desktop in the current Windows session $sessionId. Start the hls-release runner from the logged-in release user's desktop, not as a Windows service."
+    throw "Installed-browser media-push validation requires an Explorer desktop in the current Windows session $sessionId. Start the Wanguan Downloader release runner from the logged-in release user's desktop, not as a Windows service."
 }
 
 # Callers may also inspect LASTEXITCODE after invoking this PowerShell script.

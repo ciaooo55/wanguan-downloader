@@ -351,8 +351,15 @@ fn main() -> ExitCode {
     if args.iter().any(|arg| arg == "--unregister-native-host") {
         return native_host_registration(true, native_host_user_sid(&args));
     }
-    if args.len() == 2 && args[1] == "--cleanup-uninstall-cache" {
-        return match wanguan_native_shell::cleanup_uninstall_cache() {
+    if args.len() == 2
+        && matches!(
+            args[1].as_str(),
+            "--check-uninstall-cache" | "--cleanup-uninstall-cache"
+        )
+    {
+        return match wanguan_native_shell::cleanup_uninstall_cache(
+            args[1] == "--check-uninstall-cache",
+        ) {
             Ok(()) => ExitCode::SUCCESS,
             Err(error) => {
                 eprintln!("卸载时清理任务缓存失败：{error}");

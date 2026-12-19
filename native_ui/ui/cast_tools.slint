@@ -40,13 +40,17 @@ export component CastWindow inherits Window {
     in property <bool> browser-request;
     callback action(string);
     callback seek(float);
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         DialogHeader { title: root.title; }
         // 与页脚按钮同一条 24px 边线；滚动条落在滚动区自身的右侧内边距里，
         // 不再额外预留一条只在滚动时才需要的空白。
         VerticalLayout {
-        padding-top: 6px; spacing: 16px;
+        padding-top: 6px; spacing: 12px;
         HorizontalLayout {
             padding-left: 24px; padding-right: 24px;
             spacing: 8px; alignment: start;
@@ -62,9 +66,9 @@ export component CastWindow inherits Window {
             height: page-content.preferred-height;
             page-content := VerticalLayout {
                 height: self.preferred-height;
-                spacing: 14px; alignment: start; padding-left: 24px; padding-right: 24px; padding-bottom: 20px;
+                spacing: 10px; alignment: start; padding-left: 24px; padding-right: 24px; padding-bottom: 16px;
                 if root.page == "source": VerticalLayout {
-                    spacing: 12px; alignment: start;
+                    spacing: 10px; alignment: start;
                     Text { text: root.browser-request ? "浏览器媒体推送 · 请选择接收端" : "选择媒体来源"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; }
                     if root.locked-source: Text { text: root.source-label; color: Tokens.ink; wrap: word-wrap; }
                     if !root.locked-source: VerticalLayout {
@@ -142,5 +146,6 @@ export component CastWindow inherits Window {
         }
         }
         DialogFooter { status: root.notice; tone: root.notice-tone; AppButton { label: "关闭窗口"; enabled: !root.busy; clicked => { root.action("close"); } } }
+    }
     }
 }

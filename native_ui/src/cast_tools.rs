@@ -18,6 +18,7 @@ enum Pending {
     Resolve { push: String, status: String },
     Restore,
     RestoreCurrent(String),
+    Status,
     Control,
     Preference,
 }
@@ -30,8 +31,7 @@ struct CastUiState {
     path: String,
     url: String,
     media_title: String,
-    locked_source: bool,
-    source_label: String,
+    task: Option<(String, String)>,
     selected_device: i32,
     discovering: bool,
     busy: bool,
@@ -49,7 +49,6 @@ struct CastUiState {
     position: f32,
     duration: f32,
     time: String,
-    browser_request: bool,
 }
 
 impl Default for CastUiState {
@@ -61,8 +60,7 @@ impl Default for CastUiState {
             path: String::new(),
             url: String::new(),
             media_title: String::new(),
-            locked_source: false,
-            source_label: String::new(),
+            task: None,
             selected_device: -1,
             discovering: false,
             busy: false,
@@ -80,7 +78,6 @@ impl Default for CastUiState {
             position: 0.0,
             duration: 0.0,
             time: String::new(),
-            browser_request: false,
         }
     }
 }
@@ -93,7 +90,6 @@ pub struct CastTools {
     id: Rc<dyn Fn() -> u64>,
     pending: RefCell<HashMap<u64, Pending>>,
     devices: RefCell<Vec<CastDeviceInfo>>,
-    task: RefCell<String>,
     pushes: RefCell<VecDeque<MediaPushRequest>>,
     resolved: RefCell<VecDeque<String>>,
     current_push: RefCell<Option<MediaPushRequest>>,
@@ -188,7 +184,6 @@ impl CastTools {
             id,
             pending: RefCell::new(HashMap::new()),
             devices: RefCell::new(Vec::new()),
-            task: RefCell::new(String::new()),
             pushes: RefCell::new(VecDeque::new()),
             resolved: RefCell::new(VecDeque::new()),
             current_push: RefCell::new(None),
@@ -209,6 +204,8 @@ impl CastTools {
                     if this.refresh_when_idle.get() && this.pending.borrow().is_empty() {
                         this.refresh();
                     }
+                    // Switching tabs is local to Slint and sends no command.
+                    this.next_push();
                     let should_poll = this
                         .window
                         .borrow()
@@ -218,14 +215,14 @@ impl CastTools {
                         && !this.state.borrow().busy
                         && Instant::now() >= this.next_poll.get();
                     if should_poll {
-                        this.control("status");
+                        this.poll_session();
                     }
                 }
             },
         );
         if bootstrap {
             this.restore(None);
-            this.control("status");
+            this.poll_session();
         }
         Ok(this)
     }
@@ -284,8 +281,15 @@ impl CastTools {
         window.set_path(st.path.clone().into());
         window.set_url(st.url.clone().into());
         window.set_media_title(st.media_title.clone().into());
-        window.set_locked_source(st.locked_source);
-        window.set_source_label(st.source_label.clone().into());
+        // The locked source is the same request used by connect(), never the manual form.
+        let push = self.current_push.borrow();
+        let label = push
+            .as_ref()
+            .map(|request| request.title.as_str())
+            .or_else(|| st.task.as_ref().map(|(_, title)| title.as_str()));
+        window.set_locked_source(label.is_some());
+        window.set_source_label(label.unwrap_or_default().into());
+        window.set_browser_request(push.is_some());
         window.set_devices(ModelRc::new(VecModel::from(
             self.devices
                 .borrow()
@@ -310,7 +314,6 @@ impl CastTools {
         window.set_position(st.position);
         window.set_duration(st.duration);
         window.set_time(st.time.clone().into());
-        window.set_browser_request(st.browser_request);
     }
 
     fn update_state(&self, f: impl FnOnce(&mut CastUiState)) {
@@ -396,11 +399,8 @@ impl CastTools {
         }
         let was_discovering = self.state.borrow().discovering;
         let mode_changed = self.state.borrow().mode != mode;
-        *self.task.borrow_mut() = task.map_or(String::new(), |(id, _)| id.to_owned());
         self.update_state(|st| {
-            st.locked_source = task.is_some();
-            st.source_label = task.map_or(String::new(), |(_, title)| title.to_owned());
-            st.browser_request = false;
+            st.task = task.map(|(id, title)| (id.to_owned(), title.to_owned()));
             st.mode = mode.to_owned();
             st.page = "source".into();
             st.notice.clear();
@@ -504,20 +504,23 @@ impl CastTools {
             };
             device.id
         };
-        let push = self
-            .current_push
-            .borrow()
-            .as_ref()
-            .map_or(String::new(), |p| p.id.clone());
-        let command = if !self.task.borrow().is_empty() {
+        let mut push = String::new();
+        let command = if let Some(request) = self.current_push.borrow().as_ref() {
+            push = request.id.clone();
+            CoreCommand::ShareMedia {
+                path: String::new(),
+                url: request.url.clone(),
+                title: request.title.clone(),
+                device_id: device.clone(),
+                request_id: push.clone(),
+            }
+        } else if let Some((task_id, _)) = st_snapshot.task {
             CoreCommand::CastToDevice {
-                task_id: self.task.borrow().clone(),
+                task_id,
                 device_id: device.clone(),
             }
         } else {
-            let (path, url) = if let Some(push) = self.current_push.borrow().as_ref() {
-                (String::new(), push.url.clone())
-            } else if st_snapshot.source_kind == "file" {
+            let (path, url) = if st_snapshot.source_kind == "file" {
                 (st_snapshot.path.trim().to_owned(), String::new())
             } else {
                 (String::new(), st_snapshot.url.trim().to_owned())
@@ -531,51 +534,55 @@ impl CastTools {
                 url,
                 title: st_snapshot.media_title,
                 device_id: device.clone(),
-                request_id: push.clone(),
+                request_id: String::new(),
             }
         };
         if self.command(command, Pending::Connect { push, device }) {
             self.update_state(|st| {
                 st.busy = true;
                 st.notice_tone = "info".into();
-                st.notice = "正在连接接收端…".into();
+                st.notice = if publish {
+                    "正在发布局域网播放地址…"
+                } else {
+                    "正在连接接收端…"
+                }
+                .into();
             });
         }
     }
 
-    fn control(&self, action: &str) {
-        self.pull_window_inputs();
+    fn poll_session(&self) {
         if self.state.borrow().busy
             || self
                 .pending
                 .borrow()
                 .values()
-                .any(|p| matches!(p, Pending::Control))
+                .any(|p| matches!(p, Pending::Status))
         {
             return;
         }
-        if !self.state.borrow().active && action != "status" {
+        if self.command(
+            CoreCommand::ControlCast {
+                action: "status".into(),
+            },
+            Pending::Status,
+        ) {
+            self.next_poll.set(Instant::now() + Duration::from_secs(2));
+        }
+    }
+
+    fn control(&self, action: &str) {
+        if self.state.borrow().busy || !self.state.borrow().active {
             return;
         }
-        let request = if action == "status" {
-            CorePipeRequest::Command {
-                request_id: (self.id)(),
-                command: CoreCommand::ControlCast {
-                    action: action.into(),
-                },
-            }
-        } else {
-            CorePipeRequest::CastControl {
-                request_id: (self.id)(),
-                session_generation: self.session.get(),
-                action: action.into(),
-            }
+        let request = CorePipeRequest::CastControl {
+            request_id: (self.id)(),
+            session_generation: self.session.get(),
+            action: action.into(),
         };
         if self.send(request, Pending::Control) {
             self.next_poll.set(Instant::now() + Duration::from_secs(2));
-            if action != "status" {
-                self.update_state(|st| st.busy = true);
-            }
+            self.update_state(|st| st.busy = true);
         }
     }
 
@@ -599,14 +606,17 @@ impl CastTools {
         }
     }
 
+    fn is_current_push(&self, id: &str) -> bool {
+        self.current_push
+            .borrow()
+            .as_ref()
+            .is_some_and(|push| push.id == id)
+    }
+
     fn offer(self: &Rc<Self>, request: MediaPushRequest) {
         if request.status != "pending"
             || self.resolved.borrow().contains(&request.id)
-            || self
-                .current_push
-                .borrow()
-                .as_ref()
-                .is_some_and(|p| p.id == request.id)
+            || self.is_current_push(&request.id)
             || self.pushes.borrow().iter().any(|p| p.id == request.id)
         {
             return;
@@ -628,9 +638,35 @@ impl CastTools {
         self.pushes.borrow_mut().retain(|push| push.id != id);
     }
 
+    fn finish_push(self: &Rc<Self>, id: &str, status: &str, message: Option<&str>) {
+        self.remember_resolved(id);
+        if !self.is_current_push(id) {
+            return;
+        }
+        self.current_push.borrow_mut().take();
+        self.update_state(|st| {
+            st.busy = false;
+            if let Some(message) = message {
+                st.notice_tone = if status == "done" {
+                    "success"
+                } else {
+                    "warning"
+                }
+                .into();
+                st.notice = message.into();
+            }
+        });
+        if status != "done" && status != "missing" {
+            if let Some(window) = self.window.borrow().as_ref() {
+                let _ = window.hide();
+            }
+        }
+        self.next_push();
+    }
+
     fn next_push(self: &Rc<Self>) {
-        self.pull_window_inputs();
-        if self.current_push.borrow().is_some()
+        if self.pushes.borrow().is_empty()
+            || self.current_push.borrow().is_some()
             || self.state.borrow().busy
             || self.state.borrow().discovering
         {
@@ -647,24 +683,19 @@ impl CastTools {
         let Some(request) = self.pushes.borrow_mut().pop_front() else {
             return;
         };
-        self.task.borrow_mut().clear();
         let mode = if request.push_kind == "tvbox" {
             "tvbox"
         } else {
             "cast"
         }
         .to_owned();
-        let title = request.title.clone();
+        *self.current_push.borrow_mut() = Some(request);
         self.update_state(|st| {
-            st.locked_source = true;
-            st.browser_request = true;
-            st.source_label = title.clone();
-            st.media_title = title;
+            st.task = None;
             st.mode = mode;
             st.page = "source".into();
             st.notice.clear();
         });
-        *self.current_push.borrow_mut() = Some(request);
         self.show_window();
         self.scan();
     }
@@ -676,33 +707,7 @@ impl CastTools {
                 if request.status == "pending" {
                     return;
                 }
-                self.remember_resolved(&request.id);
-                if self
-                    .current_push
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|p| p.id == request.id)
-                    && request.status != "pending"
-                {
-                    self.current_push.borrow_mut().take();
-                    if request.status != "done" {
-                        if let Some(window) = self.window.borrow().as_ref() {
-                            let _ = window.hide();
-                        }
-                    }
-                    let tone = if request.status == "done" {
-                        "success"
-                    } else {
-                        "warning"
-                    };
-                    self.update_state(|st| {
-                        st.browser_request = false;
-                        st.busy = false;
-                        st.notice_tone = tone.into();
-                        st.notice = request.message.clone();
-                    });
-                    self.next_push();
-                }
+                self.finish_push(&request.id, &request.status, Some(&request.message));
             }
             CoreEvent::CastSession {
                 active,
@@ -806,7 +811,16 @@ impl CastTools {
                 self.event(event);
             }
         }
+        if let Pending::Connect { push, .. } | Pending::Resolve { push, .. } = &kind {
+            if !push.is_empty() && !self.is_current_push(push) {
+                return;
+            }
+        }
         if let Some(error) = error {
+            if matches!(kind, Pending::Status) && self.state.borrow().busy {
+                // A newer user operation owns the progress and error message.
+                return;
+            }
             let message = if matches!(response, CorePipeResponse::Error { code, .. } if code == "cast_connection")
                 && matches!(kind, Pending::Connect { .. })
             {
@@ -817,7 +831,10 @@ impl CastTools {
             self.update_state(|st| {
                 if matches!(kind, Pending::Discover) {
                     st.discovering = false;
-                } else {
+                } else if matches!(
+                    kind,
+                    Pending::Connect { .. } | Pending::Resolve { .. } | Pending::Control
+                ) {
                     st.busy = false;
                 }
                 st.notice_tone = "error".into();
@@ -842,25 +859,7 @@ impl CastTools {
             );
             if push_gone {
                 if let Pending::Resolve { push, status } = &kind {
-                    self.remember_resolved(push);
-                    if self
-                        .current_push
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|p| p.id == *push)
-                    {
-                        self.current_push.borrow_mut().take();
-                        self.update_state(|st| {
-                            st.browser_request = false;
-                            st.busy = false;
-                        });
-                        if status != "done" {
-                            if let Some(window) = self.window.borrow().as_ref() {
-                                let _ = window.hide();
-                            }
-                        }
-                    }
-                    self.next_push();
+                    self.finish_push(push, status, None);
                     return;
                 }
             }
@@ -868,7 +867,7 @@ impl CastTools {
                 && matches!(kind, Pending::Connect { .. } | Pending::Resolve { .. })
             {
                 self.restore_current();
-                self.control("status");
+                self.poll_session();
             }
             return;
         }
@@ -898,13 +897,18 @@ impl CastTools {
                 self.next_push();
             }
             Pending::Connect { push, device } => {
+                let message = if device.is_empty() {
+                    "已发布局域网播放地址，请在接收端打开"
+                } else {
+                    "已提交到接收端"
+                };
                 self.update_state(|st| {
                     st.busy = false;
                     st.page = "session".into();
                     // A newer stop event can arrive before the connect reply.
                     if st.active {
                         st.notice_tone = "success".into();
-                        st.notice = "已提交到接收端".into();
+                        st.notice = message.into();
                     } else if st.notice_tone == "info" {
                         st.notice.clear();
                     }
@@ -920,31 +924,15 @@ impl CastTools {
                 }
                 if !push.is_empty() {
                     let session_url = self.state.borrow().session_url.clone();
-                    self.resolve("done", "媒体已投送", &session_url);
+                    self.resolve("done", message, &session_url);
+                } else {
+                    self.next_push();
                 }
             }
             Pending::Resolve { push, status } => {
                 // A command reply confirms durable resolution even if its
                 // matching event was already consumed by the event connection.
-                self.remember_resolved(&push);
-                if self
-                    .current_push
-                    .borrow()
-                    .as_ref()
-                    .is_some_and(|p| p.id == push)
-                {
-                    self.current_push.borrow_mut().take();
-                    self.update_state(|st| {
-                        st.browser_request = false;
-                        st.busy = false;
-                    });
-                    if status != "done" {
-                        if let Some(window) = self.window.borrow().as_ref() {
-                            let _ = window.hide();
-                        }
-                    }
-                }
-                self.next_push();
+                self.finish_push(&push, &status, None);
             }
             Pending::Restore => {
                 if let CorePipeResponse::Handoffs { items, next, .. } = response {
@@ -971,26 +959,13 @@ impl CastTools {
                                 event: CoreEvent::MediaPushResolved { request: push },
                             });
                         }
-                    } else if self
-                        .current_push
-                        .borrow()
-                        .as_ref()
-                        .is_some_and(|push| push.id == id)
-                    {
-                        self.remember_resolved(&id);
-                        self.current_push.borrow_mut().take();
-                        self.update_state(|st| {
-                            st.browser_request = false;
-                            st.busy = false;
-                            st.notice_tone = "warning".into();
-                            st.notice = "未找到这次浏览器推送的保存记录，请核对接收端状态后关闭窗口；不会自动重复投送。".into();
-                        });
-                        self.next_push();
+                    } else {
+                        self.finish_push(&id, "missing", Some("未找到这次浏览器推送的保存记录，请核对接收端状态后关闭窗口；不会自动重复投送。"));
                     }
                 }
             }
             Pending::Control => self.update_state(|st| st.busy = false),
-            Pending::Preference => {}
+            Pending::Status | Pending::Preference => {}
         }
     }
 
@@ -1015,7 +990,7 @@ impl CastTools {
         });
         self.restore_current();
         self.restore(None);
-        self.control("status");
+        self.poll_session();
     }
 }
 
@@ -1031,6 +1006,49 @@ fn clock(seconds: u64) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn session_poll_does_not_swallow_or_unlock_user_controls() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let (tx, rx) = mpsc::sync_channel(4);
+        let id = Cell::new(0);
+        let cast = CastTools::with_sender(
+            WorkbenchWindow::new().unwrap(),
+            tx,
+            Rc::new(move || {
+                id.set(id.get() + 1);
+                id.get()
+            }),
+            false,
+        )
+        .unwrap();
+        cast.session.set(42);
+        cast.update_state(|st| st.active = true);
+        cast.poll_session();
+        cast.poll_session();
+        cast.action("control:stop");
+        assert_eq!(rx.try_recv().unwrap().request_id(), Some(1));
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CorePipeRequest::CastControl {
+                request_id: 2,
+                session_generation: 42,
+                action,
+            } if action == "stop"
+        ));
+        cast.response(&CorePipeResponse::Error {
+            request_id: Some(1),
+            code: "timeout".into(),
+            message: "status unavailable".into(),
+        });
+        assert!(cast.state.borrow().busy);
+        assert!(cast.state.borrow().notice.is_empty());
+        cast.response(&CorePipeResponse::Events {
+            request_id: 2,
+            events: Vec::new(),
+        });
+        assert!(!cast.state.borrow().busy);
+    }
 
     #[test]
     fn stop_clears_cast_success_even_with_a_late_connect_reply() {
@@ -1084,6 +1102,78 @@ mod tests {
     }
 
     #[test]
+    fn publishing_browser_media_restores_the_visible_manual_source() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let (tx, rx) = mpsc::sync_channel(8);
+        let cast =
+            CastTools::with_sender(WorkbenchWindow::new().unwrap(), tx, Rc::new(|| 1), false)
+                .unwrap();
+        cast.show("cast", None);
+        let window = cast.window.borrow().as_ref().unwrap().clone_strong();
+        window.set_source_kind("file".into());
+        window.set_path("manual.mp4".into());
+        window.set_media_title("manual".into());
+        let reply = || {
+            cast.response(&CorePipeResponse::Events {
+                request_id: 1,
+                events: vec![],
+            });
+        };
+        cast.offer(MediaPushRequest {
+            id: "browser".into(),
+            push_kind: "cast".into(),
+            url: "https://example.org/video".into(),
+            title: "web".into(),
+            status: "pending".into(),
+            mime_type: String::new(),
+            credential_ref: None,
+            location: String::new(),
+            message: String::new(),
+            created_at_ms: 0,
+        });
+        assert!(!window.get_locked_source());
+        window.invoke_action("publish".into());
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CorePipeRequest::Command {
+                command: CoreCommand::ShareMedia { path, request_id, .. }, ..
+            } if path == "manual.mp4" && request_id.is_empty()
+        ));
+        reply();
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CorePipeRequest::Command {
+                command: CoreCommand::DiscoverCastDevices { .. },
+                ..
+            }
+        ));
+        reply();
+        assert!(window.get_locked_source());
+        assert_eq!(window.get_source_label().as_str(), "web");
+        window.invoke_action("publish".into());
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CorePipeRequest::Command {
+                command: CoreCommand::ShareMedia { path, url, title, request_id, .. }, ..
+            } if path.is_empty() && url == "https://example.org/video" && title == "web" && request_id == "browser"
+        ));
+        reply();
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CorePipeRequest::Command {
+                command: CoreCommand::ResolveMediaPush { message, .. }, ..
+            } if message.contains("已发布局域网播放地址")
+        ));
+        reply();
+        window.set_page("source".into());
+        assert!(!window.get_locked_source());
+        assert!(!window.get_browser_request());
+        assert_eq!(window.get_path().as_str(), "manual.mp4");
+        assert_eq!(window.get_media_title().as_str(), "manual");
+        let _ = window.hide();
+    }
+
+    #[test]
     fn cast_window_is_lazy_and_show_during_discover_updates_mode_and_task() {
         crate::offscreen::OffscreenPlatform::init_test();
         let (tx, rx) = mpsc::sync_channel::<CorePipeRequest>(8);
@@ -1107,7 +1197,7 @@ mod tests {
         assert!(cast.window.borrow().is_some());
         assert!(cast.state.borrow().discovering);
         assert_eq!(cast.state.borrow().mode, "cast");
-        assert_eq!(cast.task.borrow().as_str(), "task-1");
+        assert_eq!(cast.state.borrow().task.as_ref().unwrap().0, "task-1");
         let first_req = rx.try_recv().expect("discover request sent");
         assert!(matches!(
             first_req,
@@ -1121,10 +1211,9 @@ mod tests {
         // must update mode and task immediately and queue a follow-up tvbox scan!
         cast.show("tvbox", Some(("task-2", "episode.mp4")));
         assert_eq!(cast.state.borrow().mode, "tvbox");
-        assert_eq!(cast.task.borrow().as_str(), "task-2");
-        assert_eq!(cast.state.borrow().source_label, "episode.mp4");
-        assert!(cast.state.borrow().locked_source);
+        assert_eq!(cast.state.borrow().task.as_ref().unwrap().0, "task-2");
         let win = cast.window.borrow().as_ref().unwrap().clone_strong();
+        assert!(win.get_locked_source());
         assert_eq!(win.get_mode().as_str(), "tvbox");
         assert_eq!(win.get_source_label().as_str(), "episode.mp4");
 

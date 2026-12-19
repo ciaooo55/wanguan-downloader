@@ -11,19 +11,19 @@
 }
 :root:not([data-wanguan-theme]),[data-wanguan-theme="light"]{
   color-scheme:light;
-  --bg:#f6f0e6;--rail:#efe8dc;--surface:#fffcf7;--surface-2:#f6f0e6;--surface-3:#e8e1d6;--surface-hover:#eee7dc;
-  --text:#282e35;--muted:#50545a;--faint:#606165;--border:#ded6ca;--control-border:#79766f;
-  --primary:#343a42;--primary-hover:#464e58;--primary-pressed:#252b32;--on-primary:#ffffff;
-  --green:#246747;--amber:#884d10;--red:#ad3037;--purple:#76488c;
-  --primary-ink:#20252b;--green-ink:#104a30;--amber-ink:#75400e;--red-ink:#8f2228;--purple-ink:#503061;
-  --shadow:rgba(48,40,29,.11);--overlay-border:#cec4b6;
+  --bg:#faf9f5;--rail:#f3f1ea;--surface:#ffffff;--surface-2:#f5f4ee;--surface-3:#ebe9e1;--surface-hover:#efede6;
+  --text:#1f1e1d;--muted:#5e5d59;--faint:#67665f;--border:#e6e4dc;--control-border:#7d7a72;
+  --primary:#b3502f;--primary-hover:#9e4527;--primary-pressed:#8a3b21;--on-primary:#ffffff;
+  --green:#2a7449;--amber:#8f5b00;--red:#b3261e;--purple:#6c4fa0;
+  --primary-ink:#7f3419;--green-ink:#1d5a37;--amber-ink:#6b4400;--red-ink:#8c1d17;--purple-ink:#4f3778;
+  --shadow:rgba(31,30,29,.10);--overlay-border:#d9d6cc;
 }
 [data-wanguan-theme="dark"]{
   color-scheme:dark;
-  --bg:#191d22;--rail:#20252b;--surface:#272c33;--surface-2:#20252b;--surface-3:#383f47;--surface-hover:#464d55;
-  --text:#f6f0e6;--muted:#d2ccc2;--faint:#bdb9b2;--border:#424850;--control-border:#a6a69f;
-  --primary:#f6f0e6;--primary-hover:#fffaf1;--primary-pressed:#e2d8c9;--on-primary:#20252b;
-  --green:#83d6ad;--amber:#f6c87f;--red:#ffa097;--purple:#d8bce7;
-  --primary-ink:#fffcf7;--green-ink:#abefc8;--amber-ink:#ffda97;--red-ink:#ffb6b1;--purple-ink:#ead1fa;
-  --shadow:rgba(0,0,0,.26);--overlay-border:#565d66;
+  --bg:#262624;--rail:#1f1e1d;--surface:#30302e;--surface-2:#1f1e1d;--surface-3:#3a3936;--surface-hover:#44433f;
+  --text:#f5f4ee;--muted:#c2c0b6;--faint:#a8a69e;--border:#3e3d39;--control-border:#8a877e;
+  --primary:#e08a6b;--primary-hover:#e89c80;--primary-pressed:#d27a5a;--on-primary:#1f1e1d;
+  --green:#8fd1a8;--amber:#f0c070;--red:#ff9c90;--purple:#c4b0ec;
+  --primary-ink:#f7cdbd;--green-ink:#b5ecc8;--amber-ink:#ffd99a;--red-ink:#ffbdb5;--purple-ink:#ddd0fa;
+  --shadow:rgba(0,0,0,.30);--overlay-border:#4a4945;
 }

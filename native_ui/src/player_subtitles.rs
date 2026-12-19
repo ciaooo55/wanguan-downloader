@@ -165,6 +165,7 @@ impl PlayerSubtitles {
         let mut input = self.input.lock().unwrap_or_else(|e| e.into_inner());
         if playback.generation != input.playback.generation {
             input.revision += 1;
+            input.enabled = false;
             input.pause = PauseControl::default();
             self.output
                 .lock()
@@ -205,7 +206,7 @@ impl PlayerSubtitles {
     pub fn display(&self, position: f64) -> (String, String) {
         let input = self.input.lock().unwrap_or_else(|e| e.into_inner());
         let output = self.output.lock().unwrap_or_else(|e| e.into_inner());
-        if input.enabled && output.revision == input.revision {
+        if output.revision == input.revision {
             let notice = if input.pause.owned && output.prefetch {
                 format!(
                     "等待字幕 · 已准备 {:.1} 秒",
@@ -362,7 +363,6 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
     );
     let mut client = CachedCoreIpcClient::default();
     let mut session: Option<Session> = None;
-    let mut failed = None;
     loop {
         let (closed, enabled, revision, playback) = {
             let input = input.lock().unwrap_or_else(|e| e.into_inner());
@@ -390,20 +390,18 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                 break;
             }
         }
-        if enabled
-            && playback.generation != 0
-            && failed != Some(revision)
-            && (session.is_some() || !playback.buffering)
-        {
+        if enabled && playback.generation != 0 && (session.is_some() || !playback.buffering) {
             let result = (|| -> Result<(), String> {
                 let session = match session.as_mut() {
                     Some(existing) => existing,
                     None => {
                         let config = request(&mut client, json!({"action":"configuration"}))?;
-                        if config["has_key"] != true {
-                            return Err("请在设置 → 字幕翻译中配置 API Key".into());
-                        }
                         let preferences = &config["preferences"];
+                        if preferences["enabled"] != true || config["has_key"] != true {
+                            return Err(
+                                "请在设置 → 媒体 → 字幕翻译服务设置中启用翻译并配置 API Key".into(),
+                            );
+                        }
                         let prefetch = preferences["prefetch"].as_bool().unwrap_or(false);
                         let offset = preferences["offset"].as_f64().unwrap_or(0.0);
                         let id = format!("{owner}-{revision}");
@@ -536,6 +534,17 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                 Ok(())
             })();
             if let Err(error) = result {
+                // A late failure must not disable a new playback session or retry.
+                let mut current = input.lock().unwrap_or_else(|e| e.into_inner());
+                if current.revision == revision {
+                    current.enabled = false;
+                    *output.lock().unwrap_or_else(|e| e.into_inner()) = Captions {
+                        revision,
+                        notice: error,
+                        ..Default::default()
+                    };
+                }
+                drop(current);
                 if let Some(s) = session.take() {
                     if client.is_connected() {
                         let _ = request(
@@ -545,15 +554,10 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                     }
                 }
                 client.clear();
-                failed = Some(revision);
-                *output.lock().unwrap_or_else(|e| e.into_inner()) = Captions {
-                    revision,
-                    notice: error,
-                    ..Default::default()
-                };
+                continue;
             }
         }
-        if !enabled || playback.generation == 0 || failed == Some(revision) {
+        if !enabled || playback.generation == 0 {
             if wake.recv().is_err() {
                 break;
             }
@@ -675,6 +679,7 @@ mod tests {
             ..Default::default()
         });
         assert!(!subtitles.playback_response(11, true));
+        assert!(!subtitles.enabled());
         assert_eq!(subtitles.playback_action(0.0), None);
     }
 
@@ -789,7 +794,7 @@ mod tests {
             } => {
                 let result = match request["action"].as_str().unwrap() {
                     "configuration" => {
-                        json!({"ok":true,"has_key":true,"preferences":{"prefetch":true,"offset":-2.0}})
+                        json!({"ok":true,"has_key":true,"preferences":{"enabled":true,"prefetch":true,"offset":-2.0}})
                     }
                     "start" => {
                         assert_eq!(request["player_generation"], 7);

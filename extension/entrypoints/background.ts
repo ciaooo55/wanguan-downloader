@@ -6,7 +6,7 @@ import { MEDIA_PUSH_COPY, mediaPushRequestId, resolveMediaPushResource, SPLIT_AU
 import { isSniffCurrentPageCommand, openMediaPanelCommandDispatch, shouldAggregateTabMedia } from '../lib/sniffCommand'
 import { NativeBridge, NativeBridgeError, NativeHostError, isDefiniteUnsentNativeError, type NativePortLike } from '../lib/nativeBridge'
 import { MAX_EXPORT_BYTES } from '../lib/localExport'
-import { boundedConfidence, canonicalMediaUrl, capturedRequestIdentity, classifyDownload, classifyPlaybackSource, classifyResource, compactResources, isConcreteDownloadMime, isPlayableMediaName, isShortLivedMediaSignatureUsable, isSiteHostExcluded, mergeResources, normalizeHost, pageIdentity, pageResourceKey, pruneExpiredResources, replayableRequestHeaders, resourceBelongsToFrame, resourceFingerprint, resourceId, resourceRequestIdentity, shouldTakeover, stripCookieHeaders, stripHeadersForRenderer, suggestedResourceFilename, usesShortLivedMediaSignature, type DownloadClickIntent, type MediaResource } from '../lib/resources'
+import { boundedConfidence, canonicalMediaUrl, capturedRequestIdentity, classifyDownload, classifyPlaybackSource, classifyResource, compactResources, isConcreteDownloadMime, isPlayableMediaName, isShortLivedMediaSignatureUsable, isSiteHostExcluded, mergeResources, normalizeExcludedHosts, normalizeHost, pageIdentity, pageResourceKey, pruneExpiredResources, replayableRequestHeaders, resourceBelongsToFrame, resourceFingerprint, resourceId, resourceRequestIdentity, shouldTakeover, stripCookieHeaders, stripHeadersForRenderer, suggestedResourceFilename, usesShortLivedMediaSignature, type DownloadClickIntent, type MediaResource } from '../lib/resources'
 import { RequestChainStore, replayablePostRequest, requestHeader, responseHeader, responseIdentity, type RequestChain, type DownloadLike } from '../lib/requestChain'
 import { browserCleanupAction, canContinueTakeover, canResumeBrowserDownload, desktopAcceptedHandoff, localFileTaskReadiness, handoffTerminalStatus, type BrowserHandoffPayload } from '../lib/takeover'
 import {
@@ -772,9 +772,7 @@ const requestCapture = { enabled: true, excludedHosts: [] as string[] }
 function applyRequestCaptureSettings(values: Record<string, unknown>): void {
   if ('enabled' in values) requestCapture.enabled = values.enabled !== false
   if ('excludedHosts' in values) {
-    requestCapture.excludedHosts = Array.isArray(values.excludedHosts)
-      ? values.excludedHosts.map(value => normalizeHost(String(value || ''))).filter(Boolean)
-      : []
+    requestCapture.excludedHosts = normalizeExcludedHosts(values.excludedHosts)
   }
   requestChains.forgetCaptured(chain => requestCaptureAllowed([...chain.urls, chain.pageUrl]))
   // 同步清理已写入 storage.session 的受限站点请求头，避免冷启动竞态或动态加入排除列表后残留。
@@ -811,9 +809,7 @@ async function settings() {
   return {
     enabled: data.enabled !== false,
     minimumBytes: Number(data.minimumBytes ?? 0),
-    excludedHosts: Array.isArray(data.excludedHosts)
-      ? data.excludedHosts.map(value => normalizeHost(String(value || ''))).filter(Boolean)
-      : [],
+    excludedHosts: normalizeExcludedHosts(data.excludedHosts),
     authorizedCookieHosts: normalizeCookiePermissionHosts(data.authorizedCookieHosts),
     suppressions: normalizeHandoffSuppressions(data[HANDOFF_SUPPRESSION_STORAGE_KEY]),
   }
@@ -1618,6 +1614,7 @@ interface ResourceRequestOptions {
   allowUnverified?: boolean
   browserDownload?: DownloadLike
   browserRequestId?: string
+  clientRequestId?: string
   desktopReady?: boolean
   explicitUserAction?: boolean
   forceResend?: boolean
@@ -2008,7 +2005,7 @@ async function requestDownload(
     const records = await directOfferStore.update(DIRECT_OFFERS_STORAGE_KEY, current => {
       if (current.some(item => item.key === digest)) return current
       created = true
-      return [...current, { key: digest, tabId: resource.tabId, clientRequestId: `download:${crypto.randomUUID()}` }]
+      return [...current, { key: digest, tabId: resource.tabId, clientRequestId: options.clientRequestId ?? `download:${crypto.randomUUID()}` }]
     })
     let requestId = records.find(item => item.key === digest)!.clientRequestId
     if (!created) {
@@ -2025,7 +2022,7 @@ async function requestDownload(
       }
       await rememberHandoffSuppression(previous.handoff.suppression, resource.kind)
       const staleId = requestId
-      requestId = `download:${crypto.randomUUID()}`
+      requestId = options.clientRequestId ?? `download:${crypto.randomUUID()}`
       await directOfferStore.update(DIRECT_OFFERS_STORAGE_KEY, current => [
         ...current.filter(item => item.clientRequestId !== staleId && item.key !== digest),
         { key: digest, tabId: resource.tabId, clientRequestId: requestId },
@@ -3466,13 +3463,13 @@ export default defineBackground(() => {
   })
 
   browser.runtime.onMessage.addListener((message, sender, sendResponse) => {
-    if (message?.type === 'intercept-local-export' || message?.type === 'check-local-export') {
+    if (message?.type === 'intercept-local-export' || message?.type === 'check-intercept') {
       const fallback = { browserFallback: true }
       const tabId = sender.tab?.id
       void (async () => {
         if (!validDownloadIdentity(tabId) || !sender.url || !/^https?:/i.test(sender.url)) return fallback
         const requestId = message.requestId
-        if (typeof requestId !== 'string' || !/^export:[a-f0-9]{32}$/.test(requestId)) return fallback
+        if (typeof requestId !== 'string' || !/^(?:export|download):[a-f0-9]{32}$/.test(requestId)) return fallback
         const accepted = async (handoff: BrowserHandoffPayload & { id: string }) => {
           // 用户可能在回执恢复前已取消。记录忽略规则失败也不能让浏览器再下载一次。
           const update = handoffTerminalStatus(handoff.status)
@@ -3489,7 +3486,8 @@ export default defineBackground(() => {
           void reportDownloadError(tabId, uncertain.error)
           return uncertain
         }
-        if (message.type === 'check-local-export') return checkReceipt(false)
+        if (message.type === 'check-intercept') return checkReceipt(false)
+        if (!requestId.startsWith('export:')) return fallback
         const { url, encoded, size, filename, mimeType } = message
         if (typeof url !== 'string' || typeof encoded !== 'string' || typeof filename !== 'string'
           || !Number.isSafeInteger(size) || size < 0 || size > MAX_EXPORT_BYTES
@@ -3560,6 +3558,8 @@ export default defineBackground(() => {
         try {
           const response = await requestDownload(resource, undefined, {
             allowUnverified: true,
+            clientRequestId: typeof message.requestId === 'string' && /^download:[a-f0-9]{32}$/.test(message.requestId)
+              ? message.requestId : undefined,
             tabId,
             frameId: sender.frameId ?? 0,
             ...(ctrlForce ? { explicitUserAction: true } : {}),

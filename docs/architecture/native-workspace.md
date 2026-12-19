@@ -5,7 +5,7 @@
 | 成员 | 责任与依赖 |
 |---|---|
 | `crates/protocol` | v7 消息、任务类型、4 字节小端 JSON 编解码；仅依赖 serde |
-| `crates/client` | 管道传输、连接、启动、实例锁、配置路径、DPAPI、窗口、文件剪贴板/OLE 和 MSI 安装辅助；依赖协议 |
+| `crates/client` | 管道传输、连接、启动、实例锁、配置路径、DPAPI、窗口、文件剪贴板/OLE 和 EXE 升级辅助；依赖协议 |
 | `native_shell` | 唯一生产 SQLite、状态机、引擎、调度和后台媒体业务；依赖协议与客户端 |
 | `native_clients` | Host、CLI、Updater；生产依赖中没有 Core、SQLite 或传输引擎 |
 | `native_ui` | Slint 主工作台及确认、进度、完成窗口；仅通过 IPC 操作 Core |
@@ -14,7 +14,7 @@
 
 Host 的已有回归使用 Core 私有的内存数据库夹具，由 Core 单元测试入口编译同一份 Host 源码。此测试关系不进入 Host 的生产依赖图。CLI 和 Updater 的入口回归在 `native_clients` 运行。
 
-根 `Cargo.lock` 是唯一依赖锁。Slint 使用 1.17.1。Release 配置集中在根清单，Core 保留 unwind 语义。项目尚未发布，只维护当前接口与数据格式；不保留已替换实现、旧版本协商、旧缓存读取或启动时数据迁移。
+根 `Cargo.lock` 是唯一 Rust 依赖锁。Slint 使用 1.17.1。Release 配置集中在根清单，Core 保留 unwind 语义。恢复早期构建的 HTTP 下载时，引擎仅复制与当前任务匹配且通过校验的断点区间，保留原缓存。
 
 ```powershell
 cargo test --locked -p wanguan-protocol -p wanguan-client -p wanguan-native-clients -- --test-threads=1

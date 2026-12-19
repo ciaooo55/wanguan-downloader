@@ -138,7 +138,7 @@ def run(args):
                 driver = webdriver.Edge(service=service, options=options)
                 driver.execute_cdp_cmd("Page.addScriptToEvaluateOnNewDocument", {"source": """
                     (() => {
-                      const errors = window.__hlsQaRuntimeErrors = [];
+                      const errors = window.__wanguanQaRuntimeErrors = [];
                       const add = value => { errors.push(value); if (errors.length > 100) errors.shift(); };
                       window.addEventListener('error', event => add({type:'error',message:event.message,filename:event.filename,line:event.lineno,column:event.colno}), true);
                       window.addEventListener('unhandledrejection', event => add({type:'unhandledrejection',reason:String(event.reason?.stack||event.reason||'').slice(0,1000)}));

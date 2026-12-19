@@ -107,7 +107,7 @@ def verify_http_retry(ipc, download_dir):
             for tid in ids:
                 send(ipc, {'type': 'command', 'request_id': 104, 'command': {
                     'kind': 'task_action', 'task_id': tid, 'action': 'delete_files'}})
-                assert not (download_dir/'.hls-tasks'/tid).exists(), tid
+                assert not (download_dir/'.wanguan-tasks'/tid).exists(), tid
             assert not Path(completed['output_path']).exists()
             cases.append({'http_status': status, 'invalid_range': invalid_range, 'task_attempts': attempts,
                           'following_download_verified': True, 'test_tasks_and_files_removed': True})
@@ -184,10 +184,10 @@ def verify_hls_retry(ipc, download_dir, media_bytes):
             else:
                 assert task['status'] == 'completed', task
                 assert Path(task['output_path']).read_bytes() == media_bytes, case
-                wait(lambda: not (download_dir/'.hls-tasks'/tid).exists(), f'{case}: completed cache remains')
+                wait(lambda: not (download_dir/'.wanguan-tasks'/tid).exists(), f'{case}: completed cache remains')
             send(ipc, {'type': 'command', 'request_id': 113, 'command': {
                 'kind': 'task_action', 'task_id': tid, 'action': 'delete_files'}})
-            assert not (download_dir/'.hls-tasks'/tid).exists(), case
+            assert not (download_dir/'.wanguan-tasks'/tid).exists(), case
             assert not Path(task['output_path']).is_file(), case
             cases.append({'case': case, 'segment_requests': requests, 'status': task['status'],
                           'test_tasks_and_files_removed': True})
@@ -362,7 +362,7 @@ def run(args):
             assert 0 < len(expected_body) <= 8*1024*1024
             created = send(ipc, {'type': 'command', 'request_id': 3, 'command': {
                 'kind': 'create_task', 'spec': {'url': url, 'resource_kind': 'file',
-                    'filename': 'hls-acceptance-public.webm', 'concurrency': 2,
+                    'filename': 'wanguan-acceptance-public.webm', 'concurrency': 2,
                     'proxy': 'wanguan://direct-proxy'}}})
             tid = next(e['event']['snapshot']['task_id'] for e in created['events']
                        if e['event']['kind'] == 'task_created')
@@ -370,7 +370,7 @@ def run(args):
             assert downloaded['status'] == 'completed', downloaded
             output = Path(downloaded['output_path'])
             assert output.parent == expected and output.read_bytes() == expected_body
-            wait(lambda: not (expected/'.hls-tasks'/tid).exists(), 'Public download cache remains')
+            wait(lambda: not (expected/'.wanguan-tasks'/tid).exists(), 'Public download cache remains')
             record('real public MDN video downloads into the default folder with identical bytes',
                    {'url': url, 'bytes': len(expected_body),
                     'sha256': hashlib.sha256(expected_body).hexdigest()})

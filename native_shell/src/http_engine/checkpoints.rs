@@ -299,8 +299,13 @@ pub(super) fn load_completed_ranges(job: &Job) -> Option<Vec<(u64, u64)>> {
 /// run_job still probes the server and checks its current resource identity.
 pub(crate) fn checkpoint_progress(job: &Job) -> Option<(u64, u64)> {
     let text = fs::read_to_string(completed_ranges_path(job)).ok()?;
-    let value = serde_json::from_str::<serde_json::Value>(&text).ok()?;
     let mut saved = job.clone();
+    let ranges = restored_ranges(&mut saved, &text)?;
+    Some((covered_bytes(&ranges), saved.total))
+}
+
+fn restored_ranges(saved: &mut Job, text: &str) -> Option<Vec<(u64, u64)>> {
+    let value = serde_json::from_str::<serde_json::Value>(text).ok()?;
     if saved.total == 0 {
         saved.total = value.get("total")?.as_u64()?;
     }
@@ -316,8 +321,84 @@ pub(crate) fn checkpoint_progress(job: &Job) -> Option<(u64, u64)> {
             .unwrap_or("")
             .into();
     }
-    let ranges = completed_ranges_from_checkpoint(&saved, &value)?;
-    Some((covered_bytes(&ranges), saved.total))
+    completed_ranges_from_checkpoint(saved, &value)
+}
+
+/// Only copy validated ranges, never rename, link or delete legacy files.
+/// The normal HTTP probe still checks the current server validators before reuse.
+pub(crate) fn import_legacy_checkpoint(
+    job: &Job,
+    legacy: &Path,
+    progress: (u64, u64),
+) -> Result<(), String> {
+    let checkpoint = legacy.join(crate::range_cache::FILE_NAME);
+    let mut old = job.clone();
+    old.output = legacy.join("payload.downloading");
+    if [&checkpoint, &old.output].iter().any(|path| {
+        !fs::symlink_metadata(path)
+            .is_ok_and(|m| m.is_file() && !crate::output_path::is_link_metadata(&m))
+    }) || fs::symlink_metadata(completed_ranges_path(job)).is_ok()
+    {
+        return Ok(());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{
+            FILE_FLAG_OPEN_REPARSE_POINT, FILE_SHARE_READ,
+        };
+        options
+            .share_mode(FILE_SHARE_READ)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT);
+    }
+    let Ok(mut source) = options.open(&old.output) else {
+        return Ok(());
+    };
+    let Ok(text) = fs::read_to_string(checkpoint) else {
+        return Ok(());
+    };
+    let Some(ranges) = restored_ranges(&mut old, &text) else {
+        return Ok(());
+    };
+    if progress != (covered_bytes(&ranges), old.total)
+        || ranges.is_empty()
+        || progress.0 >= old.total
+    {
+        return Ok(());
+    }
+    let error = |e: std::io::Error| format!("读取旧版断点失败，原缓存已保留：{e}");
+    let mut output = File::create_new(&job.output).map_err(error)?;
+    mark_file_sparse(&output);
+    let result = (|| {
+        for (start, end) in ranges {
+            source.seek(SeekFrom::Start(start)).map_err(error)?;
+            output.seek(SeekFrom::Start(start)).map_err(error)?;
+            let mut left = end - start + 1;
+            while left > 0 {
+                check_job_control(job).map_err(|e| e.to_string())?;
+                let mut chunk = Read::by_ref(&mut source).take(left.min(8 * 1024 * 1024));
+                let n = std::io::copy(&mut chunk, &mut output).map_err(error)?;
+                if n == 0 {
+                    return Err("旧版断点文件不完整".into());
+                }
+                left -= n;
+            }
+        }
+        output.sync_data().map_err(error)?;
+        crate::atomic_replace::write_staged(
+            &completed_ranges_path(job),
+            text.as_bytes(),
+            OpenOptions::new().create_new(true),
+        )
+        .map_err(error)
+    })();
+    drop(output);
+    if result.is_err() {
+        let _ = fs::remove_file(&job.output);
+    }
+    result
 }
 
 pub(super) fn completed_ranges_from_checkpoint(

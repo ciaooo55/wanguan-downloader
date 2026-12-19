@@ -81,6 +81,9 @@ FunctionEnd
 Function ShowDirectory
   ${If} $Previous != ""
     ${NSD_SetText} $mui.DirectoryPage.Text "已检测到 Wanguan Downloader。将更新此目录中的程序文件，保留任务、设置和下载文件。无需先卸载。"
+    ${If} $PreviousVersion == "1.0.0"
+      ${NSD_SetText} $mui.DirectoryPage.Text "将保留任务、设置和下载文件。早期 1.0.0 的缓存位置已更改，无法核实的断点将重新下载，旧缓存保留。如需保留全部进度，请先完成下载再升级。"
+    ${EndIf}
     EnableWindow $mui.DirectoryPage.Directory 0
     EnableWindow $mui.DirectoryPage.BrowseButton 0
   ${EndIf}
@@ -357,6 +360,11 @@ Section "Uninstall"
     Abort
   !insertmacro CheckFolders
   !insertmacro Payload CheckFile
+  ; 清缓存和注销系统登记都依赖引擎，任何清理前先检查修复条件。
+  ${IfNot} ${FileExists} "${Engine}"
+    MessageBox MB_ICONSTOP "缺少 WanguanEngine.exe，无法安全移除系统登记。请将同版本或更新版本安装到原目录修复，再重新卸载。任务和设置已保留。" /SD IDOK
+    Abort
+  ${EndIf}
   ; 锁检查会独占打开安装目录中的 EXE，助手必须从临时目录运行。
   InitPluginsDir
   File /oname=$PLUGINSDIR\WanguanPreflight.exe "${HELPER}"
@@ -379,16 +387,17 @@ Section "Uninstall"
     !insertmacro ProfileFiles CheckRemovalPath
     ; 没有任务库时也可能存在更新缓存。
     ClearErrors
-    ExecWait '"${Engine}" --cleanup-uninstall-cache' $0
-    ${If} ${Errors}
-    ${OrIf} $0 != 0
-      MessageBox MB_ICONSTOP "未能完整清理缓存，已停止卸载并保留任务库。请检查文件占用和数据目录设置，或取消勾选清除本机数据后重试。" /SD IDOK
+    ExecWait '"${Engine}" --check-uninstall-cache' $0
+    IfErrors engineFailed
+    ${If} $0 != 0
+      MessageBox MB_ICONSTOP "缓存预检未通过，尚未删除下载进度。请检查文件占用、只读属性和数据目录设置，或取消勾选清除本机数据后重试。" /SD IDOK
       Abort
     ${EndIf}
   ${EndIf}
+  ReadRegStr $3 HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Wanguan"
   ClearErrors
   ExecWait '"${Engine}" --unregister-startup' $0
-  IfErrors unregisterFailed
+  IfErrors engineFailed
   StrCmp $0 0 +2
     Goto unregisterFailed
   ExecWait '"${Engine}" --unregister-native-host' $0
@@ -396,8 +405,25 @@ Section "Uninstall"
   StrCmp $0 0 unregistered
 unregisterFailed:
   MessageBox MB_ICONSTOP "未能移除启动项或浏览器登记，已停止卸载。请检查程序文件和权限，必要时重新安装后再卸载。" /SD IDOK
+restoreStartup:
+  ${If} $3 == '"${Engine}"'
+    WriteRegStr HKCU "Software\Microsoft\Windows\CurrentVersion\Run" "Wanguan" $3
+  ${EndIf}
+  Abort
+engineFailed:
+  MessageBox MB_ICONSTOP "无法启动 WanguanEngine.exe，已停止卸载。请检查程序权限，或将同版本或更新版本安装到原目录修复后再卸载。" /SD IDOK
   Abort
 unregistered:
+  ${If} $RemoveProfile == ${BST_CHECKED}
+    ClearErrors
+    ExecWait '"${Engine}" --cleanup-uninstall-cache' $0
+    ${If} ${Errors}
+    ${OrIf} $0 != 0
+      ExecWait '"${Engine}" --register-native-host' $0
+      MessageBox MB_ICONSTOP "缓存清理中断，任务库已保留，但部分缓存可能已删除。请关闭占用文件的程序后重试。若浏览器无法连接，请重新安装修复。" /SD IDOK
+      Goto restoreStartup
+    ${EndIf}
+  ${EndIf}
   ClearErrors
   !insertmacro UiStateFiles RemovePath
   ${If} $RemoveProfile == ${BST_CHECKED}

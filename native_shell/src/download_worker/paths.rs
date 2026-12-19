@@ -4,6 +4,8 @@ use super::TaskSpec;
 use std::fs;
 use std::path::{Path, PathBuf};
 
+pub(super) const TASK_CACHE_DIR: &str = ".wanguan-tasks";
+
 #[derive(Debug, Clone)]
 pub struct TaskPaths {
     pub output: PathBuf,
@@ -101,7 +103,25 @@ impl TaskPaths {
         } else {
             PathBuf::from(&spec.work_dir)
         };
-        Ok(work_root.join(".hls-tasks").join(task_id))
+        Ok(work_root.join(TASK_CACHE_DIR).join(task_id))
+    }
+
+    // 早期 1.0.0 使用的缓存可能与别的软件共用，只允许读取当前任务的断点。
+    pub(super) fn legacy_checkpoint_dir(&self) -> Option<PathBuf> {
+        let dir = self.task_dir();
+        let root = dir.parent()?.parent()?;
+        let legacy = root.join(".hls-tasks").join(dir.file_name()?);
+        if !legacy.is_absolute()
+            || super::reject_path_escape(&legacy.to_string_lossy()).is_err()
+            || super::validate_owned_task_directory(&dir).is_err()
+            || legacy.ancestors().any(|path| {
+                !fs::symlink_metadata(path)
+                    .is_ok_and(|meta| meta.is_dir() && !super::is_link_metadata(&meta))
+            })
+        {
+            return None;
+        }
+        Some(legacy)
     }
 
     pub fn prepare(&self) -> Result<(), String> {
@@ -151,5 +171,47 @@ impl TaskPaths {
 
     pub fn publish_with(&self, policy: &str, keep_temp: bool) -> Result<PathBuf, String> {
         crate::output_path::publish_file(&self.output, &self.final_output, policy, keep_temp)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn legacy_checkpoint_must_match_resource_validator_and_persisted_progress() {
+        let root = tempfile::tempdir().unwrap();
+        let spec = TaskSpec {
+            download_dir: root.path().to_string_lossy().into_owned(),
+            url: "https://example.test/file.zip".into(),
+            filename: "file.zip".into(),
+            etag: "\"v1\"".into(),
+            ..Default::default()
+        };
+        let (mut job, paths) = crate::download_worker::build_job("task-1", &spec).unwrap();
+        let legacy = root.path().join(".hls-tasks/task-1");
+        fs::create_dir_all(&legacy).unwrap();
+        let legacy = paths.legacy_checkpoint_dir().unwrap();
+        let source = legacy.join("payload.downloading");
+        fs::write(&source, b"abcXef").unwrap();
+        let checkpoint = serde_json::json!({
+            "version": 2, "resource_key": job.resource_key, "etag": spec.etag,
+            "total": 6, "ranges": [[0,2],[4,5]]
+        });
+        fs::write(
+            legacy.join(crate::range_cache::FILE_NAME),
+            checkpoint.to_string(),
+        )
+        .unwrap();
+        use crate::http_engine::{checkpoint_progress, import_legacy_checkpoint};
+        job.etag = "\"v2\"".into();
+        import_legacy_checkpoint(&job, &legacy, (5, 6)).unwrap();
+        job.etag = spec.etag.clone();
+        import_legacy_checkpoint(&job, &legacy, (4, 6)).unwrap();
+        assert!(!paths.output.exists());
+        import_legacy_checkpoint(&job, &legacy, (5, 6)).unwrap();
+        assert_eq!(checkpoint_progress(&job), Some((5, 6)));
+        assert_eq!(fs::read(&paths.output).unwrap(), b"abc\0ef");
+        assert_eq!(fs::read(&source).unwrap(), b"abcXef");
     }
 }

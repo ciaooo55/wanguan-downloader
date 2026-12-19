@@ -258,7 +258,7 @@ fn check_updates_menu_sends_once_and_reopens_pending_check() {
     tools.show("updates");
     assert!(tools.pending.borrow().is_empty());
     tools.show_and_check_updates();
-    assert_eq!(tools.update_request.get(), Some(1));
+    assert_eq!(tools.update_request.get(), Some((1, UpdateStep::Check)));
     assert!(tools.busy.get());
     tools.close();
     tools.show_and_check_updates();
@@ -276,6 +276,47 @@ fn check_updates_menu_sends_once_and_reopens_pending_check() {
     assert!(!tools.busy.get());
     assert!(tools.current_content().contains("11.0.5"));
     tools.close();
+}
+
+#[test]
+fn failed_recheck_invalidates_the_previous_offer_and_does_not_imply_installation() {
+    let tools = tools();
+    tools.event(&EventEnvelope {
+        sequence: 1,
+        event: CoreEvent::UpdateAvailable {
+            current: "1.0.0".into(),
+            latest: "1.0.1".into(),
+            notes: String::new(),
+            release_url: "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v1.0.1"
+                .into(),
+            installer_name: "Wanguan-1.0.1-Windows-x64.exe".into(),
+            installer_size: 1024,
+            sha256_verified: true,
+        },
+    });
+    tools.action("check_update");
+    assert!(!tools.can_open_release.get());
+    tools.action("handoffs");
+    tools.response(&CorePipeResponse::Error {
+        request_id: Some(2),
+        code: "failed".into(),
+        message: "交接状态不可用".into(),
+    });
+    assert!(tools.busy.get());
+    tools.response(&CorePipeResponse::Error {
+        request_id: Some(1),
+        code: "ui_connection".into(),
+        message: "连接中断".into(),
+    });
+    assert!(!tools.busy.get());
+    assert!(!tools.can_download.get());
+    assert!(!tools.can_install.get());
+    assert_eq!(
+        tools.release_url.borrow().as_deref(),
+        Some(DEFAULT_GITHUB_RELEASES_URL)
+    );
+    assert!(tools.update.borrow().contains("检查更新失败"));
+    assert!(!tools.update.borrow().contains("安装包"));
 }
 
 #[test]
@@ -326,10 +367,12 @@ fn browser_actions_open_public_pages_without_local_extension_files() {
     .unwrap();
     tools.action("chromium");
     tools.action("firefox");
+    tools.action("firefox_guide");
     assert_eq!(
         recorded.opened_targets.borrow().as_slice(),
         [
             "https://github.com/ciaooo55/wanguan-downloader/releases/latest",
+            "https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/",
             "https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox",
         ]
     );
@@ -500,7 +543,7 @@ fn signed_build_preserves_download_install_flow_and_recovers_on_winverifytrust_e
     assert!(!tools.can_download.get());
     assert!(!tools.can_install.get());
     assert!(tools.can_open_release.get());
-    assert!(tools.update.borrow().contains("自动升级未完成"));
+    assert!(tools.update.borrow().contains("安装包下载或校验失败"));
     assert!(tools.update.borrow().contains(release_url));
 
     // User can immediately open the retained GitHub Release page to upgrade manually.

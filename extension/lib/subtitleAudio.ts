@@ -18,7 +18,7 @@ export async function captureSubtitleAudio(stream: MediaStream, audible: boolean
     if (!context.audioWorklet) throw new Error('当前页面无法处理音频，请使用 HTTPS 页面或 Chrome / Edge 标签页采集')
     await waitForSubtitleAudio(context.audioWorklet.addModule(browser.runtime.getURL('/subtitle-pcm.js')))
     const source = context.createMediaStreamSource(stream)
-    const worklet = new AudioWorkletNode(context, 'hls-subtitle-pcm')
+    const worklet = new AudioWorkletNode(context, 'wanguan-subtitle-pcm')
     source.connect(worklet)
     // tabCapture 会切断标签页本来的播放输出，必须重新接到扬声器。
     if (audible) source.connect(context.destination)

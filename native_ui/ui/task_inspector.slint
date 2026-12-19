@@ -1,4 +1,4 @@
-import { Tokens, HotScrollView, SegmentBlock, SegmentMapBar, AppButton } from "theme.slint";
+import { Tokens, HotScrollView, SegmentBlock, SegmentMapBar, AppButton, ProgressTrack } from "theme.slint";
 import { WorkbenchIcon, FileTile, StatusBadge, SpeedHistory } from "workbench_components.slint";
 
 export component TaskInspector inherits Rectangle {
@@ -19,11 +19,22 @@ export component TaskInspector inherits Rectangle {
     in property <bool> progress-known;
     in property <[SegmentBlock]> segments;
     in property <[float]> speed-history;
+    in property <bool> shown: true;
+    in property <bool> docked: true;
+    in property <bool> can-quick-action: false;
     in property <bool> can-open-folder;
     // 失败/取消的任务用红色诊断条，其余（重试中、限流等）用琥珀色。
     private property <bool> diagnostic-fail: root.status-code == "failed" || root.status-code == "canceled";
     private property <bool> has-telemetry: root.mirrors != "" || root.checksum != "";
     private property <bool> is-processing: root.status-code == "merging" || root.status-code == "checking" || root.status-code == "processing" || root.status-code == "remuxing" || root.status-code == "finalizing";
+    private property <string> quick-action: root.status-code == "downloading" || root.status-code == "running" ? "task:pause"
+        : root.status-code == "paused" ? "task:resume"
+        : root.diagnostic-fail ? "task:retry"
+        : root.status-code == "queued" ? "task:start"
+        : "";
+    private property <string> quick-icon: root.quick-action == "task:pause" ? "pause" : root.quick-action == "task:retry" ? "retry" : "play";
+    private property <string> quick-label: root.quick-action == "task:pause" ? "暂停任务" : root.quick-action == "task:retry" ? "重试任务" : root.quick-action == "task:resume" ? "继续任务" : "开始任务";
+    callback run-task(string);
     callback open-folder();
     callback open-details();
     callback collapse();
@@ -31,22 +42,20 @@ export component TaskInspector inherits Rectangle {
     private property <color> tint: root.diagnostic-fail ? Tokens.fail : root.status-code == "paused" || root.is-processing ? Tokens.warn
         : root.progress >= 1 ? Tokens.done : Tokens.accent;
 
-    // 打开抽屉时淡入（reduce-motion 时直接出现）。
-    private property <bool> entered: false;
-    init => { if Tokens.reduce-motion { self.entered = true; } else { reveal.running = true; } }
-    reveal := Timer { interval: 16ms; running: false; triggered => { root.entered = true; self.running = false; } }
-    opacity: root.entered ? 1 : 0;
+    // 常驻抽屉：打开时淡入滑入，关闭时淡出滑出（reduce-motion 时立即切换）。
+    opacity: root.shown ? 1 : 0;
+    visible: self.opacity > 0;
     animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     border-radius: Tokens.panel-radius;
     background: Tokens.surface;
     border-width: 1px;
     border-color: Tokens.line;
-    drop-shadow-offset-y: 0px;
-    drop-shadow-blur: 0px;
-    drop-shadow-color: Tokens.shadow;
+    drop-shadow-offset-y: root.docked ? 0px : 8px;
+    drop-shadow-blur: root.docked ? 0px : 24px;
+    drop-shadow-color: Tokens.menu-shadow;
     clip: true;
 
-    TouchArea {}
+    TouchArea { enabled: root.shown; }
     VerticalLayout {
         spacing: 0px;
         // 抽屉顶部栏
@@ -57,6 +66,10 @@ export component TaskInspector inherits Rectangle {
                 padding-left: 14px; padding-right: 8px; spacing: 8px;
                 WorkbenchIcon { name: "panel-right"; ink: Tokens.accent; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
                 Text { text: "任务检视"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                if root.title-text != "" && root.can-quick-action && root.quick-action != "": AppButton { subtle: true;
+                    label: root.quick-label; icon: root.quick-icon; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                    clicked => { root.run-task(root.quick-action); }
+                }
                 if root.title-text != "" && root.can-open-folder: AppButton { subtle: true;
                     label: "打开位置"; icon: "folder"; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
                     clicked => { root.open-folder(); }
@@ -116,16 +129,12 @@ export component TaskInspector inherits Rectangle {
                                 Text { text: root.transfer; color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap; }
                             }
                         }
-                        if root.progress-known: Rectangle {
-                            height: 6px; border-radius: self.height / 2; background: Tokens.surface-3; clip: true;
-                            Rectangle {
-                                x: 0px; height: parent.height;
-                                width: parent.width * Math.clamp(root.progress, 0, 1);
-                                animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
-                                border-radius: self.height / 2;
-                                background: root.tint;
-                                animate background { duration: Tokens.motion; }
-                            }
+                        if root.progress-known || root.is-processing || root.status-code == "downloading": ProgressTrack {
+                            progress: root.status-code == "completed" ? 1 : root.progress;
+                            determinate: root.progress-known && !root.is-processing;
+                            paused: root.status-code == "paused";
+                            failed: root.diagnostic-fail;
+                            tone: root.tint;
                         }
                         if root.speed-history.length > 0: SpeedHistory {
                             samples: root.speed-history; height: 48px;

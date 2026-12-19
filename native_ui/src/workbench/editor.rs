@@ -373,6 +373,19 @@ impl Workbench {
                                 editor.set_result(warning.into());
                                 return;
                             }
+                            let has_private_data = !spec.body_path.is_empty()
+                                || spec.headers.keys().any(|name| {
+                                    wanguan_client::request_validation::sensitive_header_name(name)
+                                });
+                            if has_private_data
+                                && expansion.urls[1..]
+                                    .iter()
+                                    .any(|url| !same_http_origin(&expansion.urls[0], url))
+                            {
+                                editor.set_result_tone("warning".into());
+                                editor.set_result("含凭据或请求正文的任务请按同一协议、主机和端口分批添加，本次未创建任务。".into());
+                                return;
+                            }
                             submission.batch = Some(SubmittedBatch {
                                 raw_url,
                                 urls: expansion.urls.clone(),
@@ -492,12 +505,8 @@ pub(super) fn editor_spec(
             advanced: false,
         });
     }
-    // Only explicit stream choices are forwarded. Core classifies every other URL
-    // independently (signed URLs, live, FTP, SFTP); a batch must not inherit a guess.
-    let kind = match editor_kind(editor.get_kind().as_str()) {
-        Some(kind @ (ResourceKind::Hls | ResourceKind::Dash | ResourceKind::Live)) => kind,
-        _ => ResourceKind::File,
-    };
+    let kind = editor_kind(editor.get_kind().as_str());
+    let force_file = editor.get_manual_kind() && kind == Some(ResourceKind::File);
     let mut headers = std::collections::BTreeMap::new();
     for line in editor
         .get_headers()
@@ -526,7 +535,8 @@ pub(super) fn editor_spec(
         .filter(|value| value.kind != "handoff");
     let mut spec = TaskSpec {
         url,
-        resource_kind: kind,
+        resource_kind: kind.unwrap_or(ResourceKind::File),
+        force_file,
         filename: editor.get_filename().trim().into(),
         download_dir: editor.get_download_dir().trim().into(),
         request_method: editor.get_method().into(),

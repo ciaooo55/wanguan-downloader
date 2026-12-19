@@ -212,7 +212,7 @@ def _media_inventory(driver) -> list[dict[str, Any]]:
 
 def _caption_state(driver) -> dict[str, Any]:
     return driver.execute_script("""
-      const hosts=[...document.querySelectorAll('[data-hls-subtitle]')];
+      const hosts=[...document.querySelectorAll('[data-wanguan-subtitle]')];
       const visible=element=>{
         if(!element) return false;
         const rect=element.getBoundingClientRect();
@@ -253,7 +253,7 @@ def _page_diagnostics(driver, args) -> dict[str, Any]:
             iconRect:iconRect?{x:iconRect.x,y:iconRect.y,width:iconRect.width,height:iconRect.height}:null,
             visible:rect.width>0&&rect.height>0,outerHTML:button.outerHTML};
         }),
-        overlay:[...document.querySelectorAll('[data-hls-subtitle]')].map(host=>{
+        overlay:[...document.querySelectorAll('[data-wanguan-subtitle]')].map(host=>{
           const measure=element=>{if(!element)return null;const r=element.getBoundingClientRect(),s=getComputedStyle(element);
             return {rect:{x:r.x,y:r.y,width:r.width,height:r.height},display:s.display,visibility:s.visibility,opacity:s.opacity};};
           const root=host.shadowRoot,hostStyle=getComputedStyle(host);
@@ -411,11 +411,11 @@ def run(args, api_key: str) -> dict[str, Any]:
                   const m=[...document.querySelectorAll('audio,video')].find(v=>v.currentSrc||v.src);
                   if(!m) return null;
                   const r=m.getBoundingClientRect();
-                  const host=[...document.querySelectorAll('[data-hls-subtitle]')].find(h=>{
+                  const host=[...document.querySelectorAll('[data-wanguan-subtitle]')].find(h=>{
                     const b=h.getBoundingClientRect();
                     return Math.abs(b.left-r.left)<2&&Math.abs(b.top-r.top)<2&&Math.abs(b.width-r.width)<2;
                   });
-                  return host?.dataset.hlsSubtitle||null;
+                  return host?.dataset.wanguanSubtitle||null;
                 """)
                 if page_media_id:
                     result["page_media_id"] = page_media_id
@@ -466,7 +466,7 @@ def run(args, api_key: str) -> dict[str, Any]:
             start_response = _require_ok(_message(driver, {"type": "subtitle-start", "frameId": selected_player["frameId"], "mediaId": selected_player["mediaId"]}), "start live subtitles")
             result["start_response"] = start_response
             driver.switch_to.window(page_handle)
-            _wait(lambda: bool(driver.execute_script("return document.querySelector('[data-hls-subtitle]')?.shadowRoot")),
+            _wait(lambda: bool(driver.execute_script("return document.querySelector('[data-wanguan-subtitle]')?.shadowRoot")),
                   "production subtitle overlay did not attach to the webpage player")
             driver.execute_script("""
               const m=[...document.querySelectorAll('audio,video')].find(v=>v.currentSrc||v.src);

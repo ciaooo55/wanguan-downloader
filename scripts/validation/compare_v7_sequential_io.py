@@ -91,7 +91,7 @@ def transfer(engine, root, method, block_size, header_bytes=0):
             full = [r for r in requests if r['range'] is None]
             assert len(full) == 1 and full[0]['sent'] == SIZE, requests
             assert len(requests) == (1 if method == 'POST' else 2), requests
-            wait(lambda: not (root/'downloads/.hls-tasks'/tid).exists())
+            wait(lambda: not (root/'downloads/.wanguan-tasks'/tid).exists())
             core.command({'kind': 'task_action', 'task_id': tid, 'action': 'delete_files'})
             assert not output.exists()
             return {'elapsed_seconds': elapsed, 'cpu_seconds': cpu, 'header_padding_bytes': header_bytes,

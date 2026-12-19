@@ -19,7 +19,7 @@ The Rust + Slint presenter is the main workbench. Rust Core is the only task, tr
 
 ## Visual system
 
-The native Slint UI uses Cupertino controls and shared application tokens for the workbench, confirmation, progress, completion and auxiliary windows. The icon defines the shared ivory (#F6F0E6) and charcoal (#343A42) accents. Light and dark surfaces have separate contrast targets. Status colors keep their meaning.
+The native Slint UI uses Cupertino controls and shared application tokens for the workbench, confirmation, progress, completion and auxiliary windows. The palette follows a Claude-like warm system: paper surfaces (#FAF9F5 light, warm charcoal #262624 dark), near-black warm ink, and a single terracotta brand accent (#BF5636 fill, #D97757 on dark) shared with the icon (ivory dog on a terracotta tile). Sidebar selection is a neutral fill with a terracotta icon; task selection is a faint terracotta tint. Light and dark surfaces have separate contrast targets. Status colors keep their meaning.
 
 - Shared surface, text, status and accent tokens define native light/dark appearance. Accent text and filled buttons use separate tokens; views reference those tokens rather than duplicating palette values.
 - Text and interactive state contrast target WCAG AA. Historical screenshots do not establish contrast or DPI compliance for later source changes.

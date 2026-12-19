@@ -173,7 +173,7 @@ def run(args):
             wait(lambda: poll('cloud')['status']=='stopped', 'cloud finish failed')
             report['checks'].append('real QwenCloud manual append/commit returns original, translation and ready')
             report['checks'].append('real cloud seek reconnect and stopping during uncommitted audio finish cleanly')
-            assert not list(root.rglob('.hls-tasks')), 'prefetch created task cache'
+            assert not list(root.rglob('.wanguan-tasks')), 'prefetch created task cache'
             assert send(ipc, {'type':'snapshot','request_id':3})['tasks'] == [], 'prefetch created download tasks'
             report['checks'].append('no download task or temporary segment directory created')
         report['passed'] = True

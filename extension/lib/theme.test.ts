@@ -102,10 +102,10 @@ describe('token sheets', () => {
     const light = THEME_TOKENS_CSS.match(/\[data-wanguan-theme="light"\]\{[^}]+\}/)![0]
     expect(names(dark)).toEqual(names(light))
     expect(names(dark)).toContain('--primary')
-    expect(dark).toContain('--bg:#191d22')
-    expect(dark).toContain('--surface:#272c33')
-    expect(dark).toContain('--primary:#f6f0e6')
-    expect(light).toContain('--border:#ded6ca')
+    expect(dark).toContain('--bg:#262624')
+    expect(dark).toContain('--surface:#30302e')
+    expect(dark).toContain('--primary:#e08a6b')
+    expect(light).toContain('--border:#e6e4dc')
   })
 
   it('keeps base primitives free of hard-coded palette colors', () => {

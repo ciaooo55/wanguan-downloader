@@ -323,7 +323,7 @@ mod tests {
     #[test]
     fn startup_quotes_the_exact_windows_path() {
         use std::os::windows::ffi::OsStringExt;
-        let mut units: Vec<_> = r"C:\Program Files\HLS\".encode_utf16().collect();
+        let mut units: Vec<_> = r"C:\Program Files\Wanguan\".encode_utf16().collect();
         units.push(0xd800);
         units.extend(".exe".encode_utf16());
         let path = std::ffi::OsString::from_wide(&units);
@@ -350,9 +350,9 @@ mod tests {
         ));
         assert_eq!(
             super::install_root_for_engine(std::path::Path::new(
-                r"D:\Apps\HLS\app\resources\WanguanEngine.exe"
+                r"D:\Apps\Wanguan\app\resources\WanguanEngine.exe"
             )),
-            Some(std::path::PathBuf::from(r"D:\Apps\HLS"))
+            Some(std::path::PathBuf::from(r"D:\Apps\Wanguan"))
         );
     }
 

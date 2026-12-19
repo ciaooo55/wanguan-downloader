@@ -106,7 +106,7 @@ $report = [ordered]@{
 }
 $reportPath = Resolve-RepositoryPath '' "artifacts\v7-productization\release-evidence\$GateId.json"
 $hasher = [Security.Cryptography.SHA256]::Create()
-try { $lockName = 'Local\HlsReleaseEvidence-' + [BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($repo.ToUpperInvariant()))).Replace('-', '') }
+try { $lockName = 'Local\WanguanReleaseEvidence-' + [BitConverter]::ToString($hasher.ComputeHash([Text.Encoding]::UTF8.GetBytes($repo.ToUpperInvariant()))).Replace('-', '') }
 finally { $hasher.Dispose() }
 $lock = [Threading.Mutex]::new($false, $lockName)
 $held = $false

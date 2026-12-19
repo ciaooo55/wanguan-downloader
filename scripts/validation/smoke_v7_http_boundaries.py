@@ -38,7 +38,7 @@ def run(args):
                     return
                 if route=='/redirect':
                     self.send_response(302);self.send_header('Location','/media?signature=qa');self.end_headers();return
-                if route=='/media' and ('hlsqa=1' not in self.headers.get('Cookie','') or not self.headers.get('Referer','').endswith('/page')):
+                if route=='/media' and ('wanguanqa=1' not in self.headers.get('Cookie','') or not self.headers.get('Referer','').endswith('/page')):
                     self.send_error(403);return
                 if route=='/post' and (self.command!='POST' or self.rfile.read(int(self.headers.get('Content-Length','0')))!=b'fixture=ok'):
                     self.send_error(400);return
@@ -86,7 +86,7 @@ def run(args):
                     path=Path(task['output_path'])
                     assert task['status']=='completed' and path.is_file(),task
                     assert path.stat().st_size==len(payload) and hashlib.sha256(path.read_bytes()).digest()==hashlib.sha256(payload).digest()
-                task=download('/redirect',headers={'Cookie':'hlsqa=1','Referer':f'http://127.0.0.1:{server.server_port}/page'})
+                task=download('/redirect',headers={'Cookie':'wanguanqa=1','Referer':f'http://127.0.0.1:{server.server_port}/page'})
                 correct(task);record('signed-redirect-cookie-referer-complete-sha256')
                 body=root/'post-body';body.write_bytes(b'fixture=ok')
                 correct(download('/post',request_method='POST',body_path=str(body)))
@@ -115,7 +115,7 @@ def run(args):
                 task=download('/login',filename='login-response.mp4')
                 assert task['status']=='failed' and 'HTML' in task.get('error_message',''), task
                 if task.get('output_path') and Path(task['output_path']).is_file():
-                    assert Path(task['output_path']).resolve() == (root/'downloads'/'.hls-tasks'/task['task_id']/'payload.downloading').resolve(),task
+                    assert Path(task['output_path']).resolve() == (root/'downloads'/'.wanguan-tasks'/task['task_id']/'payload.downloading').resolve(),task
                 assert published_files()==before_login,task
                 record('login-html-never-published-as-video')
                 task=download('/login',filename='opaque-download',mime_type='video/mp4')

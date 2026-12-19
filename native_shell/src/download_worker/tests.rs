@@ -928,7 +928,7 @@ fn spec() -> TaskSpec {
         title: "File".into(),
         filename: "../bad:name?.bin".into(),
         // 必须隔离到本进程专属子目录：`build_job()` 会调用 `prepare()` 真实落盘，
-        // 直接指向 `%TEMP%` 会在共享临时目录根部留下 `.hls-tasks` 残留，
+        // 直接指向 `%TEMP%` 会在共享临时目录根部留下 `.wanguan-tasks` 残留，
         // 且多个测试进程/真实实例之间会互相撞同一个固定路径。
         download_dir: std::env::temp_dir()
             .join(format!("hls-v7-spec-{}", std::process::id()))
@@ -1636,7 +1636,7 @@ fn proxy_route_identity_preserves_global_and_site_modes() {
 #[test]
 fn advanced_defaults_are_applied_and_host_scope_is_enforced() {
     // 隔离的临时工作目录：本用例会真正派发 CreateTask，若用硬编码绝对路径
-    // （原为 D:\HLS\Cache）就会在本机写出版本库之外的目录，轮转测试时污染磁盘。
+    // （原为 D:\Wanguan\Cache）就会在本机写出版本库之外的目录，轮转测试时污染磁盘。
     let root =
         std::env::temp_dir().join(format!("hls-v7-advanced-defaults-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
@@ -1768,7 +1768,7 @@ fn new_task_paths_use_the_version_neutral_work_directory() {
     let paths = TaskPaths::for_task("new-task", &task).unwrap();
     assert!(paths
         .task_dir()
-        .ends_with(Path::new(".hls-tasks").join("new-task")));
+        .ends_with(Path::new(".wanguan-tasks").join("new-task")));
     let _ = fs::remove_dir_all(root);
 }
 
@@ -1782,7 +1782,7 @@ fn get_job_without_size_is_not_forced_sequential() {
     spec.request_method = "POST".into();
     let (post_job, post_paths) = build_job("task-post", &spec).unwrap();
     assert!(post_job.sequential);
-    // 连同隔离根一起删除，避免只删 `.hls-tasks/<task>` 而把空父目录留在 %TEMP%。
+    // 连同隔离根一起删除，避免只删 `.wanguan-tasks/<task>` 而把空父目录留在 %TEMP%。
     let _ = fs::remove_dir_all(spec.download_dir);
     let _ = fs::remove_dir_all(paths.task_dir());
     let _ = fs::remove_dir_all(post_paths.task_dir());
@@ -2755,6 +2755,10 @@ fn spec_from_url_recognizes_manifest_files() {
     let url = template.url.clone();
     let manual = spec_from_url(&template, &url, "master.m3u8", false, &dirs, None);
     assert_eq!(manual.resource_kind, crate::ResourceKind::Hls);
+    template.force_file = true;
+    template.mime_type = "application/vnd.apple.mpegurl".into();
+    let raw = spec_from_url(&template, &url, "master.m3u8", false, &dirs, None);
+    assert_eq!(raw.resource_kind, crate::ResourceKind::File);
 }
 
 #[test]
@@ -3908,6 +3912,121 @@ fn coordinator_accept_handoff_creates_task_and_rejects_escaped_dir() {
 }
 
 #[test]
+fn changed_download_constraints_do_not_resume_an_older_task() {
+    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
+    coordinator
+        .set_setting("legal_terms_accepted", serde_json::json!(true))
+        .unwrap();
+    let original = TaskSpec {
+        url: "http://127.0.0.1:1/same.bin".into(),
+        filename: "same.bin".into(),
+        start_paused: true,
+        ..Default::default()
+    };
+    coordinator
+        .dispatch(CoreCommand::CreateTask {
+            spec: original.clone(),
+        })
+        .unwrap();
+    let mut incoming = original;
+    incoming.start_paused = false;
+    for spec in [
+        TaskSpec {
+            checksum: Some(format!("sha256:{}", "0".repeat(64))),
+            ..incoming.clone()
+        },
+        TaskSpec {
+            scheduled_start_at: "2099-01-01T01:00:00+08:00".into(),
+            ..incoming.clone()
+        },
+        TaskSpec {
+            speed_limit_kib: 10,
+            ..incoming.clone()
+        },
+    ] {
+        let events = coordinator
+            .dispatch(CoreCommand::CreateTask { spec })
+            .unwrap();
+        assert!(events.iter().any(|event| matches!(&event.event,
+            CoreEvent::DuplicateOffered { action, .. } if action == "save_as"
+        )));
+    }
+    let guard = coordinator.lock().unwrap();
+    assert_eq!(guard.tasks().len(), 1);
+    assert_eq!(guard.snapshot("task-1").unwrap().status, "paused");
+}
+
+#[test]
+fn explicit_manual_copy_is_protected_even_when_global_overwrite_is_enabled() {
+    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
+    coordinator
+        .set_settings(BTreeMap::from([
+            ("legal_terms_accepted".into(), serde_json::json!(true)),
+            ("allow_duplicate".into(), serde_json::json!(true)),
+            (
+                "existing_file_policy".into(),
+                serde_json::json!("overwrite"),
+            ),
+        ]))
+        .unwrap();
+    for explicit in [false, true] {
+        let events = coordinator
+            .dispatch(CoreCommand::CreateTask {
+                spec: TaskSpec {
+                    url: "https://cdn.test/same.bin".into(),
+                    filename: "same.bin".into(),
+                    start_paused: true,
+                    allow_duplicate: explicit,
+                    ..Default::default()
+                },
+            })
+            .unwrap();
+        let CoreEvent::TaskCreated { snapshot } = &events[0].event else {
+            panic!("missing copy")
+        };
+        let core = coordinator.lock().unwrap();
+        let stored = core.task_spec(&snapshot.task_id).unwrap();
+        assert_eq!(stored.preserve_existing_output, explicit);
+    }
+}
+
+#[test]
+fn different_target_never_starts_an_old_download_and_exact_copy_wins() {
+    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
+    let original = TaskSpec {
+        url: "https://cdn.test/file.bin".into(),
+        download_dir: "A".into(),
+        filename: "old.bin".into(),
+        start_paused: true,
+        ..Default::default()
+    };
+    coordinator.dispatch_created(original.clone()).unwrap();
+    for (dir, name) in [("B", "old.bin"), ("A", "new.bin")] {
+        let mut changed = TaskSpec {
+            download_dir: dir.into(),
+            filename: name.into(),
+            start_paused: false,
+            ..original.clone()
+        };
+        let events = coordinator.dispatch_created(changed.clone()).unwrap();
+        assert!(events.iter().any(|e| matches!(&e.event,
+            CoreEvent::DuplicateOffered { action, .. } if action == "save_as"
+        )));
+        changed.allow_duplicate = true;
+        changed.start_paused = true;
+        coordinator.dispatch_created(changed.clone()).unwrap();
+        changed.allow_duplicate = false;
+        let existing = coordinator.dispatch_created(changed).unwrap();
+        assert!(existing.iter().any(|e| matches!(&e.event,
+            CoreEvent::DuplicateOffered { task_id, action, .. } if task_id != "task-1" && action == "none"
+        )));
+    }
+    let tasks = coordinator.tasks().unwrap();
+    assert_eq!(tasks.len(), 3);
+    assert!(tasks.iter().all(|task| task.status == "paused"));
+}
+
+#[test]
 fn only_explicit_desktop_copy_bypasses_handoff_deduplication() {
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     coordinator
@@ -4039,6 +4158,31 @@ fn coordinator_accept_handoff_carries_local_source_into_task_spec() {
         coordinator.lock().unwrap().task_spec(&task_id),
         Some(&before)
     );
+    let receipt = || {
+        coordinator
+            .dispatch(CoreCommand::GetTask {
+                task_id: task_id.clone(),
+            })
+            .unwrap()
+            .into_iter()
+            .find_map(|event| match event.event {
+                CoreEvent::TaskUpdated { snapshot } => Some(snapshot),
+                _ => None,
+            })
+            .unwrap()
+    };
+    let completed = receipt();
+    assert!(completed.local_copy_verified);
+    let output = Path::new(&completed.output_path);
+    fs::write(output, b"edited").unwrap();
+    let edited = receipt();
+    assert!(!edited.output_missing && !edited.local_copy_verified);
+    fs::rename(output, root.join("moved.bin")).unwrap();
+    let moved = receipt();
+    assert!(moved.output_missing && !moved.local_copy_verified);
+    fs::write(output, contents).unwrap();
+    let replaced = receipt();
+    assert!(replaced.output_missing && !replaced.local_copy_verified);
     assert!(source.is_file());
     let _ = fs::remove_dir_all(root);
 }
@@ -6685,7 +6829,7 @@ fn pause_active_tasks_also_pauses_queued_tasks_before_worker_exit() {
         .iter()
         .all(|task| task.status == "paused"));
     assert!(coordinator.active.lock().unwrap().is_empty());
-    assert!(!root.join(".hls-tasks/task-2").exists());
+    assert!(!root.join(".wanguan-tasks/task-2").exists());
     fs::remove_dir_all(root).unwrap();
 }
 
@@ -6696,13 +6840,24 @@ fn schedule_stop_applies_only_to_running_tasks_and_enabled_scheduled_queues() {
         scheduled_stop_at: "2000-01-01T00:00:00Z".into(),
         ..Default::default()
     };
-    assert!(task_schedule_stop_due(&task, &[]));
+    use crate::core_runtime::PauseReason;
+    assert!(matches!(
+        task_schedule_stop_due(&task, &[]),
+        Some(PauseReason::Schedule)
+    ));
+    task.scheduled_start_at = "00:00".into();
+    task.scheduled_stop_at = "00:00".into();
+    assert!(matches!(
+        task_schedule_stop_due(&task, &[]),
+        Some(PauseReason::Window)
+    ));
+    task.scheduled_start_at.clear();
     task.scheduled_stop_at = "2999-01-01T00:00:00Z".into();
-    assert!(!task_schedule_stop_due(&task, &[]));
+    assert!(task_schedule_stop_due(&task, &[]).is_none());
     // 开始时间限制启动，不应单独中断已运行任务。
     task.scheduled_stop_at.clear();
     task.scheduled_start_at = "2999-01-01T00:00:00Z".into();
-    assert!(!task_schedule_stop_due(&task, &[]));
+    assert!(task_schedule_stop_due(&task, &[]).is_none());
     let mut profile = QueueProfile {
         id: task.queue_id.clone(),
         enabled: true,
@@ -6713,21 +6868,89 @@ fn schedule_stop_applies_only_to_running_tasks_and_enabled_scheduled_queues() {
     };
     for status in ["downloading", "recording", "merging", "checking", "parsing"] {
         task.status = status.into();
-        assert!(task_schedule_stop_due(&task, &[profile.clone()]));
+        assert!(matches!(
+            task_schedule_stop_due(&task, std::slice::from_ref(&profile)),
+            Some(PauseReason::Window)
+        ));
     }
     for status in ["queued", "paused", "canceled", "completed", "failed"] {
         task.status = status.into();
-        assert!(!task_schedule_stop_due(&task, &[profile.clone()]));
+        assert!(task_schedule_stop_due(&task, std::slice::from_ref(&profile)).is_none());
     }
     task.status = "downloading".into();
     profile.enabled = false;
-    assert!(!task_schedule_stop_due(&task, &[profile.clone()]));
+    assert!(task_schedule_stop_due(&task, std::slice::from_ref(&profile)).is_none());
     profile.enabled = true;
     profile.schedule_enabled = false;
-    assert!(!task_schedule_stop_due(&task, &[profile.clone()]));
+    assert!(task_schedule_stop_due(&task, std::slice::from_ref(&profile)).is_none());
     profile.schedule_enabled = true;
     profile.id = "other".into();
-    assert!(!task_schedule_stop_due(&task, &[profile]));
+    assert!(task_schedule_stop_due(&task, &[profile]).is_none());
+}
+
+#[test]
+fn schedule_window_recovers_without_global_start_but_respects_manual_pause() {
+    let (root, _, spec) = local_source_fixture("window", b"resume");
+    let coordinator = direct_http_coordinator(&root);
+    let window = QueueProfile {
+        schedule_enabled: true,
+        start_time: "00:00".into(),
+        stop_time: "00:00".into(),
+        ..Default::default()
+    };
+    coordinator
+        .set_setting("queue_profiles", serde_json::json!([window]))
+        .unwrap();
+    assert!(!coordinator.settings().unwrap().queue_auto_start_enabled);
+    {
+        let mut core = coordinator.lock().unwrap();
+        core.handle(CoreCommand::CreateTask { spec }).unwrap();
+        core.handle(CoreCommand::TaskAction {
+            task_id: "task-1".into(),
+            action: "start".into(),
+        })
+        .unwrap();
+    }
+    let manual = lifecycle_task(&coordinator, &root, "downloading");
+    coordinator.pause_tasks_outside_schedule().unwrap();
+    assert_eq!(coordinator.scheduler_task_flags().unwrap(), (false, true));
+    coordinator
+        .dispatch(CoreCommand::TaskAction {
+            task_id: manual.clone(),
+            action: "pause".into(),
+        })
+        .unwrap();
+    coordinator.start_next_queued(true).unwrap();
+    assert_eq!(
+        coordinator
+            .lock()
+            .unwrap()
+            .snapshot("task-1")
+            .unwrap()
+            .status,
+        "paused"
+    );
+    // Reopen the window deterministically, without changing the machine clock.
+    coordinator
+        .set_setting(
+            "queue_profiles",
+            serde_json::json!([QueueProfile::default()]),
+        )
+        .unwrap();
+    let done = wait_for_task_status(&coordinator, "completed");
+    coordinator.wait_for_worker_stop(&done.task_id).unwrap();
+    assert_eq!(fs::read(done.output_path).unwrap(), b"resume");
+    assert_eq!(
+        coordinator
+            .lock()
+            .unwrap()
+            .snapshot(&manual)
+            .unwrap()
+            .status,
+        "paused"
+    );
+    assert_eq!(coordinator.scheduler_task_flags().unwrap(), (false, false));
+    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -7628,6 +7851,12 @@ fn queue_drain_ignores_paused_and_historical_failures_while_blocking_active_batc
         ),
         Some(("sleep".into(), "队列：测试队列".into()))
     );
+    let mut waiting = tasks_with_paused.clone();
+    waiting[1].paused_by_schedule = true;
+    waiting[1].stage = "waiting_window".into();
+    assert!(!queue_is_successfully_drained_for_batch(
+        &waiting, "q", None
+    ));
     // Paused-only queue (no completed task) must not trigger completion power action.
     assert!(!queue_is_successfully_drained_for_batch(
         &tasks_with_paused[1..],
@@ -8761,7 +8990,7 @@ fn dual_track_audio_url_downloads_both_streams_and_muxes_to_mp4() {
     coordinator.wait_for_worker_stop(&task_id).unwrap();
     assert_eq!(skipped.stage, "skipped_existing");
     assert_eq!(fs::read(&final_mp4).unwrap(), b"original");
-    let task_work_dir = out_dir.join(".hls-tasks").join(&task_id);
+    let task_work_dir = out_dir.join(".wanguan-tasks").join(&task_id);
     for track in ["video", "audio"] {
         assert!(task_work_dir.join(format!("{track}.part.m4s")).is_file());
         assert!(task_work_dir
@@ -9921,7 +10150,7 @@ fn dual_track_sibling_failure_preserves_partial_files_and_pause_returns_paused()
     let failed = wait_for_task_status(&coordinator, "failed");
     assert_eq!(failed.task_id, task_id);
     assert_eq!(failed.http_status, Some(403));
-    let task_dir = root.join(".hls-tasks").join(&task_id);
+    let task_dir = root.join(".wanguan-tasks").join(&task_id);
     assert!(
         task_dir.join("video_state").is_dir() || task_dir.join("video.part.m4s").exists(),
         "sibling failure must preserve dual-track partial files/checkpoints"
@@ -9999,7 +10228,7 @@ fn dual_track_sibling_failure_preserves_partial_files_and_pause_returns_paused()
         .cloned()
         .expect("snap2");
     assert_eq!(snap2.status, "paused");
-    let task2_dir = root.join(".hls-tasks").join(&task2_id);
+    let task2_dir = root.join(".wanguan-tasks").join(&task2_id);
     assert!(
         task2_dir.join("video_state").is_dir(),
         "paused dual-track task must preserve video_state dir"
@@ -10546,13 +10775,7 @@ fn batch_disrupted_tracks_only_fresh_transitions_and_power_action_toasts_use_cle
             status: "completed".into(),
         })
         .expect("complete task-2");
-    let spec2 = coordinator
-        .lock()
-        .expect("lock")
-        .task_spec("task-2")
-        .cloned()
-        .expect("spec2");
-    maybe_schedule_power(&coordinator.core(), "task-2", &spec2).expect("maybe_schedule_power");
+    maybe_schedule_power(&coordinator.core(), "task-2").expect("maybe_schedule_power");
     assert!(
         woke.load(Ordering::SeqCst),
         "maybe_schedule_power must wake BackgroundToast when only non-UI subscriber is attached"
@@ -12227,7 +12450,7 @@ fn g1_5_g1_7_g1_8_and_g4_7_deleting_guard_curl_headers_http_error_control_and_da
     fs::create_dir_all(&root).unwrap();
     let coordinator = direct_http_coordinator(&root);
 
-    // 1. G1-5: `dispatch_inner` rejects start actions when `is_task_deleting` without creating `.hls-tasks/{id}/control`.
+    // 1. G1-5: `dispatch_inner` rejects start actions when `is_task_deleting` without creating `.wanguan-tasks/{id}/control`.
     let del_id = lifecycle_task(&coordinator, &root, "queued");
     let del_spec = coordinator
         .lock()
@@ -12248,7 +12471,7 @@ fn g1_5_g1_7_g1_8_and_g4_7_deleting_guard_curl_headers_http_error_control_and_da
         assert!(err.contains("正在删除"), "{err}");
         assert!(
             !del_paths.task_dir().exists(),
-            "deleting task must never recreate .hls-tasks directory"
+            "deleting task must never recreate .wanguan-tasks directory"
         );
     }
 
@@ -12502,13 +12725,22 @@ fn g1_6_maybe_schedule_power_uses_live_snapshot_queue_id_after_cross_queue_assig
         })
         .unwrap();
 
-    maybe_schedule_power(&coordinator.core(), &live_id, &stale_launch_spec)
-        .expect("maybe_schedule_power");
+    maybe_schedule_power(&coordinator.core(), &live_id).expect("maybe_schedule_power");
     let (action, title, _) =
         crate::power_action::pending_details().expect("night queue completion must arm sleep");
     assert_eq!(action, "sleep");
     assert_eq!(title, "队列：夜间队列");
-    let _ = crate::power_action::cancel();
+    let mut profiles = coordinator.settings().unwrap().queue_profiles;
+    profiles
+        .iter_mut()
+        .find(|p| p.id == "night")
+        .unwrap()
+        .completion_action = "shutdown".into();
+    coordinator
+        .set_setting("queue_profiles", serde_json::json!(profiles))
+        .unwrap();
+    assert!(!crate::power_action::confirm().unwrap());
+    assert!(crate::power_action::pending().is_none());
     let _ = fs::remove_dir_all(root);
 }
 
@@ -13757,7 +13989,7 @@ fn retiring_completed_worker_delete_and_zero_byte_local_offer_and_armed_refresh_
         .unwrap()
         .settle_progress(&done_id, 10, Some(10), "finished", "completed")
         .unwrap();
-    // Simulate worker still in `active` registry after `.hls-tasks/<done_id>` was removed.
+    // Simulate worker still in `active` registry after `.wanguan-tasks/<done_id>` was removed.
     coord.active.lock().unwrap().insert(done_id.clone());
     let retire_coord = coord.clone();
     let retire_id = done_id.clone();

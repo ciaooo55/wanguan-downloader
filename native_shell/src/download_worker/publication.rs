@@ -60,17 +60,27 @@ impl CoreCoordinator {
 }
 
 pub(super) fn output_available(path: &Path, expected: Option<&str>) -> bool {
+    output_state(path, expected).0
+}
+
+// 读取允许编辑过的原成品，清理浏览器的源文件还需要长度、修改时间与发布记录一致。
+fn output_state(path: &Path, expected: Option<&str>) -> (bool, bool) {
     let Some(expected) = expected.filter(|id| !id.is_empty()) else {
-        return path.is_file();
+        return (path.is_file(), false);
     };
-    // 读取允许原文件被编辑，删除才需要同时核对长度和修改时间。
     let Some(id) = expected.rsplitn(3, ':').nth(2) else {
-        return false;
+        return (false, false);
     };
-    fs::File::open(path)
+    let Some(current) = fs::File::open(path)
         .ok()
         .and_then(|file| file_identity(&file))
-        .is_some_and(|current| current.rsplitn(3, ':').nth(2) == Some(id))
+    else {
+        return (false, false);
+    };
+    (
+        current.rsplitn(3, ':').nth(2) == Some(id),
+        current == expected,
+    )
 }
 
 fn remove_published_file(path: &Path, expected: Option<&str>) -> Result<(), String> {
@@ -480,7 +490,7 @@ pub(super) fn finish_published_task(
             }
         }
     }
-    if let Err(error) = maybe_schedule_power(core, task_id, spec) {
+    if let Err(error) = maybe_schedule_power(core, task_id) {
         let _ = writeln!(
             std::io::stderr(),
             "v7 task {task_id} was published but its completion power action failed: {error}"
@@ -498,7 +508,7 @@ pub(super) fn cleanup_task_metadata(paths: &TaskPaths) -> Result<(), String> {
     };
     if !matches!(
         parent.file_name().and_then(|name| name.to_str()),
-        Some(".hls-tasks")
+        Some(paths::TASK_CACHE_DIR)
     ) {
         return Ok(());
     }
@@ -551,7 +561,7 @@ pub(super) fn validate_owned_task_directory(dir: &Path) -> Result<(), String> {
     let parent = dir.parent().ok_or("任务缓存目录没有父目录")?;
     if !matches!(
         parent.file_name().and_then(|name| name.to_str()),
-        Some(".hls-tasks")
+        Some(paths::TASK_CACHE_DIR)
     ) {
         return Err("拒绝清理非任务缓存目录".into());
     }
@@ -819,6 +829,7 @@ impl CoreCoordinator {
             sources
         };
         for (task, (spec, identity)) in tasks.iter_mut().zip(sources) {
+            task.local_copy_verified = false;
             let Some(spec) = spec.as_ref() else {
                 continue;
             };
@@ -827,7 +838,15 @@ impl CoreCoordinator {
             };
             let output = resolved_snapshot_output(Some(task), &paths);
             task.playback_ready = if matches!(task.status.as_str(), "completed" | "done") {
-                let missing = !output_available(&output, identity.as_deref());
+                let (available, unchanged) = output_state(&output, identity.as_deref());
+                task.local_copy_verified = unchanged
+                    && spec.local_source_path.as_deref().is_some_and(|source| {
+                        validate_local_source_path(&spec.url, source, spec.expected_size)
+                            .ok()
+                            .zip(fs::canonicalize(&output).ok())
+                            .is_some_and(|(source, copy)| source != copy)
+                    });
+                let missing = !available;
                 if persist && missing != task.output_missing {
                     let mut core = self.lock()?;
                     if core.snapshot(&task.task_id).is_some_and(|current| {

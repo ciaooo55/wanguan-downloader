@@ -290,7 +290,7 @@ def run(args):
     stress_host = None
     created = set()
     initial = set()
-    unique_url = MEDIA + '?hls-confirmation=' + uuid.uuid4().hex
+    unique_url = MEDIA + '?wanguan-confirmation=' + uuid.uuid4().hex
 
     def core(request):
         pipe = Pipe()
@@ -460,7 +460,7 @@ def run(args):
                         time.sleep(.15)
                         user32.PostMessageW(hud,0x0010,0,0)
                         wait(lambda:not user32.IsWindowVisible(hud),'Previous HUD did not close',5)
-                    unique_url=MEDIA+'?hls-confirmation='+uuid.uuid4().hex
+                    unique_url=MEDIA+'?wanguan-confirmation='+uuid.uuid4().hex
                     response=native_message(stress_host,{'op':'offer','resource':{
                         'url':unique_url,'filename':f'confirm-stress-{index}.webm','title':'Native pointer lifecycle',
                         'resource_kind':'file','mime_type':'video/webm','source_page_url':PAGE,

@@ -1,6 +1,6 @@
 # Dependency maintenance policy
 
-This document records the project-specific policy derived from HLS-C004. It is not a blanket instruction to keep every dependency at the newest major version. The release line values security fixes and reproducibility while requiring compatibility evidence for major changes.
+Wanguan Downloader prioritizes security fixes and reproducible builds. Major dependency updates require compatibility evidence.
 
 ## Risk classes
 
@@ -10,7 +10,7 @@ Examples: SSH/SFTP libraries, database/runtime libraries, cryptography or transp
 
 A security-bearing update should be handled promptly. If the update changes a public API, review and adapt it on local `main` while preserving the affected trust/behavior contract. Do not create a dependency-update branch or PR; remote synchronization requires explicit operator authorization.
 
-Repository precedent: Dependabot PR #20 proposed `russh` 0.63.2, which included security fixes and a breaking host-key callback API. The project closed the raw update and merged PR #36, which adapted the SFTP TOFU handler to `PublicKeyOrCertificate` while continuing to fingerprint the underlying public key.
+For example, the `russh` 0.63.2 update changed the host-key callback API. The SFTP TOFU handler accepts `PublicKeyOrCertificate` and continues to fingerprint the underlying public key.
 
 Acceptance evidence should include the component's tests, compile/lint checks, and a review of any changed trust boundary.
 
@@ -25,13 +25,11 @@ Current policy: retain the working 0.59 line unless one of these triggers exists
 - a Rust/toolchain compatibility issue forces migration;
 - a dedicated compatibility task can validate all affected Windows build/test paths.
 
-Historical PR #19 (`windows-sys` 0.59 -> 0.61.2) closed without merge after its Dependabot branch became non-rebasable. HLS-C004 found no evidence that this update is a release-blocking security requirement, so it must not be recreated casually during v7.0.2 release hardening.
-
 ### 3. GitHub Actions — supply-chain pinning plus CI validation
 
 Action updates may carry security fixes and runner-runtime changes. After selecting an updated action version, workflows must continue to reference immutable commit SHAs rather than mutable major tags.
 
-The repository's merged Actions update (#21) follows this model. Future updates must verify hosted Windows compatibility for candidate packaging, browser/native acceptance and formal release.
+Verify hosted Windows compatibility for candidate packaging, browser/native acceptance and formal release.
 
 ### 4. Compiler, test, and development-tool majors
 

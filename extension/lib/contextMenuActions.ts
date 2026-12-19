@@ -1,11 +1,11 @@
 import { classifyResource } from './resources'
 
 export const CONTEXT_MENU_IDS = {
-  downloadLink: 'hls-download-link',
-  castLink: 'hls-cast-link',
-  pushTvboxLink: 'hls-push-tvbox-link',
-  downloadSelection: 'hls-download-selection',
-  downloadPageLinks: 'hls-download-page-links',
+  downloadLink: 'wanguan-download-link',
+  castLink: 'wanguan-cast-link',
+  pushTvboxLink: 'wanguan-push-tvbox-link',
+  downloadSelection: 'wanguan-download-selection',
+  downloadPageLinks: 'wanguan-download-page-links',
 } as const
 
 export interface ContextMenuTarget {

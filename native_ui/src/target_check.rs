@@ -130,7 +130,7 @@ fn probe_writable(directory: &Path) -> Result<(), TargetIssue> {
     if !existing.is_dir() {
         return Err(TargetIssue::NotADirectory);
     }
-    let probe = existing.join(format!(".hls-write-probe-{}", std::process::id()));
+    let probe = existing.join(format!(".wanguan-write-probe-{}", std::process::id()));
     match std::fs::OpenOptions::new()
         .write(true)
         .create_new(true)

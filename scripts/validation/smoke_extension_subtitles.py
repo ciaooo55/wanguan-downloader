@@ -236,7 +236,7 @@ def run(args):
     family = "firefox" if firefox else "edge" if "msedge" in browser.name.lower() else "chrome"
     if firefox and args.capture == 'tab': raise ValueError('Firefox cannot use tab capture')
     temp_root = test_tmp()
-    with tempfile.TemporaryDirectory(prefix="hls-subtitle-smoke-", dir=temp_root) as temporary:
+    with tempfile.TemporaryDirectory(prefix="wanguan-subtitle-smoke-", dir=temp_root) as temporary:
         root = Path(temporary)
         site = root/"site"; site.mkdir()
         audio = io.BytesIO()
@@ -283,7 +283,7 @@ def run(args):
             driver.switch_to.window(target); driver.save_screenshot(str(destination))
         def overlay_click(target, finder, times=1):
             # 浮层按钮只响应真实点击（isTrusted），必须用浏览器输入事件而不是 element.click()。
-            x, y = evaluate(target, "(()=>{const root=document.querySelector('[data-hls-subtitle]').shadowRoot;"
+            x, y = evaluate(target, "(()=>{const root=document.querySelector('[data-wanguan-subtitle]').shadowRoot;"
                 "root.querySelector('details').open=true;const node=" + finder + ";"
                 "const r=node.getBoundingClientRect();return [r.left+r.width/2,r.top+r.height/2]})()")
             for _ in range(times):
@@ -322,7 +322,7 @@ def run(args):
                     uuids = json.loads(driver.execute_script("return Services.prefs.getStringPref('extensions.webextensions.uuids','{}')"))
                     driver.set_context('content')
                     driver.get(page_url); page = driver.current_window_handle
-                    wait(lambda:evaluate(page,"(()=>{const host=document.querySelector('[data-hls-subtitle]');return host && getComputedStyle(host).display === 'none'})()"),'disabled subtitle overlay should be hidden')
+                    wait(lambda:evaluate(page,"(()=>{const host=document.querySelector('[data-wanguan-subtitle]');return host && getComputedStyle(host).display === 'none'})()"),'disabled subtitle overlay should be hidden')
                     driver.execute_async_script("const done=arguments[arguments.length-1]; window.testMedia.play().then(()=>done(true),e=>done(String(e)))")
                     driver.switch_to.new_window('tab'); inspector = driver.current_window_handle
                     popup_url = f"moz-extension://{uuids[eid]}/popup.html?inspector=1"
@@ -339,7 +339,7 @@ def run(args):
                     _open_debug_target(port,page_url)
                     page_target = wait(lambda:next((t for t in _read_debug_targets(port) if t.get('url')==page_url),None),"web page missing")
                     page = page_target["webSocketDebuggerUrl"]
-                    wait(lambda:evaluate(page,"(()=>{const host=document.querySelector('[data-hls-subtitle]');return host && getComputedStyle(host).display === 'none'})()"),"disabled subtitle overlay should be hidden")
+                    wait(lambda:evaluate(page,"(()=>{const host=document.querySelector('[data-wanguan-subtitle]');return host && getComputedStyle(host).display === 'none'})()"),"disabled subtitle overlay should be hidden")
                     popup_url = f"chrome-extension://{eid}/popup.html"
                     if args.capture == 'tab': trigger_action(port, eid, page_url)
                     # 工具栏弹窗会因焦点变化销毁；仍实际调用工具栏授予采集权限，再用持久标签测试同一 UI。
@@ -359,12 +359,12 @@ def run(args):
                     assert resumed_provider.get('ok'), f'subtitle connection failed after Core idle expiry: {resumed_provider}'
                 assert evaluate(popup, "document.querySelector('[data-subtitle-panel]').querySelectorAll('input,form').length === 0"), 'popup still exposes subtitle configuration'
                 core.configure_preferences(enabled=True)
-                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-hls-subtitle]')).display !== 'none'"),"desktop enable not received")
+                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-wanguan-subtitle]')).display !== 'none'"),"desktop enable not received")
                 evaluate(popup,"document.querySelector('[data-subtitle-panel] > details summary').click()")
                 evaluate(popup,"(()=>{const c=document.querySelector('[aria-label=\"本站字幕翻译\"]');c.value='off';c.dispatchEvent(new Event('change'));return true})()")
-                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-hls-subtitle]')).display === 'none'"),"site disable not applied")
+                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-wanguan-subtitle]')).display === 'none'"),"site disable not applied")
                 evaluate(popup,"(()=>{const c=document.querySelector('[aria-label=\"本页字幕翻译\"]');c.value='on';c.dispatchEvent(new Event('change'));return true})()")
-                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-hls-subtitle]')).display !== 'none'"),"page override not applied")
+                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-wanguan-subtitle]')).display !== 'none'"),"page override not applied")
                 wait(lambda:evaluate(popup,"document.querySelector('[data-subtitle-start]')?.disabled === false"),"player not selected")
                 # 只改本轮独立浏览器配置中的夹具缓存，验证音轨变化无需再次拉取整页资源。
                 evaluate(popup, """(async()=>{
@@ -409,11 +409,11 @@ def run(args):
                 wait(lambda:core.audio_frames>=4,"tab audio was not uploaded: "+str(evaluate(popup,"document.querySelector('.subtitle-error')?.textContent")))
                 capture = evaluate(popup, "chrome.storage.session.get('subtitle-sessions').then(v=>Object.values(v['subtitle-sessions']||{})[0]?.capture)")
                 assert capture == args.capture, f"expected {args.capture} capture, got {capture}"
-                evaluate(page,"(()=>{const root=document.querySelector('[data-hls-subtitle]').shadowRoot;root.querySelector('summary').click();root.querySelector('summary').focus()})()")
-                assert evaluate(page,"document.querySelector('[data-hls-subtitle]').shadowRoot.querySelector('details').open"), 'subtitle options did not expand'
+                evaluate(page,"(()=>{const root=document.querySelector('[data-wanguan-subtitle]').shadowRoot;root.querySelector('summary').click();root.querySelector('summary').focus()})()")
+                assert evaluate(page,"document.querySelector('[data-wanguan-subtitle]').shadowRoot.querySelector('details').open"), 'subtitle options did not expand'
                 if not firefox:
                     _dispatch_key(page, 'Escape', 'Escape', 27)
-                    assert evaluate(page,"(()=>{const root=document.querySelector('[data-hls-subtitle]').shadowRoot;return !root.querySelector('details').open && root.activeElement === root.querySelector('summary')})()"), 'Escape did not collapse subtitle options and restore focus'
+                    assert evaluate(page,"(()=>{const root=document.querySelector('[data-wanguan-subtitle]').shadowRoot;return !root.querySelector('details').open && root.activeElement === root.querySelector('summary')})()"), 'Escape did not collapse subtitle options and restore focus'
                 wait(lambda:core.nonzero_samples > 1000, "captured audio remained silent")
                 if args.capture == 'prefetch':
                     wait(lambda:max(core.prefetch_positions,default=0)>3,"paused player did not prepare future audio")
@@ -422,13 +422,13 @@ def run(args):
                     wait(lambda:core.audio_frames>=frames_before_stall+4,"audio upload stopped during page thread stall")
                     positions = list(core.prefetch_positions)
                     assert all(abs(second-first-.25)<.02 for first,second in zip(positions,positions[1:])), f'PCM timeline jumped or repeated during page thread stall: {positions}'
-                    state = evaluate(page,"(()=>{const v=window.testMedia;return {time:v.currentTime,paused:v.paused,rate:v.playbackRate,caption:document.querySelector('[data-hls-subtitle]')?.shadowRoot?.querySelector('.translation')?.textContent}})()")
+                    state = evaluate(page,"(()=>{const v=window.testMedia;return {time:v.currentTime,paused:v.paused,rate:v.playbackRate,caption:document.querySelector('[data-wanguan-subtitle]')?.shadowRoot?.querySelector('.translation')?.textContent}})()")
                     assert state == {'time':0,'paused':True,'rate':1,'caption':''}, f'prefetch modified player or displayed future cue: {state}'
                     core.hold_ready = True
                     wait(lambda:any(s['pending'] for s in core.sessions.values()), 'manual window not committed')
                     assert evaluate(page, 'window.testMedia.paused'), 'untranslated audio was treated as ready'
                     core.hold_ready = False
-                    wait(lambda:evaluate(page,"document.querySelector('[data-hls-subtitle]').shadowRoot.querySelector('.translation').textContent.includes('字幕链路验证')"), 'completed window did not render')
+                    wait(lambda:evaluate(page,"document.querySelector('[data-wanguan-subtitle]').shadowRoot.querySelector('.translation').textContent.includes('字幕链路验证')"), 'completed window did not render')
                     assert evaluate(page, 'window.testMedia.paused'), 'originally paused player resumed unexpectedly'
                     evaluate(page, 'window.testMedia.play().then(()=>true)')
                     wait(lambda:evaluate(page, 'window.testMedia.currentTime > .5'), 'prepared player did not play')
@@ -448,7 +448,7 @@ def run(args):
                     assert evaluate(page, 'window.testMedia.currentTime < 40.5'), 'player ran ahead of untranslated seek window'
                     overlay_click(page, "root.querySelector('button[title*=保持暂停]')")
                     core.hold_ready = False
-                    wait(lambda:evaluate(page, "document.querySelector('[data-hls-subtitle]').shadowRoot.querySelector('.status').textContent.includes('已备好 8.0 秒')"), 'held window not prepared')
+                    wait(lambda:evaluate(page, "document.querySelector('[data-wanguan-subtitle]').shadowRoot.querySelector('.status').textContent.includes('已备好 8.0 秒')"), 'held window not prepared')
                     assert evaluate(page, 'window.testMedia.paused'), 'hold-pause resumed the player'
                     evaluate(page, 'window.testMedia.play().then(()=>true)')
                     wait(lambda:evaluate(page, 'window.testMedia.currentTime > 40.5'), 'manual play after hold failed')
@@ -456,10 +456,10 @@ def run(args):
                     wait(lambda:evaluate(page, 'window.testMedia.paused'), 'seek while playing did not pause')
                     wait(lambda:evaluate(page, 'window.testMedia.currentTime > 60.5 && !window.testMedia.paused'), 'prepared seek did not automatically resume', timeout=25)
                     prefetch_checks.extend(['missing subtitles pause actual playback', 'hold-pause prevents automatic resume', 'seek while playing resumes only after translation is ready'])
-                wait(lambda:evaluate(page,"document.querySelector('[data-hls-subtitle]')?.shadowRoot?.querySelector('.translation')?.textContent.includes('字幕链路验证')"),"translation not rendered")
+                wait(lambda:evaluate(page,"document.querySelector('[data-wanguan-subtitle]')?.shadowRoot?.querySelector('.translation')?.textContent.includes('字幕链路验证')"),"translation not rendered")
                 evaluate(page,"window.testMedia.currentTime=5")
                 wait(lambda:core.resets>0,"seek did not reset the provider session")
-                wait(lambda:evaluate(page,"document.querySelector('[data-hls-subtitle]')?.shadowRoot?.querySelector('.translation')?.textContent.includes('字幕链路验证')"),"post-seek translation missing")
+                wait(lambda:evaluate(page,"document.querySelector('[data-wanguan-subtitle]')?.shadowRoot?.querySelector('.translation')?.textContent.includes('字幕链路验证')"),"post-seek translation missing")
                 reset_count = core.resets
                 evaluate(page,"window.testMedia.playbackRate=2")
                 if args.capture == 'prefetch':
@@ -470,11 +470,11 @@ def run(args):
                     time.sleep(.5)
                     assert core.resets == reset_count, 'rate change unexpectedly reset provider'
                 overlay_click(page, "[...root.querySelectorAll('button')].find(b=>b.textContent==='延后 0.2s')", times=6)
-                wait(lambda:evaluate(page,"document.querySelector('[data-hls-subtitle]')?.shadowRoot?.querySelector('.status')?.textContent.includes('+1.2s')"),"subtitle offset not applied")
+                wait(lambda:evaluate(page,"document.querySelector('[data-wanguan-subtitle]')?.shadowRoot?.querySelector('.status')?.textContent.includes('+1.2s')"),"subtitle offset not applied")
                 assert core.preferences['offset'] == 0, 'page adjustment overwrote desktop default offset'
                 core.fail_poll = True
                 wait(lambda:evaluate(popup,"document.querySelector('.subtitle-error')?.textContent.includes('测试服务断开')"),"provider failure not shown")
-                wait(lambda:evaluate(page,"document.querySelector('[data-hls-subtitle]')?.shadowRoot?.querySelector('.status')?.textContent.includes('测试服务断开')"),"provider failure not shown on player")
+                wait(lambda:evaluate(page,"document.querySelector('[data-wanguan-subtitle]')?.shadowRoot?.querySelector('.status')?.textContent.includes('测试服务断开')"),"provider failure not shown on player")
                 wait(lambda:all(s['status']=='stopped' for s in core.sessions.values()),"provider failure did not stop capture session")
                 previous_sessions = len(core.sessions)
                 wait(lambda:evaluate(popup,"document.querySelector('[data-subtitle-start]')?.disabled === false"),"retry button not enabled")
@@ -492,7 +492,7 @@ def run(args):
                 wait(lambda:len(core.sessions) > previous_sessions and any(s['chunks'] >= 4 and s['status']=='running' for s in core.sessions.values()),"retry after reset rejection did not capture audio")
                 core.configure_preferences(enabled=False)
                 wait(lambda:all(s['status']=='stopped' for s in core.sessions.values()),"disable with cached captions did not stop translation")
-                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-hls-subtitle]')).display === 'none'"),"disable left cached subtitle controls visible")
+                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-wanguan-subtitle]')).display === 'none'"),"disable left cached subtitle controls visible")
                 wait(lambda:evaluate(popup,"document.querySelector('[data-subtitle-panel] [role=status]')?.textContent.includes('主程序字幕已关闭') && document.querySelector('[data-subtitle-start]')?.disabled === true"),"popup did not acknowledge disabled subtitles")
                 previous_sessions = len(core.sessions)
                 core.configure_preferences(enabled=True)
@@ -503,13 +503,13 @@ def run(args):
                 wait(lambda:len(core.sessions) > previous_sessions and any(s['chunks'] >= 4 and s['status']=='running' for s in core.sessions.values()),"reenable did not restore audio")
                 core.configure_preferences(target='en')
                 wait(lambda:all(s['status']=='stopped' for s in core.sessions.values()),"language change did not stop existing translation")
-                wait(lambda:evaluate(page,"(()=>{const s=document.querySelector('[data-hls-subtitle]').shadowRoot;return s.querySelector('.translation').textContent === '' && s.querySelector('button[title=\"跳到已翻译的下一句\"]').disabled})()"),"language change retained old translated cues")
+                wait(lambda:evaluate(page,"(()=>{const s=document.querySelector('[data-wanguan-subtitle]').shadowRoot;return s.querySelector('.translation').textContent === '' && s.querySelector('button[title=\"跳到已翻译的下一句\"]').disabled})()"),"language change retained old translated cues")
                 core.configure_preferences(enabled=False)
                 wait(lambda:all(s['status']=='stopped' for s in core.sessions.values()),"global disable did not stop native session")
-                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-hls-subtitle]')).display === 'none'"),"global disable left subtitles visible")
+                wait(lambda:evaluate(page,"getComputedStyle(document.querySelector('[data-wanguan-subtitle]')).display === 'none'"),"global disable left subtitles visible")
                 screenshot(popup,args.report.with_suffix('.png'))
                 evaluate(page,"window.testMedia.remove()")
-                wait(lambda:evaluate(page,"document.querySelectorAll('[data-hls-subtitle]').length === 0"),"removed player retained subtitle UI")
+                wait(lambda:evaluate(page,"document.querySelectorAll('[data-wanguan-subtitle]').length === 0"),"removed player retained subtitle UI")
                 result = {"passed":True,"browser":family,"headed":args.headed,"capture":capture,"player_dom":args.player_dom,"cross_origin":args.capture == 'tab',"provider":"fixture Core, cloud accuracy not tested", "idle_reconnect_verified":args.idle_reconnect,"audio_frames":core.audio_frames,
                     "nonzero_samples":core.nonzero_samples,"seek_resets":core.resets,"checks":["production popup","global switch broadcast","site disable and page override","fixture PCM prefetch in real browser" if args.capture == 'prefetch' else "real browser audio + AudioWorklet","real Native Host PCM forwarding","subtitle render","seek reset","rate change preserves original-speed audio timeline","time offset","provider failure and retry","reset rejection and retry","disable hides cached navigation and reenable restores audio","language change clears old cues","stop capture","removed player clears subtitle UI",*prefetch_checks]}
                 result['resource_updates_verified'] = True
@@ -522,7 +522,7 @@ def run(args):
             if 'page' in locals():
                 with contextlib.suppress(Exception):
                     screenshot(page,args.report.with_name(args.report.stem+'-page.png'))
-                    print(json.dumps({"page":evaluate(page,"({url:location.href,ready:document.readyState,body:document.body?.innerText,players:document.querySelectorAll('video,audio').length,media:[...document.querySelectorAll('video,audio')].map(v=>({time:v.currentTime,paused:v.paused,ready:v.readyState,seekable:Array.from({length:v.seekable.length},(_,i)=>[v.seekable.start(i),v.seekable.end(i)])})),subtitleButtons:[...document.querySelectorAll('[data-hls-subtitle]')].map(e=>e.shadowRoot?.querySelector('button')?.textContent)})")},ensure_ascii=False),flush=True)
+                    print(json.dumps({"page":evaluate(page,"({url:location.href,ready:document.readyState,body:document.body?.innerText,players:document.querySelectorAll('video,audio').length,media:[...document.querySelectorAll('video,audio')].map(v=>({time:v.currentTime,paused:v.paused,ready:v.readyState,seekable:Array.from({length:v.seekable.length},(_,i)=>[v.seekable.start(i),v.seekable.end(i)])})),subtitleButtons:[...document.querySelectorAll('[data-wanguan-subtitle]')].map(e=>e.shadowRoot?.querySelector('button')?.textContent)})")},ensure_ascii=False),flush=True)
             if 'popup' in locals():
                 with contextlib.suppress(Exception):
                     screenshot(popup,args.report.with_suffix('.png'))

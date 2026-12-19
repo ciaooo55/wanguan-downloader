@@ -1,5 +1,11 @@
 {
   "version": "1.0.0",
-  "status": "unpublished",
-  "checks": {}
+  "status": "local_checks_completed",
+  "checks": {
+    "native_shell_and_clients": { "passed": 1143, "ignored": 21 },
+    "native_ui": { "passed": 234 },
+    "extension": "Targeted takeover, handoff and export tests and TypeScript checks passed.",
+    "installer": "NSIS compilation checked with fixture files only."
+  },
+  "release_evidence": "See RELEASE-EVIDENCE.json on the matching GitHub Release for hosted checks against packaged binaries."
 }

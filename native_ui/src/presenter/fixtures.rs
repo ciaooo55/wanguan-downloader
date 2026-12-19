@@ -401,6 +401,7 @@ pub(crate) fn run_visual_fixture(kind: &str, dark: bool) -> Result<(), Box<dyn s
                     },
                     &TaskSnapshot {
                         task_id: "fixture-progress-failed".into(),
+                        url: "https://example.test/video.mp4".into(),
                         filename: "旅行纪录片 · 山间的早晨 · 中文字幕.mp4".into(),
                         status: "failed".into(),
                         error_message: Some("HTTP 403：下载地址已失效，请刷新地址后重试".into()),

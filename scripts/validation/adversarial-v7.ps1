@@ -79,7 +79,7 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "v7 presenter build failed (exit $LASTEXITCODE)" }
         if (-not (Test-Path -LiteralPath $presenter)) { throw "v7 presenter missing after build: $presenter" }
         $selfTest = & $presenter --self-test 2>&1 | Out-String
-        if ($LASTEXITCODE -ne 0 -or $selfTest -notmatch 'hls-v7-presenter/1 ok') {
+        if ($LASTEXITCODE -ne 0 -or $selfTest -notmatch 'wanguan-presenter/1 ok') {
             throw "v7 presenter self-test failed: $selfTest"
         }
         $engine = Join-Path $env:CARGO_TARGET_DIR 'debug\wanguan-engine.exe'

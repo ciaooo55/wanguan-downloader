@@ -34,13 +34,14 @@ export function observeLocalExports(bridge: ReturnType<typeof startMainBridge>) 
       || event.ctrlKey || event.shiftKey || event.metaKey || !link.hasAttribute('download')) return
     const href = link.href
     const blob = objects.get(href.split('#', 1)[0])
-    if (!link.isConnected && href.startsWith('blob:') && !blob) {
-      // Detached links never reach the isolated window click listener. Keep
-      // the original URL for Alt/Insert even when the bytes stay in Firefox.
-      bridge.dispatch(window, bridge.events.localExport, { detail: JSON.stringify({ href }) })
+    if (!blob && (!href.startsWith('data:') || href.length > Math.ceil(MAX_EXPORT_BYTES / 3) * 4 + 1024)) {
+      // Detached links never reach the isolated click listener. Send only a
+      // non-cancelable intent, without JSON-encoding a potentially huge data URL.
+      if (!link.isConnected && /^(blob:|data:)/.test(href)) {
+        bridge.dispatch(window, bridge.events.localExport, { detail: href })
+      }
       return
     }
-    if (!blob && (!href.startsWith('data:') || href.length > Math.ceil(MAX_EXPORT_BYTES / 3) * 4 + 1024)) return
     const filename = link.download || (blob instanceof File ? blob.name : '')
     const source = blob ? create(blob) : href
     const claimed = !bridge.dispatch(window, bridge.events.localExport, {

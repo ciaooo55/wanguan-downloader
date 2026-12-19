@@ -158,23 +158,37 @@ static TASKBAR_CREATED_MESSAGE: std::sync::atomic::AtomicU32 = std::sync::atomic
 #[cfg(windows)]
 fn load_product_icon() -> TrayIcon {
     use std::os::windows::ffi::OsStrExt;
-    use std::path::PathBuf;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         LoadIconW, LoadImageW, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE,
     };
 
-    let mut candidates = Vec::<PathBuf>::new();
+    // winresource::set_icon embeds the application icon as resource 1.
+    // SAFETY: The current module stays loaded. Without LR_SHARED we own the returned icon.
+    let module = unsafe { GetModuleHandleW(std::ptr::null()) };
+    if !module.is_null() {
+        let handle =
+            unsafe { LoadImageW(module, 1 as *const u16, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE) }
+                as HICON;
+        if !handle.is_null() {
+            return TrayIcon {
+                handle,
+                owned: true,
+            };
+        }
+    }
+
+    let mut candidates = Vec::new();
     if let Ok(executable) = std::env::current_exe() {
         if let Some(parent) = executable.parent() {
             candidates.push(parent.join("app-icon.ico"));
             candidates.push(parent.join("resources").join("app-icon.ico"));
         }
     }
-    if let Ok(directory) = std::env::current_dir() {
-        candidates.push(directory.join("app-icon.ico"));
-        candidates.push(directory.join("assets").join("app-icon.ico"));
-    }
-    candidates.push(PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/app-icon.ico"));
+    #[cfg(test)]
+    candidates.push(
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../assets/app-icon.ico"),
+    );
 
     let icon = candidates.into_iter().find_map(|path| {
         if !path.is_file() {

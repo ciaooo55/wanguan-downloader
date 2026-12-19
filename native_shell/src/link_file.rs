@@ -235,7 +235,7 @@ pub fn extract_download_urls(text: &str, suffix: &str) -> Result<Vec<String>, St
         return extract_html_urls(body);
     }
     if ext == "txt" || ext == "urls" {
-        return extract_text_urls(body);
+        return extract_url_lines(body, MAX_TEXT_URLS);
     }
     Ok(vec![extract_download_url(body)?])
 }
@@ -271,7 +271,7 @@ fn url_from_plain_text(text: &str) -> Result<String, String> {
     Err("text file has no download link".into())
 }
 
-fn extract_text_urls(text: &str) -> Result<Vec<String>, String> {
+fn extract_url_lines(text: &str, limit: usize) -> Result<Vec<String>, String> {
     let mut found = Vec::new();
     let mut seen = BTreeSet::new();
     for line in text.lines() {
@@ -282,26 +282,21 @@ fn extract_text_urls(text: &str) -> Result<Vec<String>, String> {
         if let Ok(url) = normalize_download_url(candidate) {
             if seen.insert(url.clone()) {
                 found.push(url);
-                if found.len() > MAX_TEXT_URLS {
-                    return Err(format!(
-                        "URL 列表一次最多导入 {MAX_TEXT_URLS} 项，请拆分文件后导入"
-                    ));
+                if found.len() > limit {
+                    return Err(format!("URL 列表一次最多导入 {limit} 项，请拆分文件后导入"));
                 }
             }
         }
     }
     if found.is_empty() {
-        Err("text file has no download link".into())
-    } else {
-        Ok(found)
+        return Err("文件中没有可下载的远程链接".into());
     }
+    Ok(found)
 }
 
 fn extract_playlist_urls(text: &str) -> Result<Vec<String>, String> {
-    let urls = collect_absolute_urls(text);
-    if urls.is_empty() {
-        return Err("playlist has no remote download link".into());
-    }
+    // M3U 的 URI 独占一行，标签里的台标、密钥等地址不是下载项。
+    let urls = extract_url_lines(text, MAX_LINK_URLS)?;
     let upper = text.to_ascii_uppercase();
     let playlists: Vec<_> = urls
         .iter()
@@ -686,6 +681,18 @@ mod tests {
             extract_download_urls(text, "m3u8").unwrap(),
             vec!["https://cdn.test/hi.m3u8".to_string()]
         );
+    }
+
+    #[test]
+    fn playlist_import_uses_whole_uri_lines_only() {
+        let channel = "https://cdn.test/a'b(live)";
+        let text = format!(
+            "#EXTM3U\n#EXTINF:-1 tvg-logo=\"https://cdn.test/icon.png\",TV\n{channel}\n{channel}"
+        );
+        assert_eq!(extract_download_urls(&text, "m3u").unwrap(), [channel]);
+        let local =
+            "#EXTM3U\n#EXT-X-KEY:METHOD=AES-128,URI=\"https://cdn.test/key\"\n#EXTINF:4,\n1.ts";
+        assert!(extract_download_urls(local, "m3u8").is_err());
     }
 
     #[test]

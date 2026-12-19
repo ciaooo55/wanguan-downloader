@@ -54,7 +54,7 @@ def isolated_runtime(args):
     if any(not path.is_file() for path in sources.values()):
         raise ValueError('An isolated component is missing')
     args.report.parent.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix='hls-native-browser-', dir=test_tmp()) as temporary:
+    with tempfile.TemporaryDirectory(prefix='wanguan-native-browser-', dir=test_tmp()) as temporary:
         root = Path(temporary).resolve()
         resources = root / 'app/resources'
         resources.mkdir(parents=True)
@@ -186,7 +186,7 @@ def run(args):
                 path = urlsplit(self.path).path
                 requests.append({'path': self.path, 'method': self.command,
                                  'authorization_matches': self.headers.get('Authorization') == AUTHORIZATION,
-                                 'cookie_matches': 'hls-validation=session-only' in self.headers.get('Cookie', ''),
+                                 'cookie_matches': 'wanguan-validation=session-only' in self.headers.get('Cookie', ''),
                                  'referer': self.headers.get('Referer'), 'origin': self.headers.get('Origin'),
                                  'user_agent': self.headers.get('User-Agent'),
                                  'body_sha256': hashlib.sha256(request_body).hexdigest()})
@@ -194,7 +194,7 @@ def run(args):
                     expected_body = POST_BODY if path == '/credential-post.bin' else b''
                     if (self.path != path + '?signature=a%2Fb%2B%3D&n=1'
                             or self.headers.get('Authorization') != AUTHORIZATION
-                            or 'hls-validation=session-only' not in self.headers.get('Cookie', '')
+                            or 'wanguan-validation=session-only' not in self.headers.get('Cookie', '')
                             or request_body != expected_body):
                         self.send_error(403)
                         return
@@ -506,7 +506,7 @@ def run(args):
                 extension("chrome.storage.local.set({authorizedCookieHosts:['127.0.0.1']}).then(()=>done(true))")
                 driver.switch_to.window(page)
                 driver.get(page_url)
-                driver.execute_script('document.cookie="hls-validation=session-only; Path=/; SameSite=Lax"')
+                driver.execute_script('document.cookie="wanguan-validation=session-only; Path=/; SameSite=Lax"')
                 for method in ['GET', 'POST']:
                     name = 'credential-' + method.lower()
                     target = page_url.removesuffix('/page') + '/' + name + '.bin?signature=a%2Fb%2B%3D&n=1'
@@ -617,7 +617,7 @@ def run(args):
                         driver.set_context('chrome')
                         report['browser_console'] = driver.execute_script(
                             'return Services.console.getMessageArray().map(item=>item.message)'
-                            '.filter(message=>/HLS|hls|extension/i.test(message)).slice(-60)')
+                            '.filter(message=>/wanguan|extension/i.test(message)).slice(-60)')
                         driver.set_context('content')
                 with contextlib.suppress(Exception):
                     report['handoffs'] = handoffs()

@@ -11,6 +11,24 @@ use crate::contract::{
 use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
+/// 暂停来源决定任务能否在下个下载时段自动恢复。
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum PauseReason {
+    /// 用户“全部暂停”。
+    User,
+    /// 全局或一次性定时停止。
+    Schedule,
+    /// 任务或队列的每日时段，下一次开放时可自行恢复。
+    Window,
+    /// 退出/升级检查点：只停运行中的任务。
+    Shutdown,
+}
+
+// Only a recurring window can release a pause without a global start signal.
+pub(crate) fn waiting_for_window(task: &TaskSnapshot) -> bool {
+    task.status == "paused" && task.paused_by_schedule && task.stage == "waiting_window"
+}
+
 #[derive(Debug, Default, Clone)]
 pub struct CoreRuntime {
     // 持久化失败需要完整回滚；检查点共享未修改负载，避免每次进度更新复制历史事件。
@@ -332,7 +350,7 @@ impl CoreRuntime {
                 {
                     has_active = true;
                 }
-                "queued" => {
+                _ if task.status == "queued" || waiting_for_window(task) => {
                     has_queued = true;
                 }
                 _ => {}
@@ -533,6 +551,7 @@ impl CoreRuntime {
             queue_index: self.next_task as i64,
             queue_id: spec.queue_id.clone(),
             output_missing: false,
+            local_copy_verified: false,
             output_path: std::path::Path::new(&spec.download_dir)
                 .join(&spec.filename)
                 .to_string_lossy()
@@ -712,15 +731,15 @@ impl CoreRuntime {
         });
     }
 
-    pub(crate) fn pause_for_schedule(&mut self, task_id: &str) {
-        self.action_with_origin(task_id, "pause", true);
+    pub(crate) fn pause_task(&mut self, task_id: &str, reason: PauseReason) {
+        self.action_with_origin(task_id, "pause", reason);
     }
 
     fn action(&mut self, task_id: &str, action: &str) {
-        self.action_with_origin(task_id, action, false);
+        self.action_with_origin(task_id, action, PauseReason::User);
     }
 
-    fn action_with_origin(&mut self, task_id: &str, action: &str, by_schedule: bool) {
+    fn action_with_origin(&mut self, task_id: &str, action: &str, reason: PauseReason) {
         if action == "delete" {
             if let Some(snapshot) = self.tasks.get(task_id) {
                 if !legal_actions(snapshot).iter().any(|item| item == "delete") {
@@ -758,7 +777,8 @@ impl CoreRuntime {
                 action,
                 "start" | "resume" | "retry" | "finish" | "pause" | "cancel"
             ) {
-                snapshot.paused_by_schedule = by_schedule && action == "pause";
+                snapshot.paused_by_schedule = action == "pause"
+                    && matches!(reason, PauseReason::Schedule | PauseReason::Window);
             }
             match action {
                 "start" | "resume" | "retry" => {
@@ -785,7 +805,12 @@ impl CoreRuntime {
                 }
                 "pause" => {
                     snapshot.status = "paused".into();
-                    snapshot.stage = "waiting".into();
+                    snapshot.stage = if reason == PauseReason::Window {
+                        "waiting_window"
+                    } else {
+                        "waiting"
+                    }
+                    .into();
                     snapshot.available_actions = legal_actions(snapshot);
                     clear_inactive_telemetry(snapshot);
                     Some(snapshot.clone())
@@ -956,6 +981,7 @@ impl CoreRuntime {
                 "merging" if snapshot.stage == "finishing_recording" => {
                     matches!(status, "recording" | "downloading")
                 }
+                "paused" if status == "paused" && waiting_for_window(&snapshot) => true,
                 "paused" | "failed" => {
                     wanguan_protocol::status_is(status, wanguan_protocol::TaskStatus::is_running)
                 }
@@ -1287,13 +1313,20 @@ pub(crate) fn legal_actions(snapshot: &TaskSnapshot) -> Vec<String> {
         status if wanguan_protocol::status_is(status, wanguan_protocol::TaskStatus::is_running) => {
             vec!["pause".into(), "cancel".into(), "delete".into()]
         }
-        "paused" => vec![
-            "resume".into(),
-            "cancel".into(),
-            "delete".into(),
-            "queue_up".into(),
-            "queue_down".into(),
-        ],
+        "paused" => {
+            let mut actions = vec![
+                "resume".into(),
+                "cancel".into(),
+                "delete".into(),
+                "queue_up".into(),
+                "queue_down".into(),
+            ];
+            // A user pause must be able to cancel automatic window recovery.
+            if waiting_for_window(snapshot) {
+                actions.push("pause".into());
+            }
+            actions
+        }
         "failed" | "canceled" => vec!["retry".into(), "delete".into()],
         "completed" | "done" if snapshot.output_missing => vec!["retry".into(), "delete".into()],
         "completed" | "done" => completed_actions(snapshot),
@@ -1411,6 +1444,7 @@ pub(crate) fn merge_handoff_spec_override(
             spec.preferred_audio = override_spec.preferred_audio;
         }
     }
+    spec.force_file = override_spec.force_file;
     for (k, v) in override_spec.headers {
         spec.headers.insert(k, v);
     }

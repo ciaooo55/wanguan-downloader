@@ -1,17 +1,7 @@
 //! Scheduling.
 
 use super::*;
-
-/// 谁发起的批量暂停：决定是否连 queued 一起暂停、是否打定时暂停标记。
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum PauseReason {
-    /// 用户“全部暂停”。
-    User,
-    /// 全局定时停止。
-    Schedule,
-    /// 退出/升级检查点：只停运行中的任务。
-    Shutdown,
-}
+use crate::core_runtime::{waiting_for_window, PauseReason};
 
 impl CoreCoordinator {
     pub(super) fn worker_is_active(&self, task_id: &str) -> Result<bool, String> {
@@ -97,8 +87,9 @@ impl CoreCoordinator {
                     .iter()
                     .filter(|task| {
                         task.queue_id == profile.id
-                            && task.status == "queued"
-                            && (!scheduled_only || !task.scheduled_start_at.is_empty())
+                            && ((task.status == "queued"
+                                && (!scheduled_only || !task.scheduled_start_at.is_empty()))
+                                || waiting_for_window(task))
                             && !active_ids.contains(&task.task_id)
                             && !deleting_ids.contains(&task.task_id)
                             && !attempted.contains(&task.task_id)
@@ -260,7 +251,6 @@ impl CoreCoordinator {
     // 用户/定时暂停同时暂停 queued；退出检查点只停运行中的任务。
     pub(super) fn pause_tasks(&self, reason: PauseReason) -> Result<Vec<String>, String> {
         let include_queued = reason != PauseReason::Shutdown;
-        let by_schedule = reason == PauseReason::Schedule;
         let mut core = self.lock()?;
         let mut tasks = core.tasks();
         tasks.sort_by_key(|task| task.status != "queued");
@@ -270,10 +260,11 @@ impl CoreCoordinator {
                 wanguan_protocol::status_is(&task.status, wanguan_protocol::TaskStatus::is_running);
             let has_worker = self.worker_is_active(&task.task_id)?;
             let interrupted_task = running || (task.status == "queued" && has_worker);
-            if !interrupted_task && !(include_queued && task.status == "queued") {
+            let pending = task.status == "queued" || waiting_for_window(&task);
+            if !interrupted_task && !(pending && include_queued) {
                 continue;
             }
-            self.stop_task_locked(&mut core, &task, has_worker, by_schedule)?;
+            self.stop_task_locked(&mut core, &task, has_worker, reason)?;
             if interrupted_task {
                 interrupted.push(task.task_id);
             }
@@ -288,7 +279,7 @@ impl CoreCoordinator {
         core: &mut PersistentCore,
         task: &crate::TaskSnapshot,
         has_worker: bool,
-        by_schedule: bool,
+        reason: PauseReason,
     ) -> Result<(), String> {
         let stop_action = if is_unpausable_live_file(task) {
             "finish"
@@ -302,8 +293,8 @@ impl CoreCoordinator {
                 paths.set_control(stop_action)?;
             }
         }
-        if by_schedule && stop_action == "pause" {
-            core.pause_for_schedule(&task.task_id)?;
+        if stop_action == "pause" {
+            core.pause_task(&task.task_id, reason)?;
         } else {
             core.handle(CoreCommand::TaskAction {
                 task_id: task.task_id.clone(),
@@ -320,9 +311,9 @@ impl CoreCoordinator {
         let profiles = self.settings()?.queue_profiles;
         let mut core = self.lock()?;
         for task in core.tasks() {
-            if task_schedule_stop_due(&task, &profiles) {
+            if let Some(reason) = task_schedule_stop_due(&task, &profiles) {
                 let has_worker = self.worker_is_active(&task.task_id)?;
-                self.stop_task_locked(&mut core, &task, has_worker, true)?;
+                self.stop_task_locked(&mut core, &task, has_worker, reason)?;
             }
         }
         Ok(())
@@ -468,7 +459,9 @@ impl CoreCoordinator {
         let Some(snapshot) = core.snapshot(&task_id).cloned() else {
             return Ok(());
         };
-        if !matches!(snapshot.status.as_str(), "queued" | "downloading") {
+        if !matches!(snapshot.status.as_str(), "queued" | "downloading")
+            && !waiting_for_window(&snapshot)
+        {
             return Ok(());
         }
         let spec = core.task_spec(&task_id).cloned();
@@ -515,7 +508,7 @@ impl CoreCoordinator {
                 return Ok(());
             }
         }
-        if snapshot.status == "queued" {
+        if snapshot.status == "queued" || waiting_for_window(&snapshot) {
             if let Some(spec) = spec.as_ref() {
                 if let Err(error) =
                     TaskPaths::for_task(&task_id, spec).and_then(|paths| paths.prepare_start())
@@ -534,6 +527,9 @@ impl CoreCoordinator {
                     return Ok(());
                 }
             }
+        }
+        if waiting_for_window(&snapshot) {
+            core.defer_start_action(&task_id, "resume")?;
         }
         {
             let mut active = self
@@ -596,25 +592,34 @@ pub(super) fn is_unpausable_live_file(task: &crate::TaskSnapshot) -> bool {
 pub(super) fn task_schedule_stop_due(
     task: &crate::TaskSnapshot,
     profiles: &[QueueProfile],
-) -> bool {
-    wanguan_protocol::status_is(&task.status, wanguan_protocol::TaskStatus::is_running)
-        && (crate::net_policy::task_schedule_stop_hit(
-            &task.scheduled_start_at,
-            &task.scheduled_stop_at,
-        ) || profiles.iter().any(|profile| {
+) -> Option<PauseReason> {
+    if !wanguan_protocol::status_is(&task.status, wanguan_protocol::TaskStatus::is_running) {
+        return None;
+    }
+    let (start, stop) = (&task.scheduled_start_at, &task.scheduled_stop_at);
+    if crate::net_policy::task_schedule_stop_hit(start, stop) {
+        return Some(if crate::net_policy::task_has_daily_window(start, stop) {
+            PauseReason::Window
+        } else {
+            PauseReason::Schedule
+        });
+    }
+    profiles
+        .iter()
+        .any(|profile| {
             profile.id == task.queue_id
                 && profile.enabled
                 && profile.schedule_enabled
                 && !queue_profile_allowed(profile)
-        }))
+        })
+        .then_some(PauseReason::Window)
 }
 
 pub(super) fn maybe_schedule_power(
     core: &Arc<Mutex<PersistentCore>>,
     task_id: &str,
-    spec: &TaskSpec,
 ) -> Result<(), String> {
-    let Some((action, title)) = power_action_decision(core, task_id, spec)? else {
+    let Some(trigger) = power_action_decision(core, task_id)? else {
         return Ok(());
     };
     if crate::power_action::pending().is_some() {
@@ -622,13 +627,17 @@ pub(super) fn maybe_schedule_power(
     }
     let recheck_core = Arc::clone(core);
     let recheck_task = task_id.to_string();
-    let recheck_spec = spec.clone();
+    let action = trigger.action.clone();
+    let title = trigger.title.clone();
     crate::power_action::schedule_with_title(&action, &title, 30, move || {
-        let due = power_action_still_due(&recheck_core, &recheck_task, &recheck_spec);
+        let due = matches!(
+            power_action_decision(&recheck_core, &recheck_task),
+            Ok(Some(current)) if current == trigger
+        );
         if !due {
             if let Ok(mut guard) = recheck_core.lock() {
                 let _ = guard.emit(CoreEvent::PowerActionCleared {
-                    message: "倒计时期间有新的下载任务，已取消完成后电源动作".into(),
+                    message: "任务或队列设置已变化，已取消完成后电源动作".into(),
                 });
             }
         }
@@ -658,65 +667,51 @@ pub(super) fn maybe_schedule_power(
     Ok(())
 }
 
-/// The completion power action this finished task triggers, if any: its own armed
-/// action, or its queue's action once the queue drained successfully.
+#[derive(PartialEq)]
+struct PowerTrigger {
+    queue_id: String,
+    action: String,
+    title: String,
+}
+
+// 开始倒计时和执行前都从同一个锁内读取最新队列、任务和设置。
 fn power_action_decision(
     core: &Arc<Mutex<PersistentCore>>,
     task_id: &str,
-    spec: &TaskSpec,
-) -> Result<Option<(String, String)>, String> {
-    if crate::power_action::is_armed(&spec.completion_action) {
-        let title = if spec.filename.trim().is_empty() {
-            spec.url.clone()
-        } else {
-            spec.filename.clone()
-        };
-        return Ok(Some((spec.completion_action.clone(), title)));
-    }
+) -> Result<Option<PowerTrigger>, String> {
     let guard = core
         .lock()
         .map_err(|_| "v7 Core mutex poisoned".to_string())?;
-    let profiles = load_queue_profiles(guard.store())?;
-    let current_queue_id = guard
-        .snapshot(task_id)
-        .map(|task| task.queue_id.as_str())
-        .filter(|id| !id.trim().is_empty())
-        .unwrap_or(&spec.queue_id);
-    let disrupted = guard.batch_disrupted_for_queue(current_queue_id);
-    let mut effective_spec;
-    let spec_for_queue = if current_queue_id == spec.queue_id {
-        spec
-    } else {
-        effective_spec = spec.clone();
-        effective_spec.queue_id = current_queue_id.to_string();
-        &effective_spec
+    let (Some(task), Some(spec)) = (guard.snapshot(task_id), guard.task_spec(task_id)) else {
+        return Ok(None);
     };
-    Ok(queue_completion_decision_for_batch(
-        &guard.tasks(),
-        &profiles,
-        spec_for_queue,
-        disrupted,
-    ))
-}
-
-/// Re-checked when the countdown ends: the trigger still holds, the task is still
-/// completed, and nothing was started or queued meanwhile.
-fn power_action_still_due(
-    core: &Arc<Mutex<PersistentCore>>,
-    task_id: &str,
-    spec: &TaskSpec,
-) -> bool {
-    if !matches!(power_action_decision(core, task_id, spec), Ok(Some(_))) {
-        return false;
+    if !matches!(task.status.as_str(), "completed" | "done") {
+        return Ok(None);
     }
-    core.lock().is_ok_and(|guard| {
-        guard
-            .snapshot(task_id)
-            .is_some_and(|task| matches!(task.status.as_str(), "completed" | "done"))
-            && !guard.tasks().iter().any(|task| {
-                wanguan_protocol::status_is(&task.status, wanguan_protocol::TaskStatus::is_live)
-            })
-    })
+    let (running, queued) = guard.scheduler_task_flags();
+    if running || queued {
+        return Ok(None);
+    }
+    let decision = if crate::power_action::is_armed(&spec.completion_action) {
+        let title = if spec.filename.trim().is_empty() {
+            &spec.url
+        } else {
+            &spec.filename
+        };
+        Some((spec.completion_action.clone(), title.clone()))
+    } else {
+        queue_completion_decision_for_batch(
+            &guard.tasks(),
+            &load_queue_profiles(guard.store())?,
+            spec,
+            guard.batch_disrupted_for_queue(&task.queue_id),
+        )
+    };
+    Ok(decision.map(|(action, title)| PowerTrigger {
+        queue_id: task.queue_id.clone(),
+        action,
+        title,
+    }))
 }
 
 pub(super) fn queue_completion_decision_for_batch(
@@ -752,7 +747,7 @@ pub(super) fn queue_is_successfully_drained_for_batch(
     for task in tasks.iter().filter(|task| task.queue_id == queue_id) {
         match task.status.as_str() {
             "completed" | "done" => has_completed = true,
-            "paused" => {}
+            "paused" if !waiting_for_window(task) => {}
             "failed" | "canceled" | "cancelled" => {
                 if batch_disrupted.is_some_and(|ids| ids.contains(&task.task_id)) {
                     return false;

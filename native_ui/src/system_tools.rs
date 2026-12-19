@@ -14,8 +14,15 @@ const EMBEDDED_TERMS_MD: &str = include_str!("../../TERMS.md");
 const EMBEDDED_PRIVACY_MD: &str = include_str!("../../PRIVACY.md");
 const FIREFOX_GUIDE_URL: &str =
     "https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox";
-/// The only update error code Core emits (`native_shell/src/download_worker/updates.rs`).
-const UPDATE_FAILED_CODE: &str = "update_failed";
+// Only CheckUpdate sends a failure on the event stream. IPC errors carry a request ID.
+const UPDATE_CHECK_FAILED_CODE: &str = "update_failed";
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum UpdateStep {
+    Check,
+    Download,
+    Install,
+}
 
 type PathQueryHook = Box<dyn Fn() -> Option<PathBuf>>;
 type StrActionHook = Box<dyn Fn(&str) -> Result<(), String>>;
@@ -78,7 +85,7 @@ pub struct SystemTools {
     pending: RefCell<HashSet<u64>>,
     handoff_request: Cell<Option<u64>>,
     decision_request: Cell<Option<u64>>,
-    update_request: Cell<Option<u64>>,
+    update_request: Cell<Option<(u64, UpdateStep)>>,
     hooks: SystemHooks,
     request: Rc<dyn Fn(CorePipeRequest) -> bool>,
     id: Rc<dyn Fn() -> u64>,
@@ -391,24 +398,57 @@ impl SystemTools {
         fallback
     }
 
-    /// Any failed update step falls back to the release page. Core reports no finer
-    /// error code, so the UI does not guess a cause from the message text.
-    fn apply_update_failure_guidance(&self, message: &str, install_log: Option<&str>) {
+    fn reset_update_offer(&self) {
+        self.release_url.borrow_mut().take();
+        self.set_can_open_release(false);
         self.set_can_download(false);
         self.set_can_install(false);
-        let url = self.ensure_fallback_release_url();
-        let mut summary = message.to_owned();
+    }
+
+    fn update_failed(&self, step: UpdateStep, message: &str, install_log: Option<&str>) {
+        self.set_busy(false);
+        let mut summary = match step {
+            UpdateStep::Check => {
+                self.reset_update_offer();
+                self.ensure_fallback_release_url();
+                format!("检查更新失败\n{message}\n\n请稍后重试，或打开发布页查看可用版本。")
+            }
+            UpdateStep::Download | UpdateStep::Install => {
+                self.set_can_download(false);
+                self.set_can_install(false);
+                let url = self.ensure_fallback_release_url();
+                let phase = if step == UpdateStep::Download {
+                    "安装包下载或校验失败"
+                } else {
+                    "安装更新失败"
+                };
+                format!("{phase}\n{message}\n\n可打开发布页下载 Windows x64 EXE 安装包手动升级。\n官方发布页：{url}")
+            }
+        };
         if let Some(log) = install_log.filter(|log| !log.trim().is_empty()) {
             summary.push_str(&format!("\n日志：{log}"));
         }
-        summary.push_str(if wanguan_client::portable_v7_root().is_some() {
-            "\n\n请先备份 data 和 downloads。EXE 安装版使用独立的数据目录，不会自动迁移便携版任务。"
-        } else {
-            "\n\n自动升级未完成。可点击「打开发布页」下载 Windows x64 EXE 安装包手动升级。"
-        });
-        summary.push_str(&format!("\n官方发布页：{url}"));
         *self.update.borrow_mut() = summary;
         self.set_notice("error", message.to_owned());
+        self.render();
+    }
+
+    fn finish_request(&self, id: u64, error: Option<&str>) {
+        if self.handoff_request.get() == Some(id) {
+            self.handoff_request.set(None);
+        }
+        if let Some((_, step)) = self
+            .update_request
+            .get()
+            .filter(|(request, _)| *request == id)
+        {
+            self.update_request.set(None);
+            if let Some(message) = error {
+                self.update_failed(step, message, None);
+            }
+        } else if let Some(message) = error {
+            self.set_notice("error", message.to_owned());
+        }
     }
 
     fn action(self: &Rc<Self>, action: &str) {
@@ -441,7 +481,8 @@ impl SystemTools {
             }
             "check_update" if !self.busy.get() => {
                 if let Some(id) = self.send(CoreCommand::CheckUpdate { silent: false }) {
-                    self.update_request.set(Some(id));
+                    self.update_request.set(Some((id, UpdateStep::Check)));
+                    self.reset_update_offer();
                     self.set_busy(true);
                     *self.update.borrow_mut() = "正在检查更新…".into();
                     self.render();
@@ -452,8 +493,10 @@ impl SystemTools {
                 if self.can_download.get() && self.signing_configured.get() && !self.busy.get() =>
             {
                 if let Some(id) = self.send(CoreCommand::DownloadUpdate) {
-                    self.update_request.set(Some(id));
+                    self.update_request.set(Some((id, UpdateStep::Download)));
                     self.set_busy(true);
+                    *self.update.borrow_mut() = "正在下载并校验安装包…".into();
+                    self.render();
                 }
             }
             "install_update" if self.can_install.get() && !self.busy.get() => {
@@ -471,8 +514,10 @@ impl SystemTools {
                                 if let Some(id) = this.send(CoreCommand::InstallUpdate {
                                     workbench_pid: std::process::id(),
                                 }) {
-                                    this.update_request.set(Some(id));
+                                    this.update_request.set(Some((id, UpdateStep::Install)));
                                     this.set_busy(true);
+                                    *this.update.borrow_mut() = "正在准备安装更新…".into();
+                                    this.render();
                                 }
                             }
                         }
@@ -480,7 +525,10 @@ impl SystemTools {
                 );
             }
             "chromium" => self.open_extension_page(DEFAULT_GITHUB_RELEASES_URL, "GitHub 下载页"),
-            "firefox" => self.open_extension_page(FIREFOX_GUIDE_URL, "Firefox 安装说明"),
+            "firefox" => {
+                self.open_extension_page(wanguan_client::FIREFOX_ADDON_URL, "Firefox 扩展商店")
+            }
+            "firefox_guide" => self.open_extension_page(FIREFOX_GUIDE_URL, "Firefox 安装说明"),
             "logs" => {
                 let path = wanguan_client::default_v7_database_path()
                     .parent()
@@ -631,15 +679,9 @@ impl SystemTools {
             }),
             CoreEvent::Error { code, message } => {
                 self.notify(message.clone());
-                let update_failed = code == UPDATE_FAILED_CODE;
-                if !update_failed && !self.window_visible() {
-                    return;
-                }
-                if update_failed {
-                    self.set_busy(false);
-                    self.apply_update_failure_guidance(message, None);
-                    self.render();
-                } else {
+                if code == UPDATE_CHECK_FAILED_CODE {
+                    self.update_failed(UpdateStep::Check, message, None);
+                } else if self.window_visible() {
                     self.set_notice("error", message.clone());
                 }
             }
@@ -698,11 +740,8 @@ impl SystemTools {
             }
             CoreEvent::UpdateCurrent { current } => {
                 *self.update.borrow_mut() = format!("当前已是最新版本：{current}");
-                *self.release_url.borrow_mut() = None;
+                self.reset_update_offer();
                 self.set_busy(false);
-                self.set_can_download(false);
-                self.set_can_install(false);
-                self.set_can_open_release(false);
                 self.render();
             }
             CoreEvent::UpdateReady {
@@ -738,7 +777,7 @@ impl SystemTools {
                 self.set_busy(false);
                 self.set_can_install(false);
                 if status != "success" {
-                    self.apply_update_failure_guidance(message, Some(install_log));
+                    self.update_failed(UpdateStep::Install, message, Some(install_log));
                 } else {
                     *self.update.borrow_mut() = format!("{message}\n日志：{install_log}");
                 }
@@ -749,7 +788,7 @@ impl SystemTools {
                 action,
                 message,
                 ..
-            } => {
+            } if action != "save_as" => {
                 if self.decisions.borrow().len() < 32
                     && !self.decisions.borrow().iter().any(
                         |d| matches!(d, Decision::Duplicate { task_id: id, .. } if id == task_id),
@@ -957,43 +996,16 @@ impl SystemTools {
                 message,
                 ..
             } if self.pending.borrow_mut().remove(id) => {
-                if self.handoff_request.get() == Some(*id) {
-                    self.handoff_request.set(None);
-                }
-                let is_update_req = self.update_request.get() == Some(*id);
-                if is_update_req {
-                    self.update_request.set(None);
-                }
-                self.set_busy(false);
-                if is_update_req {
-                    self.apply_update_failure_guidance(message, None);
-                    self.render();
-                } else {
-                    self.set_notice("error", message.clone());
-                }
+                self.finish_request(*id, Some(message));
             }
             CorePipeResponse::Events { request_id, events }
                 if self.pending.borrow_mut().remove(request_id) =>
             {
-                let is_update_req = self.update_request.get() == Some(*request_id);
-                if is_update_req {
-                    self.update_request.set(None);
-                }
-                if let Some(message) = events.iter().find_map(|e| {
-                    if let CoreEvent::Error { message, .. } = &e.event {
-                        Some(message)
-                    } else {
-                        None
-                    }
-                }) {
-                    self.set_busy(false);
-                    if is_update_req {
-                        self.apply_update_failure_guidance(message, None);
-                        self.render();
-                    } else {
-                        self.set_notice("error", message.clone());
-                    }
-                }
+                let error = events.iter().find_map(|e| match &e.event {
+                    CoreEvent::Error { message, .. } => Some(message.as_str()),
+                    _ => None,
+                });
+                self.finish_request(*request_id, error);
             }
             CorePipeResponse::Handoffs {
                 request_id,
@@ -1034,6 +1046,7 @@ impl SystemTools {
     pub fn resynchronize(&self) {
         self.seen.borrow_mut().clear();
         if self.busy.get() {
+            self.reset_update_offer();
             *self.update.borrow_mut() = "与下载引擎的连接已恢复，请重新检查更新".into();
             self.render();
         }

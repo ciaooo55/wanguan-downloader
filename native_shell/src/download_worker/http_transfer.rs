@@ -462,7 +462,12 @@ pub(super) fn run_http_file(
         job.chunk_bytes = mb.clamp(1, 64) * 1024 * 1024;
     }
     let (sender, receiver) = mpsc::channel();
-    let (initial_bytes, _) = current_progress(&core, task_id);
+    let (initial_bytes, total) = current_progress(&core, task_id);
+    if initial_bytes > 0 && job.method == "GET" && !paths.output.exists() {
+        if let (Some(total), Some(legacy)) = (total, paths.legacy_checkpoint_dir()) {
+            crate::http_engine::import_legacy_checkpoint(&job, &legacy, (initial_bytes, total))?;
+        }
+    }
     let mut rate = crate::http_engine::TransferRate::new(initial_bytes);
     let worker_abort = Arc::new(AtomicBool::new(false));
     let mut worker_job = job.clone();

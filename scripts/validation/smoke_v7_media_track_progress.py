@@ -103,7 +103,7 @@ def run(runtime,report_path,ffprobe):
             assert video_done['status']=='downloading',video_done
             assert 0<video_done['completed_ranges']<video_done['total_ranges'],'Video completion incorrectly reports whole download at 100%'
             settings=core({'type':'load_settings','request_id':3})
-            task_dir=Path(settings.get('temp_dir') or video_done['download_dir'])/'.hls-tasks'/tid
+            task_dir=Path(settings.get('temp_dir') or video_done['download_dir'])/'.wanguan-tasks'/tid
             checkpoint=task_dir/('audio/vod_segments.json' if kind=='hls' else 'dash_vod_segments.json')
             gate.set();samples=[];paused=False;deadline=time.monotonic()+90
             while time.monotonic()<deadline:

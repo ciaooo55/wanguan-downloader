@@ -29,6 +29,25 @@ it('preserves the original File name for empty download attributes without overr
   expect(names).toEqual(['账单.csv', '自定义.csv'])
 })
 
+it('reports detached large data and uncached blob links without claiming the download', () => {
+  vi.stubGlobal('window', new EventTarget())
+  vi.stubGlobal('URL', class extends URL {})
+  const exports = observeLocalExports(startMainBridge())
+  const links = ['data:text/csv,' + 'x'.repeat(3 * 1024 * 1024), 'blob:https://site.test/uncached']
+  const intents: string[] = []
+  window.addEventListener(bridge.localExport, event => {
+    expect(event.cancelable).toBe(false)
+    intents.push((event as CustomEvent<string>).detail)
+  })
+  for (const href of links) {
+    for (const isConnected of [true, false]) {
+      exports.intercept({ button: 0, cancelable: true } as MouseEvent,
+        { href, isConnected, hasAttribute: () => true } as unknown as HTMLAnchorElement)
+    }
+  }
+  expect(intents).toEqual(links)
+})
+
 it('bridges fetch/XHR metadata without consuming responses or carrying observations across pages', async () => {
   const api = 'https://www.youtube.com/youtubei/v1/player'
   const manifest = 'https://manifest.googlevideo.com/api/manifest/hls_variant/id/video_1'

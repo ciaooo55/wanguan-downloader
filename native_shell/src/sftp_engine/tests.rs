@@ -330,6 +330,60 @@ fn authenticated_proxies_carry_live_ssh_and_sftp() {
 }
 
 #[test]
+fn openssh_subsystem_uses_the_same_stat_and_resume_path() {
+    let Some(ssh) = which("ssh") else { return };
+    let root = std::env::temp_dir().join(format!("wanguan-openssh-{}", std::process::id()));
+    fs::create_dir_all(&root).unwrap();
+    let payload = vec![0x5a; 130_000];
+    fs::write(root.join("source.bin"), &payload).unwrap();
+    let server = sftp_loopback::start(root.clone(), "fixture", "").unwrap();
+    let known_hosts = root.join("known_hosts");
+    fs::write(
+        &known_hosts,
+        format!(
+            "[127.0.0.1]:{} {}\n",
+            server.port,
+            sftp_loopback::host_key()
+        ),
+    )
+    .unwrap();
+    let target = parse_sftp_url(&format!(
+        "sftp://fixture@127.0.0.1:{}/source.bin",
+        server.port
+    ))
+    .unwrap();
+    let output = root.join("out.bin");
+    let control = root.join("control");
+    fs::write(&control, "run").unwrap();
+    let mut command = Command::new(ssh);
+    command.args(["-F", "none"]);
+    configure_openssh(&mut command, &target, &known_hosts);
+    let session = crate::sftp_live::open_openssh_session(&mut command, &control).unwrap();
+    let stat = session.stat(&target.path).unwrap();
+    assert_eq!(stat.size, payload.len() as u64);
+    fs::write(&output, &payload[..1024]).unwrap();
+    save_state(
+        &state_path(&output),
+        &ResumeState {
+            version: STATE_VERSION,
+            resource_key: target.resource_key(),
+            total: stat.size,
+            mtime: stat.mtime,
+            offset: 1024,
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        download_with_session(&target, &output, &control, &session).unwrap(),
+        stat.size
+    );
+    assert_eq!(fs::read(&output).unwrap(), payload);
+    drop(session);
+    drop(server);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
 fn live_password_stat_seek_and_tofu() {
     let _guard = env_lock();
     let root = std::env::temp_dir().join(format!("hls-sftp-live-{}", std::process::id()));
@@ -385,42 +439,6 @@ fn live_password_stat_seek_and_tofu() {
     drop(server);
     std::env::remove_var("WANGUAN_DATA_DIR");
     let _ = fs::remove_dir_all(root);
-}
-
-// The OpenSSH fallback has no `SftpSession`, so the client's own `ls -l`
-// output is the only authority it has over the remote entity.  A wrong parse
-// here either fails a good download or, worse, accepts a partial or
-// mis-targeted one.
-#[test]
-fn parses_the_size_out_of_an_openssh_ls_line() {
-    let line = "-rw-r--r--    0 1000     1000        12345 Sep 24 15:00 /video/a.mp4";
-    assert_eq!(parse_ls_size(line, "/video/a.mp4"), Some(12345));
-    assert_eq!(parse_ls_size(line, "/video/a.mp"), None);
-    // Directories and symlinks are not downloadable entities.
-    assert_eq!(
-        parse_ls_size(
-            "drwxr-xr-x    2 1000     1000         4096 Sep 24 15:00 /video",
-            "/video"
-        ),
-        None
-    );
-    assert_eq!(
-        parse_ls_size(
-            "lrwxrwxrwx    1 1000     1000           12 Sep 24 15:00 /video/a.mp4",
-            "/video/a.mp4"
-        ),
-        None
-    );
-    // A listing that never mentions the requested path must be guessed at by
-    // nobody, so the caller fails closed instead of trusting its own bytes.
-    assert_eq!(parse_ls_size(line, "/video/other.mp4"), None);
-    assert_eq!(
-        parse_ls_size(
-            "Couldn't stat remote file: No such file or directory",
-            "/video/a.mp4"
-        ),
-        None
-    );
 }
 
 // `resolve_in` decides which binary actually runs with the user's privileges,
@@ -481,16 +499,6 @@ fn keyscan_matches_existing_pinned_algorithm_across_reordered_keys() {
     std::env::remove_var("WANGUAN_SFTP_KEYSCAN");
     std::env::remove_var("WANGUAN_DATA_DIR");
     let _ = fs::remove_dir_all(dir);
-}
-
-#[test]
-fn openssh_fallback_batch_never_appends_without_verified_mtime() {
-    assert!(openssh_batch_script("/pub/a.bin", "/tmp/a\nb").is_err());
-    assert!(openssh_batch_script("/pub/\"a.bin", "/tmp/a").is_err());
-    let script = openssh_batch_script("/pub/a.bin", "/tmp/a.bin").unwrap();
-    assert!(script.contains("ls -l \"/pub/a.bin\""));
-    assert!(script.contains("\nget \"/pub/a.bin\" \"/tmp/a.bin\"\n"));
-    assert!(!script.contains("get -a"));
 }
 
 #[test]
@@ -680,7 +688,6 @@ fn parse_sftp_url_supports_case_insensitive_scheme_ipv6_and_strict_host_whitespa
         v6_default.resource_key(),
         "sftp://alice@[::1]:22/pub/video.mp4"
     );
-    assert_eq!(openssh_destination(&v6_default.host), "[::1]");
     assert_eq!(tofu_host_key(&v6_default.host, v6_default.port), "[::1]:22");
 
     let v6_port =

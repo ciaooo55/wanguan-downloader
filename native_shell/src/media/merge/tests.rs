@@ -356,7 +356,12 @@ fn ts_remux_produces_mp4_with_the_same_streams_when_ffmpeg_is_available() {
     let leftovers = fs::read_dir(&root)
         .unwrap()
         .filter_map(Result::ok)
-        .filter(|entry| entry.file_name().to_string_lossy().starts_with(".hls-mux-"))
+        .filter(|entry| {
+            entry
+                .file_name()
+                .to_string_lossy()
+                .starts_with(".wanguan-mux-")
+        })
         .count();
     assert_eq!(leftovers, 0);
     // A non-TS input fails without touching an existing output.

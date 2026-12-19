@@ -1,14 +1,14 @@
 # Automatic-update signer trust
 
-HLS-C009 closes the gap between formal release signing and runtime automatic-update acceptance.
+Wanguan Downloader verifies the signer before running an automatic upgrade.
 
 On 2026-10-02 the operator requested unsigned formal Windows packages because no certificate is available, with no code-signed variant. Code-signing configuration is therefore not a prerequisite for the current publication workflow. This does not relax automatic-update acceptance: unsigned packages must be installed manually, and the updater continues to reject unsigned or untrusted payloads.
 
 ## Threat boundary
 
-Before HLS-C009, automatic update already fails closed on GitHub release-asset ownership, reported size, SHA-256 digest, Windows `WinVerifyTrust`, MSI `ProductName`, exact `ProductVersion`, stable `UpgradeCode`, and per-user installation context. Those checks still allow an unrelated Windows-trusted code-signing certificate to satisfy the Authenticode layer if network-side release metadata is also compromised.
+Automatic updates check GitHub release-asset ownership, reported size, SHA-256 digest, Windows `WinVerifyTrust`, EXE `ProductName`, exact `ProductVersion`, stable `UpgradeCode`, and per-user installation context. Those checks still allow an unrelated Windows-trusted code-signing certificate to satisfy the Authenticode layer if network-side release metadata is also compromised.
 
-For signed builds, `WANGUAN_SIGN_CERT_THUMBPRINT` selects the primary signer identity embedded in the installed updater helper. HLS-C009 restricts automatic installation to that project signer or a deliberately versioned rollover identity. The current unsigned publication workflow does not supply a signing identity or claim automatic-upgrade support.
+For signed builds, `WANGUAN_SIGN_CERT_THUMBPRINT` selects the primary signer identity embedded in the installed updater helper. The updater restricts automatic installation to that project signer or a deliberately versioned rollover identity. The current unsigned publication workflow does not supply a signing identity or claim automatic-upgrade support.
 
 ## Local identity sources
 
@@ -21,12 +21,12 @@ The identity is the normalized 40-hex SHA-1 thumbprint of the already-verified A
 
 ## Runtime order
 
-The main process checks the downloaded asset, Authenticode trust and MSI identity before launching the helper. The helper executable passes its arguments directly to `wanguan_client::update_install::run_update_helper`. The client library owns the embedded signer policy and performs one Authenticode verification inside the helper.
+The main process checks the downloaded asset, Authenticode trust and EXE identity before launching the helper. The helper executable passes its arguments directly to `wanguan_client::update_install::run_update_helper`. The client library owns the embedded signer policy and performs one Authenticode verification inside the helper.
 
-1. Parse the helper arguments and open the MSI for reading with `FILE_SHARE_READ`. Windows denies write and delete access while this handle is open.
+1. Parse the helper arguments and open the EXE for reading with `FILE_SHARE_READ`. Windows denies write and delete access while this handle is open.
 2. Pass that handle to `WinVerifyTrust(WINTRUST_ACTION_GENERIC_VERIFY_V2)` with cache-only retrieval and no revocation checks. From the verified provider state, read the primary signer's leaf certificate thumbprint using `CERT_SHA1_HASH_PROP_ID`.
 3. Validate the embedded primary identity and the complete rollover policy, then require the verified thumbprint to match an authorized signer. Close the WinTrust state after this check.
-4. Check the MSI product name, version, upgrade code and per-user context. Keep the same file handle open through product shutdown and until `msiexec` returns, including any installer-busy retries.
+4. Check the EXE product name, version, upgrade code and per-user context. Keep the same file handle open through product shutdown and until the NSIS installer returns from silent installation (`/S`).
 
 Both helper entry points require these checks on Windows. `run_update_helper_with_verifier` can additionally reject the locked package before the mandatory checks. A lock, trust, policy or identity failure prevents installation.
 
@@ -71,4 +71,4 @@ A rollover entry is an object with `thumbprint` and non-empty `reason`. The pars
 
 Windows CI must run the client library and updater binary tests. The library tests exercise the primary and rollover policy, argument parsing, Windows sharing restrictions and unsigned payload rejection. The production updater entry point must record a WinTrust failure before installation when given an unsigned package.
 
-The existing SHA-256, MSI identity, WinVerifyTrust and compiled signer-ownership checks remain in force for automatic updates. Current formal publication stages unsigned assets without a signing or timestamp gate; publishing them does not authorize the updater to install them automatically.
+The existing SHA-256, EXE identity, WinVerifyTrust and compiled signer-ownership checks remain in force for automatic updates. Current formal publication stages unsigned assets without a signing or timestamp gate; publishing them does not authorize the updater to install them automatically.

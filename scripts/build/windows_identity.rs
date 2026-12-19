@@ -12,12 +12,11 @@ pub fn embed(component: &str, internal_name: Option<&str>) {
     resource.set("ProductName", "Wanguan Downloader");
     resource.set(
         "FileDescription",
-        &format!("Wanguan Downloader {component}"),
+        format!("Wanguan Downloader {component}").trim_end(),
     );
     resource.set("ProductVersion", env!("CARGO_PKG_VERSION"));
     resource.set("FileVersion", env!("CARGO_PKG_VERSION"));
     resource.set("LegalCopyright", "Wanguan Downloader");
-    // A single native_clients build script serves several differently named executables.
     if let Some(name) = internal_name {
         resource.set("InternalName", name);
         resource.set("OriginalFilename", &format!("{name}.exe"));

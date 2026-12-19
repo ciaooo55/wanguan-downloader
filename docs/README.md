@@ -24,7 +24,7 @@ Wanguan Downloader 首版为 1.0.0。请参阅[安装指南](guides/v7-local-upg
 | [任务导入与导出](guides/task-import-export.md) | JSON / CSV / TXT 任务列表批量导出与导入规则 |
 | [缓存与边播边下](guides/download-cache-and-playback.md) | 临时分片清理生命周期、边播边下条件与播放切换机制 |
 | [在线字幕配置](guides/qwencloud-subtitles.md) | QwenCloud / 百炼实时字幕翻译配置、音频预取与加密凭据说明 |
-| [安装、升级与数据目录](guides/v7-local-upgrade.md) | MSI / EXE / Portable 安装路径、数据目录结构与升级注意事项 |
+| [安装、升级与数据目录](guides/v7-local-upgrade.md) | EXE 安装版与便携版路径、数据目录结构与升级注意事项 |
 | [安装包精简](guides/package-slimming.md) | 生产运行依赖构成与测试工具分离原则 |
 | [运行架构](architecture/v7-architecture.md) | Rust Core、Slint 桌面端、Native Host 与隔离播放器的进程所有权边界 |
 | [模块与功能衔接](architecture/v7-module-map.md) | 核心业务板块与对应源码模块位置 |

@@ -107,7 +107,7 @@ def transfer(engine, root, mode, via_proxy=False, pause_on_help=False, *, split_
                     raise AssertionError({'reason': 'no active tail helper',
                                           'snapshot': core.snapshot(), 'requests': requests}) from error
                 if crash_on_help:
-                    cache = root/'downloads/.hls-tasks'/tid
+                    cache = root/'downloads/.wanguan-tasks'/tid
                     def durable():
                         paths = list(cache.rglob('native-engine.ranges.json'))
                         if not paths:
@@ -131,7 +131,7 @@ def transfer(engine, root, mode, via_proxy=False, pause_on_help=False, *, split_
                     return task if task['status'] == 'paused' and task['active_workers'] == 0 else None
 
                 paused_task = wait(paused, 10)
-                cache = root/'downloads/.hls-tasks'/tid
+                cache = root/'downloads/.wanguan-tasks'/tid
                 checkpoints = list(cache.rglob('native-engine.ranges.json'))
                 assert len(checkpoints) == 1 and json.loads(checkpoints[0].read_text())['ranges']
                 assert paused_task['downloaded_bytes'] > SIZE // 2, paused_task
@@ -156,7 +156,7 @@ def transfer(engine, root, mode, via_proxy=False, pause_on_help=False, *, split_
             with output.open('rb') as stream:
                 actual = hashlib.file_digest(stream, 'sha256').hexdigest()
             assert output.stat().st_size == SIZE and actual == EXPECTED
-            wait(lambda: not (root/'downloads/.hls-tasks'/tid).exists())
+            wait(lambda: not (root/'downloads/.wanguan-tasks'/tid).exists())
             core.command({'kind': 'task_action', 'task_id': tid, 'action': 'delete_files'})
             assert not output.exists()
             if resumed is not None:

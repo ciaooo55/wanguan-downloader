@@ -375,26 +375,54 @@ fn same_path(left: &Path, right: &Path) -> bool {
     normalized_path(left) == normalized_path(right)
 }
 
-fn manifest_is_owned(path: &Path, host: &Path, allowlist_field: &str) -> bool {
-    let Ok(bytes) = std::fs::read(path) else {
-        return false;
+fn manifest_is_owned(path: &Path, host: &Path, allowlist_field: &str) -> Result<bool, String> {
+    // Only this installation's exact generated path identifies it when the JSON is
+    // gone or truncated. The user-wide fallback may belong to another installation.
+    let filename = match allowlist_field {
+        "allowed_origins" => CHROMIUM_MANIFEST,
+        "allowed_extensions" => FIREFOX_MANIFEST,
+        _ => return Ok(false),
+    };
+    let local = same_path(path, &host.with_file_name(filename));
+    let read_error = |err: std::io::Error| {
+        if err.kind() == std::io::ErrorKind::NotFound {
+            Ok(local)
+        } else if local {
+            Err(format!(
+                "inspect Native Host manifest {}: {err}",
+                path.display()
+            ))
+        } else {
+            Ok(false)
+        }
+    };
+    match std::fs::symlink_metadata(path) {
+        Ok(meta) if !meta.is_file() || crate::output_path::is_link_metadata(&meta) => {
+            return Ok(false);
+        }
+        Err(err) => return read_error(err),
+        _ => {}
+    }
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(err) => return read_error(err),
     };
     let Ok(value) = serde_json::from_slice::<Value>(&bytes) else {
-        return false;
+        return Ok(local);
     };
-    value.get("name").and_then(Value::as_str) == Some(HOST_NAME)
+    let name = value.get("name").and_then(Value::as_str);
+    let target = value.get("path").and_then(Value::as_str).map(Path::new);
+    if local {
+        return Ok(name.is_none_or(|name| name == HOST_NAME)
+            && target.is_none_or(|target| same_path(target, host)));
+    }
+    Ok(name == Some(HOST_NAME)
         && value.get("type").and_then(Value::as_str) == Some("stdio")
-        && value
-            .get("path")
-            .and_then(Value::as_str)
-            .map(Path::new)
-            .is_some_and(|manifest_host| {
-                manifest_host.is_absolute() && same_path(manifest_host, host)
-            })
+        && target.is_some_and(|target| target.is_absolute() && same_path(target, host))
         && value
             .get(allowlist_field)
             .and_then(Value::as_array)
-            .is_some_and(|items| !items.is_empty())
+            .is_some_and(|items| !items.is_empty()))
 }
 
 #[cfg(windows)]
@@ -414,7 +442,7 @@ fn delete_owned_key(
     let Some(current) = default_value_for_sid(key, user_sid)? else {
         return Ok(None);
     };
-    if !manifest_is_owned(&current, host, allowlist_field) {
+    if !manifest_is_owned(&current, host, allowlist_field)? {
         return Ok(None);
     }
     let full_key = user_sid.map_or_else(|| key.to_string(), |sid| format!(r"{sid}\{key}"));
@@ -468,16 +496,19 @@ fn cleanup_owned_manifests(
     let mut seen = HashSet::new();
     let mut removed = 0;
     for (path, allowlist_field) in candidates {
-        if !seen.insert(normalized_path(&path)) || !manifest_is_owned(&path, host, allowlist_field)
+        if !seen.insert(normalized_path(&path)) || !manifest_is_owned(&path, host, allowlist_field)?
         {
             continue;
         }
-        std::fs::remove_file(&path).map_err(|error| {
-            format!(
+        if let Err(error) = std::fs::remove_file(&path) {
+            if error.kind() == std::io::ErrorKind::NotFound {
+                continue;
+            }
+            return Err(format!(
                 "remove generated Native Host manifest {}: {error}",
                 path.display()
-            )
-        })?;
+            ));
+        }
         removed += 1;
     }
     Ok(removed)
@@ -595,16 +626,8 @@ mod tests {
         let (host, manifests) =
             prepare_manifests_with_fallback(&engine, || Ok(root.join("fallback"))).unwrap();
         assert!(host.is_absolute());
-        assert!(manifest_is_owned(
-            &manifests.chromium,
-            &host,
-            "allowed_origins"
-        ));
-        assert!(manifest_is_owned(
-            &manifests.firefox,
-            &host,
-            "allowed_extensions"
-        ));
+        assert!(manifest_is_owned(&manifests.chromium, &host, "allowed_origins").unwrap());
+        assert!(manifest_is_owned(&manifests.firefox, &host, "allowed_extensions").unwrap());
         let chromium: Value =
             serde_json::from_slice(&fs::read(&manifests.chromium).unwrap()).unwrap();
         assert_eq!(chromium["path"].as_str(), host.to_str());
@@ -634,16 +657,49 @@ mod tests {
         let (engine, root) = fixture();
         let host = expected_host(&engine, true).unwrap();
         let manifests = write_manifest_pair(&root, &host).unwrap();
-        assert!(manifest_is_owned(
-            &manifests.chromium,
-            &host,
-            "allowed_origins"
-        ));
+        assert!(manifest_is_owned(&manifests.chromium, &host, "allowed_origins").unwrap());
         assert!(!manifest_is_owned(
             &manifests.chromium,
             &root.join("OtherNativeHost.exe"),
             "allowed_origins"
-        ));
+        )
+        .unwrap());
+        fs::remove_dir_all(root).unwrap();
+    }
+
+    #[test]
+    fn broken_registrations_are_scoped_to_the_specific_install_and_browser() {
+        let (engine, root) = fixture();
+        let host = expected_host(&engine, true).unwrap();
+        let local = manifest_paths(&root);
+        let other = manifest_paths(&root.join("other"));
+        fs::create_dir(root.join("other")).unwrap();
+
+        for damaged in [None, Some("{"), Some("{}")] {
+            if let Some(content) = damaged {
+                fs::write(&local.chromium, content).unwrap();
+                fs::write(&other.chromium, content).unwrap();
+            }
+            assert!(manifest_is_owned(&local.chromium, &host, "allowed_origins").unwrap());
+            assert!(!manifest_is_owned(&local.chromium, &host, "allowed_extensions").unwrap());
+            assert!(!manifest_is_owned(&other.chromium, &host, "allowed_origins").unwrap());
+        }
+
+        let foreign = root.join("other").join(NATIVE_HOST_EXE);
+        fs::write(
+            &local.firefox,
+            manifest_bytes(&foreign, "allowed_extensions").unwrap(),
+        )
+        .unwrap();
+        let files = vec![
+            (local.chromium.clone(), "allowed_origins"),
+            (other.chromium.clone(), "allowed_origins"),
+            (local.firefox.clone(), "allowed_extensions"),
+        ];
+        assert_eq!(cleanup_owned_manifests(files, &host).unwrap(), 1);
+        assert!(!local.chromium.exists());
+        assert!(local.firefox.exists());
+        assert!(other.chromium.exists());
         fs::remove_dir_all(root).unwrap();
     }
 

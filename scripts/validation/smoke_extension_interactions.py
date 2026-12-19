@@ -425,7 +425,7 @@ def run(args):
             if args.partitioned_cookies:
                 if os.environ.get('WANGUAN_VM_ACCEPTANCE') != '1':
                     raise RuntimeError(
-                        'Partitioned-cookie fixture requires the isolated HLS VM acceptance guest'
+                        'Partitioned-cookie fixture requires the isolated Wanguan Downloader VM acceptance guest'
                     )
                 import datetime
                 from cryptography import x509
@@ -560,16 +560,16 @@ def run(args):
             ActionChains(driver).move_to_element(driver.find_element(By.TAG_NAME, "video")).perform()
             wait(lambda: driver.execute_script("return Boolean(document.querySelector('wanguan-media-panel')?.shadowRoot?.querySelector('.video-download:not(.identifying)'))"), "Public video not identified", 40)
             driver.execute_script("""
-                window.__hlsUiErrors=[];window.__hlsPointerEvents=[];
-                window.addEventListener('error',e=>window.__hlsUiErrors.push(e.message));
+                window.__wanguanUiErrors=[];window.__wanguanPointerEvents=[];
+                window.addEventListener('error',e=>window.__wanguanUiErrors.push(e.message));
                 for(const type of ['pointerdown','pointerup','pointercancel','lostpointercapture'])
-                    window.addEventListener(type,e=>window.__hlsPointerEvents.push({type,id:e.pointerId,buttons:e.buttons,target:e.composedPath()[0]?.className}),true);
+                    window.addEventListener(type,e=>window.__wanguanPointerEvents.push({type,id:e.pointerId,buttons:e.buttons,target:e.composedPath()[0]?.className}),true);
             """)
             driver.switch_to.default_content()
             driver.execute_script("""
-                window.__hlsShortcutCloseEvents=[];
+                window.__wanguanShortcutCloseEvents=[];
                 for(const type of ['pointerdown','pointerup','click'])
-                    window.addEventListener(type,e=>window.__hlsShortcutCloseEvents.push({
+                    window.addEventListener(type,e=>window.__wanguanShortcutCloseEvents.push({
                         type,id:e.pointerId??null,buttons:e.buttons??0,detail:e.detail??0,
                         x:e.clientX,y:e.clientY,
                         target:(()=>{const t=e.composedPath()[0];return t?{tag:t.tagName,className:typeof t.className==='string'?t.className:'',title:t.title||''}:null})()
@@ -802,12 +802,12 @@ def run(args):
                 except TimeoutError:
                     result['shortcut_close'].update({
                         'after': close_state(),
-                        'events': driver.execute_script('return window.__hlsShortcutCloseEvents||[]'),
+                        'events': driver.execute_script('return window.__wanguanShortcutCloseEvents||[]'),
                     })
                     raise RuntimeError(f'Top-level shortcut panel did not close after real click: {result["shortcut_close"]}')
                 result['shortcut_close'].update({
                     'after': close_state(),
-                    'events': driver.execute_script('return window.__hlsShortcutCloseEvents||[]'),
+                    'events': driver.execute_script('return window.__wanguanShortcutCloseEvents||[]'),
                 })
                 if not find_video():
                     raise RuntimeError('Player iframe was not restored after closing top-level shortcut panel')
@@ -1011,7 +1011,7 @@ def run(args):
                         const origin=new URL(page).origin;
                         const key=api.cookies.getPartitionKey ? (await api.cookies.getPartitionKey({tabId:tab.id,frameId:0})).partitionKey
                             : {topLevelSite:origin};
-                        const base={url:origin+'/',path:'/',name:'hlsqa_partition',secure:true,sameSite:'no_restriction'};
+                        const base={url:origin+'/',path:'/',name:'wanguanqa_partition',secure:true,sameSite:'no_restriction'};
                         const results=[];
                         results.push(await api.cookies.set({...base,value:'ordinary'}));
                         results.push(await api.cookies.set({...base,value:'partitioned',partitionKey:key}));
@@ -1038,10 +1038,10 @@ def run(args):
                 protected=core({'type':'load_credential','request_id':45,'credential_ref':handoff['offer']['credential_ref']})['protected_blob']
                 context=test_replay_context(protected)
                 cookies=context['request_contexts'][media_origin]['cookies']
-                selected=[c for c in cookies if c['name']=='hlsqa_partition']
+                selected=[c for c in cookies if c['name']=='wanguanqa_partition']
                 assert sorted(c['value'] for c in selected)==['ordinary','partitioned'],selected
-                assert 'hlsqa_partition=ordinary' in context['cookie'] and 'hlsqa_partition=partitioned' in context['cookie'],context['cookie']
-                assert 'hlsqa_partition=foreign' not in context['cookie'],context['cookie']
+                assert 'wanguanqa_partition=ordinary' in context['cookie'] and 'wanguanqa_partition=partitioned' in context['cookie'],context['cookie']
+                assert 'wanguanqa_partition=foreign' not in context['cookie'],context['cookie']
                 record('installed Native Host/Core preserves both same-name cookies and excludes foreign partition', selected)
             click_download_confirmation(evidence_path=evidence/'popup-confirmation.json', runtime=args.runtime)
             def popup_downloaded():
@@ -1102,8 +1102,8 @@ def run(args):
                           text: (document.body?.innerText || '').slice(0, 8000),
                           errors: [...document.querySelectorAll('.send-error,.error,[role="alert"]')]
                             .filter(visible).map(element => element.innerText || element.textContent || '').filter(Boolean),
-                          pageErrors: window.__hlsUiErrors,
-                          pointers: window.__hlsPointerEvents,
+                          pageErrors: window.__wanguanUiErrors,
+                          pointers: window.__wanguanPointerEvents,
                         };
                     ''')
                     result['popup_failure_screenshot'] = str(evidence/"failure-popup.png")

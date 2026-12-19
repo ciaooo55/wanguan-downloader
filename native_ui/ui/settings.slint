@@ -26,6 +26,10 @@ export component SettingsWindow inherits Window {
     callback action(string);
     callback site-rule-edited(int, string, string);
     callback site-rule-action(int, string);
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         VerticalLayout {
@@ -160,5 +164,6 @@ export component SettingsWindow inherits Window {
             AppButton { label: root.busy ? "关闭" : "取消"; clicked => { root.action("close"); } }
             AppButton { label: "保存设置"; busy-label: "保存中…"; busy: root.busy; icon: "save"; primary: true; clicked => { root.action("save"); } }
         }
+    }
     }
 }

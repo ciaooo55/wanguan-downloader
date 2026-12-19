@@ -36,6 +36,21 @@ pub(crate) fn bind_progress_commands(
                 )
             };
             match action.as_str() {
+                "hide_progress" if hud.window.upgrade().is_some_and(|item| item.get_failed()) => {
+                    match hud.select(|tasks, _| tasks.dismiss_current_failed()) {
+                        Some(next) => hud.show(
+                            hud_settings(),
+                            &fallback_download_dir(&presenter_settings),
+                            &next,
+                        ),
+                        None => {
+                            if let Some(item) = hud.window.upgrade() {
+                                item.set_failed(false);
+                            }
+                            hud.hide();
+                        }
+                    }
+                }
                 "hide_progress" => {
                     let remaining = hud
                         .tasks
@@ -50,19 +65,6 @@ pub(crate) fn bind_progress_commands(
                         let _ = item.hide();
                     }
                 }
-                "dismiss_failed" => match hud.select(|tasks, _| tasks.dismiss_current_failed()) {
-                    Some(next) => hud.show(
-                        hud_settings(),
-                        &fallback_download_dir(&presenter_settings),
-                        &next,
-                    ),
-                    None => {
-                        if let Some(item) = hud.window.upgrade() {
-                            item.set_failed(false);
-                        }
-                        hud.hide();
-                    }
-                },
                 "toggle_expand" => {
                     if let Some(item) = hud.window.upgrade() {
                         let next = !item.get_expanded();
@@ -124,7 +126,7 @@ pub(crate) fn bind_progress_commands(
                         }
                     }
                 }
-                "pause" | "resume" | "retry" | "finish" | "cancel" => {
+                "pause" | "resume" | "retry" | "finish" | "cancel" | "refresh_url" => {
                     let task_id = hud
                         .tasks
                         .lock()
@@ -136,6 +138,26 @@ pub(crate) fn bind_progress_commands(
                             item.set_action_text("当前没有可操作的下载任务".into());
                         }
                         return;
+                    };
+                    let command = if action == "refresh_url" {
+                        let Some(item) = hud.window.upgrade() else {
+                            return;
+                        };
+                        let url = item.get_refresh_url().trim().to_owned();
+                        if !item.get_can_refresh() || url.is_empty() || item.get_action_busy() {
+                            return;
+                        }
+                        CoreCommand::RefreshTaskRequest {
+                            task_id: task_id.clone(),
+                            url,
+                            cookie: String::new(),
+                            auto_resume: true,
+                        }
+                    } else {
+                        CoreCommand::TaskAction {
+                            task_id: task_id.clone(),
+                            action: action.clone(),
+                        }
                     };
                     let action_gen = hud
                         .action_gen
@@ -155,6 +177,7 @@ pub(crate) fn bind_progress_commands(
                                 "pause" => "正在暂停…",
                                 "resume" => "正在继续…",
                                 "retry" => "正在重试…",
+                                "refresh_url" => "正在更新下载地址…",
                                 "finish" => "正在结束录制并保存…",
                                 _ => "正在取消…",
                             }
@@ -165,10 +188,7 @@ pub(crate) fn bind_progress_commands(
                     thread::spawn(move || {
                         let result = CoreIpcClient::connect().and_then(|mut client| {
                             client
-                                .command(CoreCommand::TaskAction {
-                                    task_id: task_id.clone(),
-                                    action: action.clone(),
-                                })
+                                .command(command)
                                 .and_then(core_feedback::command_result)
                         });
                         let window = hud.window.clone();

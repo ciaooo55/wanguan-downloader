@@ -91,7 +91,7 @@ def main() -> None:
         report_path.write_text(json.dumps(report, ensure_ascii=False, indent=2), encoding="utf-8")
 
     try:
-        with tempfile.TemporaryDirectory(prefix="hls-native-media-", dir=temporary_root) as name:
+        with tempfile.TemporaryDirectory(prefix="wanguan-native-media-", dir=temporary_root) as name:
             directory = Path(name)
             media = directory / "source.mp4"
             captions = directory / "captions.srt"
@@ -109,7 +109,7 @@ def main() -> None:
             http_requests = []
             required = {"Authorization": "Bearer native-fixture", "Cookie": "fixture=local",
                         "Referer": "https://native-fixture.invalid/page", "Origin": "https://native-fixture.invalid",
-                        "User-Agent": "HLS-Native-Fixture/1"}
+                        "User-Agent": "Wanguan-Native-Fixture/1"}
 
             class Handler(http.server.BaseHTTPRequestHandler):
                 def log_message(self, *_):

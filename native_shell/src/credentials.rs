@@ -2,17 +2,7 @@
 pub(crate) use crate::http_engine::request_origin;
 pub use wanguan_client::CredentialVault;
 
-pub(crate) fn sensitive_header_name(name: &str) -> bool {
-    let normalized = name.trim().to_ascii_lowercase();
-    normalized == "cookie"
-        || normalized == "authorization"
-        || normalized == "proxy-authorization"
-        || normalized.contains("token")
-        || normalized.contains("secret")
-        || normalized.contains("password")
-        || normalized.contains("api-key")
-        || normalized.contains("apikey")
-}
+pub(crate) use wanguan_client::request_validation::sensitive_header_name;
 
 thread_local! {
     static REPLAY_JSON: std::cell::RefCell<String> =

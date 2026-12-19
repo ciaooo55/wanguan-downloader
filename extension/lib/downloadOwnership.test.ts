@@ -77,7 +77,9 @@ describe('browser download ownership through registered event listeners', () => 
     mocks.native.mockImplementation(async message => {
       if (message.op === 'ping') return { ok: true }
       if (message.op === 'offer' || message.op === 'offer_local_file') return { ok: true, handoff: { id: 'handoff', status: 'pending' } }
-      if (message.op === 'handoff_status') return { ok: true, handoff: { id: 'handoff', status: 'accepted', task_status: taskStatus } }
+      if (message.op === 'handoff_status') return { ok: true, handoff: {
+        id: 'handoff', status: 'accepted', task_status: taskStatus, local_copy_verified: taskStatus === 'completed',
+      } }
       return { ok: false }
     })
     const background = await import('../entrypoints/background')
@@ -526,9 +528,9 @@ describe('browser download ownership through registered event listeners', () => 
         ...extraHeaders] })
   }
 
-  function directLink(href = 'https://site.test/export.zip') {
+  function directLink(href = 'https://site.test/export.zip', requestId?: string) {
     return new Promise<any>(resolve => listener(mocks.browser.runtime.onMessage)(
-      { type: 'intercept-download-link', href, filename: '' },
+      { type: 'intercept-download-link', href, filename: '', requestId },
       { url: 'https://site.test/', tab: { id: 7 }, frameId: 0 }, resolve,
     ))
   }
@@ -540,6 +542,25 @@ describe('browser download ownership through registered event listeners', () => 
       { url: 'https://site.test/', tab: { id: 7 }, frameId: 0 }, resolve,
     ))
   }
+
+  it.each([true, false])('matches large data exports without tab or referrer (Alt=%s)', async altBypass => {
+    const { localDownloadIntentUrl } = await import('./resources')
+    const size = 3 * 1024 * 1024
+    const url = 'data:text/csv,' + 'x'.repeat(size)
+    const href = await localDownloadIntentUrl(url)
+    local.enabled = altBypass
+    await new Promise(resolve => listener(mocks.browser.runtime.onMessage)(
+      { type: 'click-intent', href, pageUrl: item.referrer, altBypass, ctrlForce: !altBypass, generic: false },
+      { tab: { id: 7 }, frameId: 0 }, resolve,
+    ))
+    item = { ...item, url, finalUrl: url, referrer: '', tabId: undefined, totalBytes: size, fileSize: size, bytesReceived: size }
+    const created = listener(mocks.browser.downloads.onCreated)({ ...item })
+    await vi.advanceTimersByTimeAsync(1_500)
+    await created
+    const offers = mocks.native.mock.calls.filter(([message]) => message.op === 'offer_local_file')
+    expect(offers).toHaveLength(altBypass ? 0 : 1)
+    if (!altBypass) expect(offers[0][0].explicit_user_action).toBe(true)
+  })
 
   it.each([8, undefined, 7])('isolates Alt after another tab exported identical data inline, browser tab=%s', async tabId => {
     const { localDownloadIntentUrl } = await import('./resources')
@@ -661,10 +682,28 @@ describe('browser download ownership through registered event listeners', () => 
     mocks.native.mockImplementation(async message => message.op === 'handoff_status'
       ? { ok: true, handoff: null } : { ok: false })
     const requestId = `export:${'b'.repeat(32)}`
-    const status = await localExport({ type: 'check-local-export', requestId })
+    const status = await localExport({ type: 'check-intercept', requestId })
     expect(status).toMatchObject({ ownership_uncertain: true, client_request_id: requestId })
     expect(status.browserFallback).not.toBe(true)
     expect(mocks.native.mock.calls.some(([m]) => m.op === 'offer_local_file')).toBe(false)
+  })
+
+  it('recovers a direct click by its content-script receipt even after desktop cancellation', async () => {
+    const requestId = `download:${'c'.repeat(32)}`
+    const handoff = { id: 'direct-receipt', status: 'pending' }
+    mocks.native.mockImplementation(async message => {
+      if (message.op === 'ping') return { ok: true }
+      if (message.op === 'offer' && message.resource.client_request_id === requestId) return { ok: true, handoff }
+      if (message.op === 'handoff_status' && message.client_request_id === requestId) {
+        return { ok: true, handoff: { ...handoff, status: 'canceled' } }
+      }
+      return { ok: false }
+    })
+    const click = directLink(undefined, requestId)
+    await vi.advanceTimersByTimeAsync(500)
+    expect(await click).toMatchObject({ handoff, browserFallback: false })
+    expect(await localExport({ type: 'check-intercept', requestId })).toMatchObject({ ok: true })
+    expect(mocks.native.mock.calls.filter(([m]) => m.op === 'offer')).toHaveLength(1)
   })
 
   it('falls back once on a refused export but does not duplicate an admitted export after a presenter error', async () => {
@@ -1165,6 +1204,26 @@ describe('browser download ownership through registered event listeners', () => 
     expect(mocks.browser.downloads.erase).not.toHaveBeenCalled()
   })
 
+  it('retains the browser original if the desktop copy disappeared before restart', async () => {
+    response()
+    const takeover = listener(mocks.browser.downloads.onCreated)({ ...item })
+    await vi.advanceTimersByTimeAsync(500)
+    await takeover
+    expect(local['local-browser-download-handoffs']).toHaveLength(1)
+    vi.clearAllTimers()
+    vi.resetModules()
+    session = {}
+    mocks.native.mockImplementation(async message => message.op === 'handoff_status'
+      ? { ok: true, handoff: { id: 'handoff', status: 'accepted', task_status: 'completed', local_copy_verified: false } }
+      : { ok: message.op === 'ping' })
+    const background = await import('../entrypoints/background')
+    ;(background.default as unknown as { main(): void }).main()
+    await vi.advanceTimersByTimeAsync(60_000)
+    expect(local['local-browser-download-handoffs']).toEqual([])
+    expect(mocks.browser.downloads.removeFile).not.toHaveBeenCalled()
+    expect(mocks.browser.downloads.erase).not.toHaveBeenCalled()
+  })
+
   it('waits for a durable local import identity when storage writes fail', async () => {
     let writable = false
     mocks.browser.storage.local.set.mockImplementation(async value => {
@@ -1196,7 +1255,7 @@ describe('browser download ownership through registered event listeners', () => 
     mocks.native.mockImplementation(async message => {
       if (message.op === 'offer_local_file') return reachable
         ? { ok: true, handoff: { id: 'local-receipt', status: 'pending' } } : uncertain
-      if (message.op === 'handoff_status') return { ok: true, handoff: { id: 'local-receipt', status: 'accepted', task_status: 'completed' } }
+      if (message.op === 'handoff_status') return { ok: true, handoff: { id: 'local-receipt', status: 'accepted', task_status: 'completed', local_copy_verified: true } }
       return { ok: false }
     })
     response(false, 'POST')
@@ -1247,7 +1306,7 @@ describe('browser download ownership through registered event listeners', () => 
     mocks.native.mockImplementation(async message => {
       if (message.op === 'offer_local_file') return { ok: true, handoff: { id: 'admitted-local', status: 'pending' } }
       if (message.op === 'handoff_status') return reachable
-        ? { ok: true, handoff: { id: 'admitted-local', status: 'accepted', task_status: 'completed' } }
+        ? { ok: true, handoff: { id: 'admitted-local', status: 'accepted', task_status: 'completed', local_copy_verified: true } }
         : { ok: false, transport_error: true, error: 'Core pipe read: closed' }
       return { ok: false }
     })
@@ -2183,20 +2242,20 @@ describe('browser download ownership through registered event listeners', () => 
 
   it('registers and dispatches the page-links harvest context menu only for http(s) tabs', async () => {
     expect(mocks.browser.contextMenus.create).toHaveBeenCalledWith(expect.objectContaining({
-      id: 'hls-download-page-links',
+      id: 'wanguan-download-page-links',
       title: '使用 Wanguan Downloader 下载页面全部链接',
       contexts: ['page'],
     }))
     mocks.browser.tabs.sendMessage.mockClear()
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-download-page-links', pageUrl: 'https://files.test/index.html', frameId: 0 },
+      { menuItemId: 'wanguan-download-page-links', pageUrl: 'https://files.test/index.html', frameId: 0 },
       { id: 7, url: 'https://files.test/index.html' },
     )
     expect(mocks.browser.tabs.sendMessage).toHaveBeenCalledWith(7, { type: 'collect-page-links' }, { frameId: 0 })
 
     mocks.browser.tabs.sendMessage.mockClear()
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-download-page-links', pageUrl: 'chrome://extensions', frameId: 0 },
+      { menuItemId: 'wanguan-download-page-links', pageUrl: 'chrome://extensions', frameId: 0 },
       { id: 7, url: 'chrome://extensions' },
     )
     expect(mocks.browser.tabs.sendMessage).not.toHaveBeenCalled()
@@ -2351,7 +2410,7 @@ describe('browser download ownership through registered event listeners', () => 
       .mockResolvedValueOnce({ ok: true, count: 3 })
 
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-download-page-links', pageUrl: 'https://cdimage.debian.org/iso-cd/', frameId: 5 },
+      { menuItemId: 'wanguan-download-page-links', pageUrl: 'https://cdimage.debian.org/iso-cd/', frameId: 5 },
       { id: 7, url: 'https://cdimage.debian.org/iso-cd/' },
     )
     await flush()
@@ -2475,7 +2534,7 @@ describe('browser download ownership through registered event listeners', () => 
           : { ok: false, code: 'core_unreachable', stage: 'core', error: '下载引擎未启动或无响应' }
       }
       if (message.op === 'handoff_status') {
-        return { ok: true, handoff: { id: 'local-after-unreachable', status: 'accepted', task_status: 'completed' } }
+        return { ok: true, handoff: { id: 'local-after-unreachable', status: 'accepted', task_status: 'completed', local_copy_verified: true } }
       }
       return { ok: false }
     })
@@ -3023,7 +3082,7 @@ describe('browser download ownership through registered event listeners', () => 
     const menuClick = listener(mocks.browser.contextMenus.onClicked)
     menuClick(
       {
-        menuItemId: 'hls-download-link',
+        menuItemId: 'wanguan-download-link',
         linkUrl: freshUrl,
         pageUrl: 'https://site.test/',
         frameId: 0,
@@ -3683,7 +3742,7 @@ describe('browser download ownership through registered event listeners', () => 
 
     // 1. Direct primary srcUrl and recorded variant srcUrl on same tab/frame/page are blocked for BOTH Cast and TVBox.
     for (const srcUrl of [primaryVideoUrl, variantVideoUrl]) {
-      for (const menuItemId of ['hls-cast-link', 'hls-push-tvbox-link'] as const) {
+      for (const menuItemId of ['wanguan-cast-link', 'wanguan-push-tvbox-link'] as const) {
         mocks.native.mockClear()
         mocks.browser.tabs.sendMessage.mockClear()
         delete session['download-error:7']
@@ -3704,7 +3763,7 @@ describe('browser download ownership through registered event listeners', () => 
 
     // 2. Ordinary single-track video on the same page/frame still casts and pushes to TVBox normally.
     mocks.native.mockClear()
-    for (const menuItemId of ['hls-cast-link', 'hls-push-tvbox-link'] as const) {
+    for (const menuItemId of ['wanguan-cast-link', 'wanguan-push-tvbox-link'] as const) {
       listener(mocks.browser.contextMenus.onClicked)(
         { menuItemId, srcUrl: singleTrackUrl, mediaType: 'video', pageUrl, frameId: 0 },
         { id: 7, url: pageUrl, title: 'Single Track Video' },
@@ -3716,7 +3775,7 @@ describe('browser download ownership through registered event listeners', () => 
     // 3. Ordinary context-menu download on the dual-track video URL is unaffected.
     mocks.native.mockClear()
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-download-link', srcUrl: primaryVideoUrl, mediaType: 'video', pageUrl, frameId: 0 },
+      { menuItemId: 'wanguan-download-link', srcUrl: primaryVideoUrl, mediaType: 'video', pageUrl, frameId: 0 },
       { id: 7, url: pageUrl, title: 'Bilibili Split Video' },
     )
     await flush()
@@ -3727,7 +3786,7 @@ describe('browser download ownership through registered event listeners', () => 
     mocks.browser.tabs.sendMessage.mockClear()
     delete session['download-error:7']
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-cast-link', srcUrl: 'blob:https://www.bilibili.com/mse-1', mediaType: 'video', pageUrl, frameId: 0 },
+      { menuItemId: 'wanguan-cast-link', srcUrl: 'blob:https://www.bilibili.com/mse-1', mediaType: 'video', pageUrl, frameId: 0 },
       { id: 7, url: pageUrl, title: 'MSE Blob' },
     )
     await flush()
@@ -3737,7 +3796,7 @@ describe('browser download ownership through registered event listeners', () => 
     // 5. Different frameId on the same page does NOT inherit frame 0's dual-track record.
     mocks.native.mockClear()
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-cast-link', srcUrl: primaryVideoUrl, mediaType: 'video', pageUrl, frameId: 5 },
+      { menuItemId: 'wanguan-cast-link', srcUrl: primaryVideoUrl, mediaType: 'video', pageUrl, frameId: 5 },
       { id: 7, url: pageUrl, title: 'Iframe Player' },
     )
     await flush()
@@ -3748,7 +3807,7 @@ describe('browser download ownership through registered event listeners', () => 
     mocks.browser.tabs.get.mockResolvedValue({ url: otherPageUrl })
     mocks.native.mockClear()
     listener(mocks.browser.contextMenus.onClicked)(
-      { menuItemId: 'hls-push-tvbox-link', srcUrl: primaryVideoUrl, mediaType: 'video', pageUrl: otherPageUrl, frameId: 0 },
+      { menuItemId: 'wanguan-push-tvbox-link', srcUrl: primaryVideoUrl, mediaType: 'video', pageUrl: otherPageUrl, frameId: 0 },
       { id: 7, url: otherPageUrl, title: 'Other Page' },
     )
     await flush()

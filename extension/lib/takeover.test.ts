@@ -134,7 +134,10 @@ describe('browser download takeover helpers', () => {
     expect(localFileTaskReadiness({ status: 'accepted', task_status: 'downloading', task_stage: 'checking' })).toBe('waiting')
     expect(localFileTaskReadiness({ status: 'accepted', task_status: 'failed', task_downloaded_bytes: 1024 })).toBe('browser-fallback')
     expect(localFileTaskReadiness({ status: 'rejected' })).toBe('browser-fallback')
-    expect(localFileTaskReadiness({ status: 'accepted', task_status: 'completed' })).toBe('safe-to-remove')
+    expect(localFileTaskReadiness({ status: 'accepted', task_missing: true })).toBe('browser-fallback')
+    expect(localFileTaskReadiness({ status: 'accepted', task_status: 'completed' })).toBe('browser-fallback')
+    expect(localFileTaskReadiness({ status: 'accepted', task_status: 'done', local_copy_verified: false })).toBe('browser-fallback')
+    expect(localFileTaskReadiness({ status: 'accepted', task_status: 'completed', local_copy_verified: true })).toBe('safe-to-remove')
   })
   it('matches same-URL early takeovers only to the DownloadItem tab after chain loss', () => {
     const entry = (requestId: string, tabId: number): EarlyBrowserTakeover => ({

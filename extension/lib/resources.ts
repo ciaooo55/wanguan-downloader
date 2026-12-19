@@ -3,6 +3,7 @@ import { isCommonMediaStreamUrl, isMseMediaSliceUrl } from './manifestSniff'
 import { httpOrigin } from './requestChain'
 import { isYouTubeManifestUrl, sameSiteVideoIdentity, youtubePageVideoId } from './siteManifest'
 import { removeRawQueryParameters } from './urlQuery'
+import { normalizeSiteRules, siteRule } from './siteRules'
 
 export type ResourceKind = 'hls' | 'dash' | 'media' | 'file'
 
@@ -1455,8 +1456,7 @@ export function normalizeHost(value = ''): string {
 }
 
 export function normalizeExcludedHosts(values: unknown): string[] {
-  if (!Array.isArray(values)) return []
-  return [...new Set(values.map(value => normalizeHost(String(value || ''))).filter(Boolean))].slice(0, 256)
+  return normalizeSiteRules(values, normalizeHost)
 }
 
 function hostnameOf(value: string): string {
@@ -1466,10 +1466,7 @@ function hostnameOf(value: string): string {
 export function isExcludedHost(value: string, excludedHosts: string[]): boolean {
   const host = normalizeHost(value)
   if (!host) return false
-  return excludedHosts.some(value => {
-    const rule = normalizeHost(value)
-    return Boolean(rule && (host === rule || host.endsWith(`.${rule}`)))
-  })
+  return siteRule(host, normalizeExcludedHosts(excludedHosts)) === true
 }
 
 /** Preserve the request identity the browser actually sent to one origin. */

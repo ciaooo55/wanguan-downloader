@@ -140,7 +140,7 @@ def run(args):
                 assert re.search(r'Input #0, [^\r\n]*\bmp4\b', decoded.stderr.decode(errors='replace'))
                 times = re.findall(rb'(?m)^out_time_us=(\d+)', decoded.stdout)
                 assert times and max(map(int, times)) >= 2_900_000, decoded.stdout.decode(errors='replace')
-                work = work_root / '.hls-tasks' / task['task_id']
+                work = work_root / '.wanguan-tasks' / task['task_id']
                 if keep_temp:
                     assert (work / 'segments').is_dir(), 'Opted-in segments were deleted'
                 else:
@@ -152,7 +152,7 @@ def run(args):
 
             tid = create('jpeg')
             assert requested.wait(20), 'JPEG fixture not requested'
-            task_dir = root / 'downloads' / '.hls-tasks' / tid
+            task_dir = root / 'downloads' / '.wanguan-tasks' / tid
             blocked_output = task_dir / 'merged.mp4'
             blocked_output.mkdir()
             gate.set()
@@ -207,7 +207,7 @@ def run(args):
             failed = settled(create('bad'))
             assert failed['status'] == 'failed' and failed['error_code'] == 'MEDIA_MERGE_FAILED', failed
             assert failed['error_stage'] == 'merging', failed
-            failed_dir = work_root / '.hls-tasks' / failed['task_id']
+            failed_dir = work_root / '.wanguan-tasks' / failed['task_id']
             # FFmpeg's diagnostic depends on which demuxer recognizes the invalid
             # input. The task must expose the actual stderr from this merge.
             log = failed_dir / 'ffmpeg-merge.log'

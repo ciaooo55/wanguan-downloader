@@ -38,6 +38,47 @@ fn observed_controller() -> (Rc<MediaController>, Rc<RefCell<Vec<CorePipeRequest
 }
 
 #[test]
+fn preview_hides_old_frame_and_retries_a_failed_second_after_reentry() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let (controller, _) = observed_controller();
+    controller.event(&track_event(1, ""));
+    let player = controller.player.borrow().as_ref().unwrap().clone_strong();
+    let (jobs, rx) = mpsc::sync_channel(1);
+    *controller.thumbnails.borrow_mut() = Some(jobs);
+    player.invoke_preview(2.0);
+    controller.show_thumbnail(
+        slint::Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(1, 1)),
+        2,
+    );
+    let preview = controller
+        .preview_window
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .clone_strong();
+    player.invoke_preview(2.9);
+    assert_eq!(preview.get_thumbnail().size().width, 1);
+    player.invoke_preview(3.2);
+    assert_eq!(preview.get_thumbnail().size().width, 0);
+    assert!(!preview.window().is_visible());
+
+    controller.preview_due.set(Some(Instant::now()));
+    controller.tick();
+    let (request_id, _, seconds) = rx.try_recv().unwrap();
+    assert_eq!(seconds, 3.0);
+    controller.response(&CorePipeResponse::PlayerThumbnail {
+        request_id,
+        jpeg_base64: "invalid".into(),
+    });
+    controller.tick();
+    assert!(rx.try_recv().is_err());
+    assert_eq!(preview.get_thumbnail().size().width, 0);
+    player.invoke_preview(-1.0);
+    player.invoke_preview(3.2);
+    assert!(controller.preview_due.get().is_some());
+}
+
+#[test]
 fn recovery_retries_initial_status_before_a_player_session_is_known() {
     crate::offscreen::OffscreenPlatform::init_test();
     let (controller, requests) = observed_controller();

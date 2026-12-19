@@ -31,6 +31,10 @@ export component QueueWindow inherits Window {
     callback select-profile(int);
     callback toggle-day(int);
     callback action(string);
+    FocusScope {
+        width: parent.width; height: parent.height;
+        focus-on-tab-navigation: false; focus-on-click: false;
+        key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
         DialogHeader { title: root.title; }
@@ -128,5 +132,6 @@ export component QueueWindow inherits Window {
             if root.can-assign: AppButton { label: "保存并移动所选任务"; enabled: !root.busy; clicked => { root.action("assign"); } }
             AppButton { label: root.busy ? "保存中…" : "保存队列"; icon: "save"; primary: true; enabled: !root.busy; clicked => { root.action("save"); } }
         }
+    }
     }
 }

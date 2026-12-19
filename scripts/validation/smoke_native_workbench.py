@@ -18,6 +18,11 @@ import threading
 import time
 
 
+PRODUCT_VERSION = json.loads(
+    (Path(__file__).resolve().parents[2] / "config/release/feature-parity.json").read_text(encoding="utf-8")
+)["product_version"]
+
+
 class Fixture:
     def __init__(self, directory: Path, media: bool = False, visual: bool = False, empty: bool = False):
         self.directory = directory
@@ -84,16 +89,22 @@ class Fixture:
         if kind == "hello":
             return dict(type="hello", protocol=request["protocol"], version=request["version"], pid=os.getpid())
         if kind == "capabilities":
-            # Exercise the legacy snapshot path too; paging has its own
-            # deterministic client regressions in crates/client.
-            return dict(type="capabilities", request_id=request_id, product_version="7.0.3",
+            return dict(type="capabilities", request_id=request_id, product_version=PRODUCT_VERSION,
                         protocol_version=1, commands=["player_embed_generation", "player_control_generation"] if self.media else [], settings=[], max_frame_bytes=4194304)
-        if kind == "snapshot":
+        if kind == "list_tasks":
+            cursor = request.get("after_task_id")
+            limit = request["limit"]
             with self.lock:
-                self.snapshots += 1
-                sequence = [100, 5000, 10000, 20][min(self.snapshots - 1, 3)]
-            return dict(type="snapshot", request_id=request_id, tasks=self.tasks,
-                        latest_sequence=sequence, browser_connected=False)
+                # Only a new snapshot advances the fault scenario. The presenter
+                # separately probes one row to read the browser connection flag.
+                if cursor is None and limit > 1:
+                    self.snapshots += 1
+                sequence = [100, 5000, 10000, 20][min(max(self.snapshots - 1, 0), 3)]
+                remaining = [t for t in self.tasks if cursor is None or t["task_id"] > cursor]
+                rows = remaining[:limit]
+                next_id = rows[-1]["task_id"] if len(remaining) > limit else None
+            return dict(type="task_page", request_id=request_id,
+                        page=dict(tasks=rows, next=next_id, sequence=sequence, browser_connected=False))
         if kind == "load_handoffs":
             return dict(type="handoffs", request_id=request_id, items=[])
         if kind in ("load_settings", "store_settings"):
@@ -205,7 +216,7 @@ def main() -> None:
     report = dict(scope="native-ui IPC fault fixture; no production download assertion",
                   ui_sha256=hashlib.sha256(args.ui.read_bytes()).hexdigest(), passed=False)
     try:
-        with tempfile.TemporaryDirectory(prefix="hls-native-workbench-", dir=temporary_root) as name:
+        with tempfile.TemporaryDirectory(prefix="wanguan-native-workbench-", dir=temporary_root) as name:
             directory = Path(name)
             if args.compact:
                 (directory / "ui").mkdir()

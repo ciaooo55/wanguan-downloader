@@ -43,8 +43,8 @@ OVERLAY_EXPRESSION = """
 (() => {
   const video = document.querySelector('video');
   if (!video) return false;
-  if (!window.__hlsOverlaySmokeStarted) {
-    window.__hlsOverlaySmokeStarted = true;
+  if (!window.__wanguanOverlaySmokeStarted) {
+    window.__wanguanOverlaySmokeStarted = true;
     // Exercise a real HTTP media source so the overlay must associate the
     // playing element with one concrete resource rather than stop at its
     // non-actionable identifying state.
@@ -54,7 +54,7 @@ OVERLAY_EXPRESSION = """
     video.playsInline = true;
     video.loop = true;
     video.src = mediaUrl;
-    void video.play().catch(error => { window.__hlsOverlaySmokeError = String(error); });
+    void video.play().catch(error => { window.__wanguanOverlaySmokeError = String(error); });
   }
   return [...document.querySelectorAll('*')].some(element => {
     const button = element.shadowRoot?.querySelector('.video-download');
@@ -173,7 +173,7 @@ def _wait_for_playback_started(driver: webdriver.Remote, browser_name: str) -> N
     diagnostics = driver.execute_script(
         "return {paused: document.querySelector('video')?.paused, "
         "readyState: document.querySelector('video')?.readyState, "
-        "error: window.__hlsOverlaySmokeError || ''}"
+        "error: window.__wanguanOverlaySmokeError || ''}"
     )
     raise RuntimeError(f"{browser_name} smoke media did not start playback: {diagnostics}")
 
@@ -194,7 +194,7 @@ def _wait_for_media_overlay(driver: webdriver.Remote, browser_name: str) -> None
           marker: document.documentElement.getAttribute(arguments[0]),
           paused: video?.paused,
           readyState: video?.readyState,
-          playbackError: window.__hlsOverlaySmokeError || '',
+          playbackError: window.__wanguanOverlaySmokeError || '',
           shadowHosts: [...document.querySelectorAll('*')].filter(element => element.shadowRoot).length,
           overlayLabels: [...document.querySelectorAll('*')].flatMap(element =>
             [...(element.shadowRoot?.querySelectorAll('.video-download') || [])].map(button => button.textContent)
@@ -577,7 +577,7 @@ def _exercise_chrome(
                     diagnostics["marker"] = marker
                     diagnostics["playback"] = _evaluate(
                         websocket_url,
-                        "({paused:document.querySelector('video')?.paused,readyState:document.querySelector('video')?.readyState,error:window.__hlsOverlaySmokeError||''})",
+                        "({paused:document.querySelector('video')?.paused,readyState:document.querySelector('video')?.readyState,error:window.__wanguanOverlaySmokeError||''})",
                     )
                     diagnostics["labels"] = _evaluate(
                         websocket_url,
@@ -648,9 +648,9 @@ def _exercise_chrome(
                         popup_websocket_url,
                         "(() => {"
                         "const button=document.querySelector('.scan-button');"
-                        "if(document.documentElement.dataset.popupReady==='ready'&&button&&!window.__hlsRescanSmoke){"
-                        "window.__hlsRescanSmoke=true;button.click();}"
-                        "return Boolean(window.__hlsRescanSmoke);"
+                        "if(document.documentElement.dataset.popupReady==='ready'&&button&&!window.__wanguanRescanSmoke){"
+                        "window.__wanguanRescanSmoke=true;button.click();}"
+                        "return Boolean(window.__wanguanRescanSmoke);"
                         "})()",
                     )
                     # CSS draws separators between facts; verify the accessible
@@ -662,7 +662,7 @@ def _exercise_chrome(
                         "width:document.body.getBoundingClientRect().width,"
                         "height:document.body.getBoundingClientRect().height,"
                         "background:getComputedStyle(document.body).backgroundColor,"
-                        "rescanTriggered:Boolean(window.__hlsRescanSmoke),"
+                        "rescanTriggered:Boolean(window.__wanguanRescanSmoke),"
                         "rescanBusy:Boolean(document.querySelector('.scan-button')?.disabled),"
                         "resourceCount:document.querySelectorAll('article').length,"
                         "resourceMeta:document.querySelector('.resource-facts')?.getAttribute('aria-label')||'',"

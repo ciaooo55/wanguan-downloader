@@ -830,10 +830,13 @@ impl CoreCoordinator {
                 CoreEvent::TaskCreated { .. } | CoreEvent::TaskUpdated { .. }
             )
         });
-        let has_duplicate_blocked = events
-            .iter()
-            .any(|envelope| matches!(&envelope.event, CoreEvent::DuplicateOffered { .. }));
-        if from_editor_override && !has_committed_task && has_duplicate_blocked {
+        let needs_choice = events.iter().any(|event| {
+            matches!(
+                &event.event, CoreEvent::DuplicateOffered { action, .. }
+                    if from_editor_override || action == "save_as"
+            )
+        });
+        if !has_committed_task && needs_choice {
             return Ok(events);
         }
         let task_id = events.iter().find_map(|envelope| match &envelope.event {

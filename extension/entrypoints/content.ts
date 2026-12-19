@@ -3,7 +3,7 @@ import { createSendResetTracker } from '../lib/sendResetTracker'
 import { browser } from 'wxt/browser'
 import { isolatedBridgeEvents } from '../lib/pageBridge'
 import { HOVER_DISMISS_DELAY_MS, clampOverlayPosition, mediaElementAtPoint, mediaOverlayAncestors, mediaOverlayMode, overlayActionFallback, overlayQualityOptions, overlayResourceDetails, overlaySendKey, safeResourceLocation, shouldKeepHoverOpen, visibleMediaRect, type OverlayAction, type OverlayQualityOption, type OverlayRect } from '../lib/mediaOverlay'
-import { TINY_AUDIO_BYTES, boundedConfidence, canonicalMediaUrl, classifyPlaybackSource, classifyResource, compactResources, hasProtectedYouTubeManifest, isGenericMediaName, isPlayableMediaResource, isSameDocumentPlaybackFallback, isSiteHostExcluded, mergeResources, normalizeHost, playerPlaybackResources, refreshedYouTubeFrameResource, resourceFingerprint, resourceId, resourceMatchesPlaybackSource, resourceRank, selectMediaVariant, visiblePlaybackResources, type MediaResource, type PlaybackContext } from '../lib/resources'
+import { TINY_AUDIO_BYTES, boundedConfidence, canonicalMediaUrl, classifyPlaybackSource, classifyResource, compactResources, hasProtectedYouTubeManifest, isGenericMediaName, isPlayableMediaResource, isSameDocumentPlaybackFallback, isSiteHostExcluded, mergeResources, normalizeExcludedHosts, normalizeHost, playerPlaybackResources, refreshedYouTubeFrameResource, resourceFingerprint, resourceId, resourceMatchesPlaybackSource, resourceRank, selectMediaVariant, visiblePlaybackResources, type MediaResource, type PlaybackContext } from '../lib/resources'
 import { patchKeyedChildren, setAttrIfChanged, setTextIfChanged, syncSelectOptions } from '../lib/domPatch'
 import { resourceQuality } from '../lib/hlsManifest'
 import { isMseMediaSliceUrl } from '../lib/manifestSniff'
@@ -307,9 +307,6 @@ export default defineContentScript({
     let excludedSiteHosts: string[] = []
     let suppressedHintHosts: string[] = []
     let tvboxConfigured: boolean | undefined
-    const normalizeHostList = (value: unknown): string[] => Array.isArray(value)
-      ? value.map(item => normalizeHost(String(item || ''))).filter(Boolean)
-      : []
     const currentSiteHosts = (): string[] => {
       const hosts = new Set<string>()
       const own = normalizeHost(location.hostname)
@@ -327,8 +324,8 @@ export default defineContentScript({
     }
     const isCurrentSiteExcluded = (): boolean => {
       if (!excludedSiteHosts.length && !suppressedHintHosts.length) return false
-      const combined = [...excludedSiteHosts, ...suppressedHintHosts]
-      return currentSiteHosts().some(siteHost => isSiteHostExcluded(siteHost, combined))
+      return currentSiteHosts().some(siteHost =>
+        isSiteHostExcluded(siteHost, excludedSiteHosts) || isSiteHostExcluded(siteHost, suppressedHintHosts))
     }
     const mediaOwnerIds = new WeakMap<HTMLMediaElement, string>()
     let nextMediaOwnerId = 1
@@ -2456,8 +2453,8 @@ export default defineContentScript({
     pendingPlaybackAudios.forEach(audio => markAudioPlayback(audio))
     pendingPlaybackAudios.clear()
     const applyStoredOverlayPrefs = (values: Record<string, unknown>) => {
-      if ('excludedHosts' in values) excludedSiteHosts = normalizeHostList(values.excludedHosts)
-      if ('suppressedSiteHints' in values) suppressedHintHosts = normalizeHostList(values.suppressedSiteHints)
+      if ('excludedHosts' in values) excludedSiteHosts = normalizeExcludedHosts(values.excludedHosts)
+      if ('suppressedSiteHints' in values) suppressedHintHosts = normalizeExcludedHosts(values.suppressedSiteHints)
       if ('tvboxConfigured' in values) {
         tvboxConfigured = typeof values.tvboxConfigured === 'boolean' ? values.tvboxConfigured : undefined
       }

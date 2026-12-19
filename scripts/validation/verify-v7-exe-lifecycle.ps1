@@ -66,7 +66,7 @@ function Get-RegistrationState {
         $parentKey = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey($relative)
         if ($null -ne $parentKey) {
             try {
-                $parentKey.GetSubKeyNames() | Where-Object { $_ -match 'hls.?downloader' } | Sort-Object | ForEach-Object { "HKEY_CURRENT_USER\$relative\$_" }
+                $parentKey.GetSubKeyNames() | Where-Object { $_ -eq 'com.ciaooo55.wanguan' } | Sort-Object | ForEach-Object { "HKEY_CURRENT_USER\$relative\$_" }
             } finally {
                 $parentKey.Dispose()
             }
@@ -77,7 +77,7 @@ function Get-RegistrationState {
 function Get-ShortcutState {
     $roots = @([Environment]::GetFolderPath('Desktop'), [Environment]::GetFolderPath('StartMenu'))
     return @($roots | ForEach-Object {
-        if (Test-Path -LiteralPath $_) { Get-ChildItem -LiteralPath $_ -Filter '*HLS*Downloader*.lnk' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName }
+        if (Test-Path -LiteralPath $_) { Get-ChildItem -LiteralPath $_ -Filter 'Wanguan Downloader.lnk' -File -Recurse -ErrorAction SilentlyContinue | Select-Object -ExpandProperty FullName }
     })
 }
 

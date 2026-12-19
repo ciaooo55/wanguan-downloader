@@ -39,8 +39,6 @@ const _: () = assert!(MAX_OUTBOUND_MESSAGE_BYTES <= 1024 * 1024);
 const DEFAULT_POPUP_SPEED_LIMIT_KIB: u64 = 1024;
 const RECOMMENDED_EXTENSION_VERSION: &str = env!("CARGO_PKG_VERSION");
 const MINIMUM_EXTENSION_VERSION: &str = env!("CARGO_PKG_VERSION");
-const FIREFOX_GUIDE_URL: &str =
-    "https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox";
 const CHROMIUM_RELEASE_URL: &str = "https://github.com/ciaooo55/wanguan-downloader/releases/latest";
 static NEXT_HANDOFF: AtomicU64 = AtomicU64::new(1);
 
@@ -295,7 +293,7 @@ impl<B: HostBackend> NativeHostSession<B> {
             "tvbox_configured": settings.tvbox_configured,
             "recommended_extension_version": RECOMMENDED_EXTENSION_VERSION,
             "minimum_extension_version": MINIMUM_EXTENSION_VERSION,
-            "extension_release_url": if browser == "Firefox" { FIREFOX_GUIDE_URL } else { CHROMIUM_RELEASE_URL },
+            "extension_release_url": if browser == "Firefox" { wanguan_client::FIREFOX_ADDON_URL } else { CHROMIUM_RELEASE_URL },
         }))
     }
 
@@ -430,6 +428,7 @@ fn public_handoff(handoff: &Handoff, task: Option<&TaskSnapshot>) -> Value {
     if let Some(task) = task {
         value["task_id"] = json!(task.task_id);
         value["task_status"] = json!(task.status);
+        value["local_copy_verified"] = json!(task.local_copy_verified);
         value["task_stage"] = json!(task.stage);
         value["task_downloaded_bytes"] = json!(task.downloaded_bytes);
         value["task_total_bytes"] = json!(task.total_bytes);

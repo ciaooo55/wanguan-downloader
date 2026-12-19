@@ -1,4 +1,4 @@
-import { Palette, ScrollView, ComboBox } from "std-widgets.slint";
+import { Palette } from "std-widgets.slint";
 
 export global Tokens {
     in-out property <bool> dark: false;
@@ -14,6 +14,8 @@ export global Tokens {
 
     // Windows 没有 SF Pro，中文沿用雅黑 UI；说明 12、正文 13、小标题 15、大标题 24。
     out property <string> type-face: "Microsoft YaHei UI";
+    // 品牌字（侧栏产品名）用衬线体，贴近 Claude 的标题气质；中文正文仍用 type-face。
+    out property <string> display-face: "Georgia";
     out property <length> text-caption: 12px;
     out property <length> text-body: 13px;
     out property <length> text-subtitle: 15px;
@@ -23,6 +25,8 @@ export global Tokens {
     out property <length> control-height-small: 24px;
     // 统一圆角：4 小标签、9 控件、10 列表、14 分组、16 面板、20 空状态。胶囊形用 height / 2。
     out property <length> small-radius: 4px;
+    // 菜单项：菜单 14px 圆角、内边距 6px，同心圆角即 8px。
+    out property <length> menu-item-radius: 8px;
     out property <length> control-radius: 9px;
     out property <length> row-radius: 10px;
     out property <length> card-radius: 14px;
@@ -30,86 +34,167 @@ export global Tokens {
     out property <length> hero-radius: 20px;
     out property <length> control-gap: 8px;
 
-    // 图标的米白与炭灰互换主次。控件、弹窗和列表共用下列语义色。
-    private property <color> ivory: #f6f0e6;
-    private property <color> charcoal: #343a42;
-    out property <color> canvas: dark ? #191d22 : ivory;
-    out property <color> rail: dark ? #20252b : #efe8dc;
-    out property <color> surface: dark ? #272c33 : #fffcf7;
-    out property <color> dialog: surface;
-    out property <color> surface-2: dark ? #20252b : ivory;
-    out property <color> surface-3: dark ? #383f47 : #e8e1d6;
-    out property <color> ink: dark ? ivory : #282e35;
-    out property <color> muted: dark ? #d2ccc2 : #50545a;
-    out property <color> faint: dark ? #bdb9b2 : #606165;
-    out property <color> line: dark ? #424850 : #ded6ca;
-    out property <color> hairline: ink.with-alpha(0.09);
-    out property <color> control-border: dark ? #a6a69f : #79766f;
+    // 配色参照 Claude：暖纸色底、近黑暖墨、陶土橙（terracotta）为唯一品牌强调色；暗色是暖炭灰而不是蓝灰。
+    // 强调色只用在主按钮、焦点、进度和少量图标上；侧栏选中、列表选中都用中性或极淡的陶土底，避免大块深色。
+    private property <color> paper: #faf9f5;
+    private property <color> terracotta: #bf5636;
+    out property <color> canvas: dark ? #262624 : paper;
+    out property <color> rail: dark ? #1f1e1d : #f3f1ea;
+    out property <color> surface: dark ? #30302e : #ffffff;
+    out property <color> dialog: dark ? #2b2b29 : surface;
+    out property <color> surface-2: dark ? #1f1e1d : #f5f4ee;
+    out property <color> surface-3: dark ? #3a3936 : #ebe9e1;
+    out property <color> ink: dark ? #f5f4ee : #1f1e1d;
+    out property <color> muted: dark ? #c2c0b6 : #5e5d59;
+    out property <color> faint: dark ? #a8a69e : #67665f;
+    out property <color> line: dark ? #3e3d39 : #e6e4dc;
+    out property <color> hairline: ink.with-alpha(0.08);
+    out property <color> control-border: dark ? #8a877e : #7d7a72;
     out property <color> border-strong: control-border;
-    out property <color> shadow: dark ? #00000040 : #30281d0d;
-    out property <color> menu: dark ? #30363e : surface;
-    out property <color> menu-shadow: dark ? #00000070 : #30281d2e;
+    out property <color> shadow: dark ? #00000040 : #1f1e1d0f;
+    out property <color> menu: dark ? #363633 : surface;
+    out property <color> menu-shadow: dark ? #00000080 : #1f1e1d29;
 
-    out property <color> accent: dark ? ivory : charcoal;
-    out property <color> accent-fill: accent;
-    out property <color> accent-hover: dark ? #fffaf1 : #464e58;
-    out property <color> accent-pressed: dark ? #e2d8c9 : #252b32;
-    out property <color> accent-soft: accent.with-alpha(0.09);
-    out property <color> accent-border: accent.with-alpha(0.30);
+    // accent = 文字/图标用的陶土色（各自底色上均过 AA）；accent-fill = 主按钮填充。
+    out property <color> accent: dark ? #e08a6b : #b3502f;
+    out property <color> accent-fill: dark ? #d97757 : terracotta;
+    out property <color> accent-hover: dark ? #e2876a : #ad4c2e;
+    out property <color> accent-pressed: dark ? #cc6d4e : #9c4329;
+    out property <color> accent-soft: accent.with-alpha(dark ? 0.14 : 0.09);
+    out property <color> accent-border: accent.with-alpha(0.35);
     out property <color> focus-ring: accent;
-    out property <color> on-accent: dark ? #20252b : #ffffff;
+    out property <color> on-accent: dark ? #1f1e1d : #ffffff;
     out property <color> on-danger: #ffffff;
     out property <color> on-accent-hover: on-accent.with-alpha(0.12);
     out property <color> on-accent-pressed: on-accent.with-alpha(0.20);
     out property <color> selected: accent-fill;
-    out property <color> task-selection: dark ? #444847 : #e4dccd;
-    out property <color> sidebar-selected: accent-fill;
+    out property <color> task-selection: dark ? #463830 : #f6ebe5;
+    // 侧栏选中项：中性浅底 + 墨色文字，图标换成陶土色（Claude 侧栏的做法）。
+    out property <color> sidebar-selected: dark ? #353532 : #e8e5dc;
+    out property <color> sidebar-selected-ink: ink;
+    out property <color> sidebar-selected-icon: accent;
 
-    out property <color> control-hover: ink.with-alpha(0.07);
-    out property <color> control-pressed: ink.with-alpha(0.12);
-    out property <color> control-fill: dark ? surface-3 : #eee7dc;
-    out property <color> control-fill-hover: dark ? #464d55 : #e6ddce;
-    out property <color> control-fill-pressed: dark ? #30363e : #ded3c2;
-    out property <color> control-stroke: ink.with-alpha(0.15);
+    out property <color> control-hover: ink.with-alpha(dark ? 0.07 : 0.05);
+    out property <color> control-pressed: ink.with-alpha(dark ? 0.12 : 0.09);
+    out property <color> control-fill: dark ? #3a3936 : #efede6;
+    out property <color> control-fill-hover: dark ? #44433f : #e8e5dc;
+    out property <color> control-fill-pressed: dark ? #34332f : #dedbd1;
+    out property <color> control-stroke: ink.with-alpha(dark ? 0.14 : 0.12);
     out property <color> segment-track: control-hover;
-    out property <color> segment-selected: dark ? #565d66 : surface;
-    out property <color> switch-off: dark ? #616873 : #b8b2a8;
-    out property <color> switch-knob: #ffffff;
+    out property <color> segment-selected: dark ? #4a4945 : surface;
+    out property <color> switch-off: dark ? #5c5b56 : #c9c6bc;
+    // 圆钮开关两态都用浅色（暗色下为暖白），陶土轨道上不再出现深色圆钮。
+    out property <color> switch-knob: dark ? #f5f4ee : #ffffff;
     out property <color> knob-shadow: #00000040;
 
-    out property <color> done: dark ? #83d6ad : #246747;
-    out property <color> warn: dark ? #f6c87f : #884d10;
-    out property <color> fail: dark ? #ffa097 : #ad3037;
-    out property <color> fail-fill: #b63138;
+    out property <color> done: dark ? #8fd1a8 : #2a7449;
+    out property <color> warn: dark ? #f0c070 : #8f5b00;
+    out property <color> fail: dark ? #ff9c90 : #b3261e;
+    out property <color> fail-fill: #b83a2e;
     out property <color> info: accent;
-    out property <color> success-surface: dark ? #1f3931 : #e5f2e8;
-    out property <color> warn-surface: dark ? #3d3020 : #fff1d9;
-    out property <color> fail-surface: dark ? #422627 : #ffeae6;
-    out property <color> info-bg: surface-2;
+    out property <color> success-surface: dark ? #253a2d : #eaf4ec;
+    out property <color> warn-surface: dark ? #3d3322 : #fbf1dc;
+    out property <color> fail-surface: dark ? #442925 : #fbeae6;
+    // 信息类胶囊/提示条用极淡的陶土底，暗色下比任务行亮一级。
+    out property <color> info-bg: dark ? #432f26 : #fbf1ec;
+    // 进度条轨道：暗色下要和任务行底拉开。
+    out property <color> track: dark ? #4a4945 : surface-3;
+    // 进度条填充上的横向高光（从左往右渐隐），主按钮顶部的竖向高光。
+    out property <color> progress-sheen: dark ? #ffffff26 : #ffffff52;
+    out property <color> button-sheen: dark ? #ffffff1a : #ffffff24;
     out property <color> info-surface: info-bg;
 
     out property <color> media-ink: accent;
-    out property <color> archive-ink: dark ? #d8bce7 : #76488c;
+    out property <color> archive-ink: dark ? #c4b0ec : #6c4fa0;
     out property <color> program-ink: done;
     out property <color> document-ink: warn;
 
-    out property <color> cinema-bg: #101317;
-    out property <color> cinema-bar: #191d22;
-    out property <color> cinema-subbar: #272c33;
+    out property <color> cinema-bg: #141413;
+    out property <color> cinema-bar: #1f1e1d;
+    out property <color> cinema-subbar: #30302e;
     // 播放器暗色舞台上的文字与控件（不随主题变化），强调色与 accent 的暗色版一致。
-    out property <color> cinema-ink: ivory;
-    out property <color> cinema-muted: #d2ccc2;
+    out property <color> cinema-ink: #faf9f5;
+    out property <color> cinema-muted: #c2c0b6;
     out property <color> cinema-track: #ffffff33;
     out property <color> cinema-track-hover: #ffffff4d;
-    out property <color> cinema-accent: ivory;
-    out property <color> cinema-warn: #ffb340;
-    out property <color> cinema-button: ivory;
+    out property <color> cinema-accent: #d97757;
+    out property <color> cinema-warn: #f0c070;
+    out property <color> cinema-button: #faf9f5;
     out property <color> cinema-button-hover: #ffffff;
-    out property <color> cinema-button-pressed: #dfd5c6;
-    out property <color> cinema-button-ink: #20252b;
+    out property <color> cinema-button-pressed: #e6e3d9;
+    out property <color> cinema-button-ink: #1f1e1d;
     out property <color> cinema-overlay-hover: #ffffff1f;
     out property <color> cinema-overlay-pressed: #ffffff33;
-    out property <color> cinema-border: #565d66;
+    out property <color> cinema-border: #4a4945;
+}
+
+// 图标查找表集中在全局函数里，Slint 只生成一份分支代码，避免每个动态图标都内联 65 条路径判断。
+global IconAtlas {
+    public pure function get(name: string) -> image {
+        if name == "subtitle" { return @image-url("../../assets/icons/captions.svg"); }
+        if name == "tvbox" { return @image-url("../../assets/icons/tv.svg"); }
+        if name == "new" { return @image-url("../../assets/icons/plus.svg"); }
+        if name == "more" { return @image-url("../../assets/icons/ellipsis.svg"); }
+        if name == "search" { return @image-url("../../assets/icons/search.svg"); }
+        if name == "close" { return @image-url("../../assets/icons/x.svg"); }
+        if name == "sun" { return @image-url("../../assets/icons/sun.svg"); }
+        if name == "network" { return @image-url("../../assets/icons/globe.svg"); }
+        if name == "connections" { return @image-url("../../assets/icons/network.svg"); }
+        if name == "security" { return @image-url("../../assets/icons/shield-check.svg"); }
+        if name == "notices" { return @image-url("../../assets/icons/bell.svg"); }
+        if name == "info" { return @image-url("../../assets/icons/info.svg"); }
+        if name == "save" { return @image-url("../../assets/icons/save.svg"); }
+        if name == "check" { return @image-url("../../assets/icons/check.svg"); }
+        if name == "clear-done" { return @image-url("../../assets/icons/list-checks.svg"); }
+        if name == "stop" { return @image-url("../../assets/icons/square.svg"); }
+        if name == "volume" { return @image-url("../../assets/icons/volume-2.svg"); }
+        if name == "muted" { return @image-url("../../assets/icons/volume-x.svg"); }
+        if name == "back" { return @image-url("../../assets/icons/rewind.svg"); }
+        if name == "forward" { return @image-url("../../assets/icons/fast-forward.svg"); }
+        if name == "fullscreen" { return @image-url("../../assets/icons/maximize.svg"); }
+        if name == "restore" { return @image-url("../../assets/icons/minimize.svg"); }
+        if name == "chevron-down" || name == "down" { return @image-url("../../assets/icons/chevron-down.svg"); }
+        if name == "chevron-up" || name == "up" { return @image-url("../../assets/icons/chevron-up.svg"); }
+        if name == "chevron-left" { return @image-url("../../assets/icons/chevron-left.svg"); }
+        if name == "chevron-right" { return @image-url("../../assets/icons/chevron-right.svg"); }
+        if name == "arrow-up" { return @image-url("../../assets/icons/arrow-up.svg"); }
+        if name == "arrow-down" { return @image-url("../../assets/icons/arrow-down.svg"); }
+        if name == "to-top" { return @image-url("../../assets/icons/arrow-up-to-line.svg"); }
+        if name == "to-bottom" { return @image-url("../../assets/icons/arrow-down-to-line.svg"); }
+        if name == "copy" { return @image-url("../../assets/icons/copy.svg"); }
+        if name == "play-circle" { return @image-url("../../assets/icons/circle-play.svg"); }
+        if name == "running" { return @image-url("../../assets/icons/download.svg"); }
+        if name == "queued" { return @image-url("../../assets/icons/clock.svg"); }
+        if name == "paused" { return @image-url("../../assets/icons/circle-pause.svg"); }
+        if name == "completed" { return @image-url("../../assets/icons/circle-check.svg"); }
+        if name == "failed" { return @image-url("../../assets/icons/circle-alert.svg"); }
+        if name == "media" { return @image-url("../../assets/icons/clapperboard.svg"); }
+        if name == "program" { return @image-url("../../assets/icons/layout-grid.svg"); }
+        if name == "archive" { return @image-url("../../assets/icons/archive.svg"); }
+        if name == "document" { return @image-url("../../assets/icons/file-text.svg"); }
+        if name == "file" { return @image-url("../../assets/icons/file.svg"); }
+        if name == "queue" { return @image-url("../../assets/icons/list-video.svg"); }
+        if name == "cast" { return @image-url("../../assets/icons/cast.svg"); }
+        if name == "import" { return @image-url("../../assets/icons/import.svg"); }
+        if name == "export" { return @image-url("../../assets/icons/upload.svg"); }
+        if name == "delete" { return @image-url("../../assets/icons/trash-2.svg"); }
+        if name == "drag" { return @image-url("../../assets/icons/grip-vertical.svg"); }
+        if name == "panel-right" { return @image-url("../../assets/icons/panel-right.svg"); }
+        if name == "bolt" { return @image-url("../../assets/icons/zap.svg"); }
+        if name == "disk" { return @image-url("../../assets/icons/database.svg"); }
+        if name == "details" { return @image-url("../../assets/icons/list.svg"); }
+        if name == "link" { return @image-url("../../assets/icons/link.svg"); }
+        if name == "folder" { return @image-url("../../assets/icons/folder.svg"); }
+        if name == "play" { return @image-url("../../assets/icons/play.svg"); }
+        if name == "pause" { return @image-url("../../assets/icons/pause.svg"); }
+        if name == "refresh" { return @image-url("../../assets/icons/refresh-cw.svg"); }
+        if name == "retry" { return @image-url("../../assets/icons/rotate-cw.svg"); }
+        if name == "settings" { return @image-url("../../assets/icons/settings.svg"); }
+        if name == "theme" { return @image-url("../../assets/icons/moon.svg"); }
+        if name == "batch" { return @image-url("../../assets/icons/list-plus.svg"); }
+        if name == "extension" { return @image-url("../../assets/icons/puzzle.svg"); }
+        return @image-url("../../assets/icons/file.svg");
+    }
 }
 
 // Lucide 0.468.0: one 24-unit grid and consistent rounded strokes throughout the UI.
@@ -120,72 +205,7 @@ export component WorkbenchIcon inherits Rectangle {
     Image {
         width: parent.width; height: parent.height;
         colorize: root.ink; image-fit: contain;
-        source:
-            root.name == "subtitle" ? @image-url("../../assets/icons/captions.svg") :
-            root.name == "tvbox" ? @image-url("../../assets/icons/tv.svg") :
-            root.name == "new" ? @image-url("../../assets/icons/plus.svg") :
-            root.name == "more" ? @image-url("../../assets/icons/ellipsis.svg") :
-            root.name == "search" ? @image-url("../../assets/icons/search.svg") :
-            root.name == "close" ? @image-url("../../assets/icons/x.svg") :
-            root.name == "sun" ? @image-url("../../assets/icons/sun.svg") :
-            root.name == "network" ? @image-url("../../assets/icons/globe.svg") :
-            root.name == "connections" ? @image-url("../../assets/icons/network.svg") :
-            root.name == "security" ? @image-url("../../assets/icons/shield-check.svg") :
-            root.name == "notices" ? @image-url("../../assets/icons/bell.svg") :
-            root.name == "info" ? @image-url("../../assets/icons/info.svg") :
-            root.name == "save" ? @image-url("../../assets/icons/save.svg") :
-            root.name == "check" ? @image-url("../../assets/icons/check.svg") :
-            root.name == "clear-done" ? @image-url("../../assets/icons/list-checks.svg") :
-            root.name == "stop" ? @image-url("../../assets/icons/square.svg") :
-            root.name == "volume" ? @image-url("../../assets/icons/volume-2.svg") :
-            root.name == "muted" ? @image-url("../../assets/icons/volume-x.svg") :
-            root.name == "back" ? @image-url("../../assets/icons/rewind.svg") :
-            root.name == "forward" ? @image-url("../../assets/icons/fast-forward.svg") :
-            root.name == "fullscreen" ? @image-url("../../assets/icons/maximize.svg") :
-            root.name == "restore" ? @image-url("../../assets/icons/minimize.svg") :
-            root.name == "chevron-down" ? @image-url("../../assets/icons/chevron-down.svg") :
-            root.name == "down" ? @image-url("../../assets/icons/chevron-down.svg") :
-            root.name == "chevron-up" ? @image-url("../../assets/icons/chevron-up.svg") :
-            root.name == "up" ? @image-url("../../assets/icons/chevron-up.svg") :
-            root.name == "chevron-left" ? @image-url("../../assets/icons/chevron-left.svg") :
-            root.name == "chevron-right" ? @image-url("../../assets/icons/chevron-right.svg") :
-            root.name == "arrow-up" ? @image-url("../../assets/icons/arrow-up.svg") :
-            root.name == "arrow-down" ? @image-url("../../assets/icons/arrow-down.svg") :
-            root.name == "to-top" ? @image-url("../../assets/icons/arrow-up-to-line.svg") :
-            root.name == "to-bottom" ? @image-url("../../assets/icons/arrow-down-to-line.svg") :
-            root.name == "copy" ? @image-url("../../assets/icons/copy.svg") :
-            root.name == "play-circle" ? @image-url("../../assets/icons/circle-play.svg") :
-            root.name == "running" ? @image-url("../../assets/icons/download.svg") :
-            root.name == "queued" ? @image-url("../../assets/icons/clock.svg") :
-            root.name == "paused" ? @image-url("../../assets/icons/circle-pause.svg") :
-            root.name == "completed" ? @image-url("../../assets/icons/circle-check.svg") :
-            root.name == "failed" ? @image-url("../../assets/icons/circle-alert.svg") :
-            root.name == "media" ? @image-url("../../assets/icons/clapperboard.svg") :
-            root.name == "program" ? @image-url("../../assets/icons/layout-grid.svg") :
-            root.name == "archive" ? @image-url("../../assets/icons/archive.svg") :
-            root.name == "document" ? @image-url("../../assets/icons/file-text.svg") :
-            root.name == "file" ? @image-url("../../assets/icons/file.svg") :
-            root.name == "queue" ? @image-url("../../assets/icons/list-video.svg") :
-            root.name == "cast" ? @image-url("../../assets/icons/cast.svg") :
-            root.name == "import" ? @image-url("../../assets/icons/import.svg") :
-            root.name == "export" ? @image-url("../../assets/icons/upload.svg") :
-            root.name == "delete" ? @image-url("../../assets/icons/trash-2.svg") :
-            root.name == "drag" ? @image-url("../../assets/icons/grip-vertical.svg") :
-            root.name == "panel-right" ? @image-url("../../assets/icons/panel-right.svg") :
-            root.name == "bolt" ? @image-url("../../assets/icons/zap.svg") :
-            root.name == "disk" ? @image-url("../../assets/icons/database.svg") :
-            root.name == "details" ? @image-url("../../assets/icons/list.svg") :
-            root.name == "link" ? @image-url("../../assets/icons/link.svg") :
-            root.name == "folder" ? @image-url("../../assets/icons/folder.svg") :
-            root.name == "play" ? @image-url("../../assets/icons/play.svg") :
-            root.name == "pause" ? @image-url("../../assets/icons/pause.svg") :
-            root.name == "refresh" ? @image-url("../../assets/icons/refresh-cw.svg") :
-            root.name == "retry" ? @image-url("../../assets/icons/rotate-cw.svg") :
-            root.name == "settings" ? @image-url("../../assets/icons/settings.svg") :
-            root.name == "theme" ? @image-url("../../assets/icons/moon.svg") :
-            root.name == "batch" ? @image-url("../../assets/icons/list-plus.svg") :
-            root.name == "extension" ? @image-url("../../assets/icons/puzzle.svg") :
-            @image-url("../../assets/icons/file.svg");
+        source: IconAtlas.get(root.name);
     }
 }
 
@@ -272,24 +292,26 @@ export component AppButton inherits Rectangle {
     min-width: root.icon-only ? Tokens.control-height : max(root.menu-item ? 0px : 60px, content.min-width);
     preferred-width: root.icon-only ? Tokens.control-height : content.preferred-width;
     horizontal-stretch: root.menu-item ? 1 : 0;
-    opacity: root.enabled || root.busy ? 1 : 0.4;
+    opacity: !root.enabled && !root.busy ? 0.4
+        : root.busy && !Tokens.reduce-motion ? 0.72 + 0.28 * abs(Math.mod(animation-tick() / 1000ms, 1) * 2 - 1)
+        : 1;
     animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     if root.icon-only || root.hint != "": Tooltip { text: @markdown("\{root.hint != "" ? root.hint : root.label}"); }
     FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: root.focus-visible && focus.has-focus; }
     body := Rectangle {
         x: root.inset; y: root.inset;
         width: root.width - 2 * root.inset; height: root.height - 2 * root.inset;
-        border-radius: root.menu-item ? Tokens.small-radius + 1px : Tokens.control-radius;
+        border-radius: root.menu-item ? Tokens.menu-item-radius : Tokens.control-radius;
         background: root.primary && root.danger ? (root.down ? Tokens.fail-fill.darker(0.15) : root.hover ? Tokens.fail-fill.brighter(0.08) : Tokens.fail-fill)
             : root.primary ? (root.down ? Tokens.accent-pressed.darker(0.12) : root.hover ? Tokens.accent-hover : Tokens.accent-fill)
             : root.checked ? (root.down ? Tokens.accent-soft.darker(0.15) : Tokens.accent-soft)
             : root.flat ? (root.down ? (root.inverse ? Tokens.on-accent-pressed : Tokens.control-pressed) : root.hover ? (root.inverse ? Tokens.on-accent-hover : Tokens.control-hover) : transparent)
             : (root.down ? Tokens.control-fill-pressed : root.hover ? Tokens.control-fill-hover : Tokens.control-fill);
-        border-width: 0px;
-        border-color: Tokens.control-stroke;
-        drop-shadow-offset-y: 0px;
-        drop-shadow-blur: 0px;
-        drop-shadow-color: root.primary ? (root.danger ? Tokens.fail-fill : Tokens.accent-fill).with-alpha(0.35) : Tokens.shadow;
+        border-width: root.flat || root.checked ? 0px : 1px;
+        border-color: root.primary ? (root.down ? transparent : Tokens.button-sheen) : Tokens.hairline;
+        drop-shadow-offset-y: root.primary && !root.down ? 1px : 0px;
+        drop-shadow-blur: root.primary && !root.down ? 4px : 0px;
+        drop-shadow-color: root.primary ? (root.danger ? Tokens.fail-fill : Tokens.accent-fill).with-alpha(Tokens.dark ? 0.30 : 0.24) : Tokens.shadow;
         animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     }
     // 内容不随按钮体内收（否则文字宽度少 2px 会被截断）；子元素不用 if：每个 if 在 Slint 生成代码里都会为每个使用处生成独立子组件。
@@ -426,38 +448,48 @@ export component MiddleElideText inherits HorizontalLayout {
     in property <int> font-weight: 400;
     spacing: 0px;
     min-width: 0px;
-    head-text := Text { text: root.head; color: root.color; font-size: root.font-size; font-weight: root.font-weight; overflow: elide; vertical-alignment: center; min-width: 0px; max-width: self.preferred-width; horizontal-stretch: 1; }
+    head-text := Text { text: root.head; color: root.color; font-size: root.font-size; font-weight: root.font-weight; overflow: elide; vertical-alignment: center; min-width: 0px; max-width: self.preferred-width; horizontal-stretch: 1; Tooltip { text: @markdown("\{root.head}\{root.tail}"); } }
     if root.tail != "": Text { text: root.tail; color: root.color; font-size: root.font-size; font-weight: root.font-weight; vertical-alignment: center; min-width: self.preferred-width; horizontal-stretch: 0; }
     Rectangle { horizontal-stretch: 1; min-width: 0px; }
 }
 
-// 圆形图标按钮（进度浮窗里进度条旁的暂停/继续、取消）：浅灰圆底，按下下沉，忙碌时显示省略号。
+// 圆形图标按钮（进度浮窗里进度条旁的暂停、继续和重试）：浅灰圆底，按下下沉，忙碌时显示省略号。
 // 两态按钮给 alt-icon：alternate 切换时两枚图标交叉淡入，换出的一枚同时缩小（暂停 ⇄ 继续）。
 export component RoundButton inherits Rectangle {
     in property <string> icon;
     in property <string> alt-icon;
     in property <bool> alternate;
     in property <string> label;
+    in property <bool> danger: false;
     in property <bool> enabled: true;
     in property <bool> busy;
     callback clicked;
     private property <bool> live: root.enabled && !root.busy;
+    private property <bool> hover: touch.has-hover && root.live;
+    private property <bool> down: touch.pressed && root.live;
     private property <bool> focus-visible;
+    private property <color> icon-ink: root.danger && (root.hover || root.down) ? Tokens.fail : Tokens.ink;
     width: Tokens.control-height;
     height: Tokens.control-height;
     accessible-role: button;
     accessible-label: root.label;
     accessible-enabled: root.live;
     accessible-action-default => { if root.live { root.clicked(); } }
-    opacity: root.enabled || root.busy ? 1 : 0.4;
+    opacity: !root.enabled && !root.busy ? 0.4
+        : root.busy && !Tokens.reduce-motion ? 0.72 + 0.28 * abs(Math.mod(animation-tick() / 1000ms, 1) * 2 - 1)
+        : 1;
     animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     Tooltip { text: @markdown("\{root.label}"); }
     FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; radius: root.height / 2; shown: root.focus-visible && focus.has-focus; }
     PressSurface {
-        pressed: touch.pressed && root.live;
+        pressed: root.down;
         radius: root.height / 2;
-        fill: touch.pressed && root.live ? Tokens.control-fill-pressed : touch.has-hover && root.live ? Tokens.control-fill-hover : Tokens.control-fill;
-        stroke: Tokens.control-stroke;
+        fill: root.danger && root.down ? Tokens.fail.with-alpha(0.22)
+            : root.danger && root.hover ? Tokens.fail-surface
+            : root.down ? Tokens.control-fill-pressed
+            : root.hover ? Tokens.control-fill-hover
+            : Tokens.control-fill;
+        stroke: root.danger && (root.hover || root.down) ? Tokens.fail.with-alpha(0.38) : Tokens.control-stroke;
         stroke-width: 1px;
         shadow-y: touch.pressed ? 0px : 1px;
         shadow-blur: touch.pressed ? 0px : 2px;
@@ -472,7 +504,7 @@ export component RoundButton inherits Rectangle {
         animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
         animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         name: root.busy ? "more" : root.icon;
-        ink: Tokens.ink;
+        ink: root.icon-ink;
     }
     WorkbenchIcon {
         x: (root.width - self.width) / 2;
@@ -483,7 +515,7 @@ export component RoundButton inherits Rectangle {
         animate width { duration: Tokens.motion-slow; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
         animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         name: root.alt-icon;
-        ink: Tokens.ink;
+        ink: root.icon-ink;
     }
     focus := FocusScope {
         enabled: root.live;
@@ -538,15 +570,17 @@ export component ChoiceButton inherits Rectangle {
             text: root.label;
             color: root.selected ? Tokens.accent : Tokens.ink;
             font-size: Tokens.text-body;
-            font-weight: 400;
+            font-weight: root.selected ? 600 : 400;
             horizontal-alignment: root.align-start ? left : center;
             vertical-alignment: center;
             overflow: elide;
             horizontal-stretch: root.align-start ? 1 : 0;
+            animate color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         }
         if root.align-start && root.selected: WorkbenchIcon { name: "check"; ink: Tokens.accent; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
     }
     opacity: enabled ? 1 : 0.58;
+    animate opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     private property <bool> focus-visible: false;
     forward-focus: focus;
     focus := FocusScope {
@@ -590,10 +624,11 @@ export component HotLineEdit inherits Rectangle {
     horizontal-stretch: 1;
     vertical-stretch: 0;
     border-radius: Tokens.control-radius;
-    background: Tokens.surface-2;
+    background: input.has-focus ? Tokens.surface : Tokens.surface-2;
     border-width: 1px;
-    border-color: input.has-focus ? Tokens.accent-border : transparent;
+    border-color: input.has-focus ? Tokens.accent-border : touch.has-hover && root.enabled ? Tokens.control-border.with-alpha(0.45) : Tokens.line;
     opacity: root.enabled ? 1 : 0.55;
+    animate background, border-color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     accessible-role: text-input;
     accessible-enabled: root.enabled;
     accessible-read-only: root.read-only;
@@ -606,7 +641,7 @@ export component HotLineEdit inherits Rectangle {
     }
     changed has-focus => { if !root.has-focus { root.revealed = false; } }
     FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: input.has-focus; }
-    TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     Rectangle {
         x: 8px; width: max(1px, root.width - (root.password ? 52px : 16px)); height: root.height;
         clip: true;
@@ -773,7 +808,7 @@ export component HotSwitch inherits Rectangle {
     width: 38px; height: 22px;
     horizontal-stretch: 0; vertical-stretch: 0;
     border-radius: self.height / 2;
-    background: root.checked ? Tokens.accent-fill : Tokens.switch-off;
+    background: root.checked ? Tokens.accent-fill : touch.has-hover && root.enabled ? Tokens.switch-off.darker(0.08) : Tokens.switch-off;
     opacity: root.enabled ? 1 : 0.4;
     animate background { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     accessible-role: switch;
@@ -789,9 +824,10 @@ export component HotSwitch inherits Rectangle {
         private property <length> knob-w: touch.pressed && !Tokens.reduce-motion ? 23px : 18px;
         width: self.knob-w; height: root.height - 4px; border-radius: self.height / 2; y: 2px;
         x: root.checked ? root.width - self.width - 2px : 2px;
-        background: root.checked ? Tokens.on-accent : Tokens.switch-knob;
+        background: Tokens.switch-knob;
         drop-shadow-offset-y: 1px; drop-shadow-blur: 3px; drop-shadow-color: Tokens.knob-shadow;
         animate x, width { duration: Tokens.motion-slow; easing: cubic-bezier(0.34, 1.56, 0.64, 1); }
+        animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     }
     focus := FocusScope {
         enabled: root.enabled;
@@ -901,98 +937,530 @@ export component SegmentMapBar inherits Rectangle {
     }
 }
 
+// 全应用共用的进度条：统一轨道、横向渐亮高光、平滑宽/色过渡，以及不定进度扫光（空闲时不读 animation-tick）。
+export component ProgressTrack inherits Rectangle {
+    in property <float> progress: 0;
+    in property <bool> determinate: true;
+    in property <bool> paused: false;
+    in property <bool> failed: false;
+    in property <bool> snap: false;
+    in property <color> tone: Tokens.accent;
+    height: 6px;
+    border-radius: self.height / 2;
+    background: Tokens.track;
+    clip: true;
+    private property <length> sweep-x: root.determinate || Tokens.reduce-motion || root.paused || root.failed ? self.width * 0.35 : (self.width * 1.32) * Math.mod(animation-tick() / 1600ms, 1) - self.width * 0.32;
+    // 确定进度：填充主体用纯色平滑过渡颜色，上方叠一层极轻的横向高光渐变。
+    Rectangle {
+        x: 0px;
+        width: root.progress <= 0 ? 0px : max(parent.height, parent.width * Math.clamp(root.progress, 0, 1));
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: root.tone;
+        opacity: root.determinate ? 1 : 0;
+        animate width { duration: root.snap ? 0ms : Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        animate background, opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        Rectangle {
+            visible: parent.width > 4px;
+            border-radius: parent.border-radius;
+            background: @linear-gradient(90deg, transparent 0%, Tokens.progress-sheen 100%);
+        }
+    }
+    // 不定进度扫光（未知大小 / 合并 / 校验中）。
+    Rectangle {
+        x: max(0px, root.sweep-x);
+        width: max(0px, min(parent.width, root.sweep-x + parent.width * 0.32) - max(0px, root.sweep-x));
+        height: parent.height;
+        border-radius: parent.border-radius;
+        background: root.tone;
+        opacity: root.determinate || root.failed ? 0 : 1;
+        animate background, opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+        Rectangle {
+            border-radius: parent.border-radius;
+            background: @linear-gradient(90deg, transparent 0%, Tokens.progress-sheen 50%, transparent 100%);
+        }
+    }
+}
+
 export component ScrollCue inherits Rectangle {
     in-out property <length> viewport-y;
     in property <length> viewport-height;
     in property <length> visible-height;
     in property <bool> interactive: false;
+    in property <bool> enabled: true;
     callback scrolled(length);
     private property <length> maximum: root.viewport-height - root.visible-height;
-    private property <length> track: max(1px, root.height - 24px);
-    private property <length> thumb: root.maximum <= 0px ? 0px : max(min(22px, root.height), root.track * (root.visible-height / max(1px, root.viewport-height)));
-    width: 14px;
+    private property <length> track: max(1px, root.height - 16px);
+    private property <length> thumb: root.maximum <= 0px ? 0px : max(min(28px, root.track), root.track * (root.visible-height / max(1px, root.viewport-height)));
+    private property <bool> hovered: root.interactive && root.enabled && touch.has-hover;
+    private property <bool> active: root.interactive && root.enabled && touch.pressed;
+    width: 12px;
     visible: root.maximum > 0.5px;
     thumb-bar := Rectangle {
-        x: parent.width - 7px;
-        width: 3.5px;
+        width: root.active || root.hovered ? 6px : 3.5px;
+        x: parent.width - self.width - 3px;
         border-radius: self.width / 2;
-        y: 12px + (root.track - root.thumb) * Math.clamp(-root.viewport-y / max(1px, root.maximum), 0, 1);
+        y: 8px + (root.track - root.thumb) * Math.clamp(-root.viewport-y / max(1px, root.maximum), 0, 1);
         height: root.thumb;
-        background: Tokens.dark ? Tokens.faint.with-alpha(0.76) : Tokens.muted.with-alpha(0.45);
+        background: root.active ? Tokens.accent.with-alpha(0.82)
+            : root.hovered ? Tokens.muted.with-alpha(Tokens.dark ? 0.85 : 0.65)
+            : Tokens.faint.with-alpha(Tokens.dark ? 0.55 : 0.38);
+        animate width, background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     }
-    if root.interactive: TouchArea {
-        mouse-cursor: pointer;
+    touch := TouchArea {
+        enabled: root.interactive && root.enabled;
+        mouse-cursor: root.interactive && root.enabled ? pointer : default;
         pointer-event(event) => {
-            if root.maximum > 0.5px && (event.kind == PointerEventKind.down || (event.kind == PointerEventKind.move && self.pressed)) {
-                root.viewport-y = -root.maximum * Math.clamp((self.mouse-y - 12px - root.thumb / 2) / max(1px, root.track - root.thumb), 0, 1);
+            if root.interactive && root.enabled && root.maximum > 0.5px && (event.kind == PointerEventKind.down || (event.kind == PointerEventKind.move && self.pressed)) {
+                root.viewport-y = -root.maximum * Math.clamp((self.mouse-y - 8px - root.thumb / 2) / max(1px, root.track - root.thumb), 0, 1);
                 root.scrolled(root.viewport-y);
             }
+        }
+        scroll-event(event) => {
+            if root.enabled && root.maximum > 0.5px && event.delta-y != 0 {
+                root.viewport-y = Math.clamp(root.viewport-y + event.delta-y, -root.maximum, 0px);
+                root.scrolled(root.viewport-y);
+                return accept;
+            }
+            return reject;
         }
     }
 }
 
 export component HotScrollView {
     in property <bool> enabled: true;
-    out property <length> visible-width <=> sv.visible-width;
-    out property <length> visible-height <=> sv.visible-height;
+    out property <length> visible-width: sv.width;
+    out property <length> visible-height: sv.height;
     in-out property <length> viewport-width <=> sv.viewport-width;
     in-out property <length> viewport-height <=> sv.viewport-height;
     in-out property <length> viewport-x <=> sv.viewport-x;
     in-out property <length> viewport-y <=> sv.viewport-y;
     in property <ScrollBarPolicy> vertical-scrollbar-policy: ScrollBarPolicy.as-needed;
     in property <ScrollBarPolicy> horizontal-scrollbar-policy: ScrollBarPolicy.as-needed;
-    callback scrolled <=> sv.scrolled;
+    callback scrolled <=> sv.flicked;
     min-height: 50px;
     min-width: 50px;
     horizontal-stretch: 1;
     vertical-stretch: 1;
     preferred-height: 100%;
     preferred-width: 100%;
-    sv := ScrollView {
+    // 直接用 Flickable + 自绘细悬浮滚动条，避开标准 Cupertino ScrollView 的 12px 深灰粗条。
+    sv := Flickable {
         x: 0px; y: 0px; width: root.width; height: root.height;
-        enabled: root.enabled;
-        vertical-scrollbar-policy: root.vertical-scrollbar-policy;
-        horizontal-scrollbar-policy: root.horizontal-scrollbar-policy;
+        interactive: false;
         @children
     }
     if root.vertical-scrollbar-policy != ScrollBarPolicy.always-off: ScrollCue {
         x: root.width - self.width; y: 0px; height: root.height;
-        viewport-y <=> sv.viewport-y; viewport-height: sv.viewport-height; visible-height: sv.visible-height;
+        interactive: true; enabled: root.enabled;
+        viewport-y <=> sv.viewport-y; viewport-height: sv.viewport-height; visible-height: sv.height;
+        scrolled => { root.scrolled(); }
     }
 }
 
-export component HotComboBox {
+// Claude 风格自绘下拉框：暖底细边、圆角弹窗菜单、选中项陶土勾，彻底取代系统蓝色 Cupertino 步进箭头。
+export component HotComboBox inherits Rectangle {
     in property <[string]> model;
     in property <bool> enabled: true;
     in property <string> a11y-label;
-    out property <bool> has-focus: cb.has-focus;
-    in-out property <int> current-index <=> cb.current-index;
-    in-out property <string> current-value <=> cb.current-value;
+    out property <bool> has-focus: (focus.has-focus || root.popup-open) && root.enabled;
+    in-out property <int> current-index: 0;
+    in-out property <string> current-value: root.model.length > 0 && root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
     callback selected(string);
-    min-width: cb.min-width;
-    min-height: cb.min-height;
-    preferred-width: cb.preferred-width;
-    preferred-height: cb.preferred-height;
-    horizontal-stretch: 1;
-    vertical-stretch: 0;
-    forward-focus: cb;
-    FocusScope {
-        width: root.width; height: root.height;
-        focus-on-tab-navigation: false;
-        focus-on-click: false;
-        forward-focus: cb;
-        // Slint 1.17 opens the popup on Enter but lets the key bubble.
-        key-pressed(event) => { if event.text == Key.Return { return accept; } return reject; }
-        cb := ComboBox {
-            x: 0px; y: 0px; width: root.width; height: root.height;
-            model: root.model;
-            enabled: root.enabled;
-            accessible-label: root.a11y-label;
-            selected(value) => { root.selected(value); }
+    private property <bool> popup-open: false;
+    private property <bool> focus-visible: false;
+    private property <length> item-h: 30px;
+    private property <int> visible-items: min(6, max(1, root.model.length));
+    private property <length> popup-scroll-y: 0px;
+    function update-value() {
+        if root.current-index >= 0 && root.current-index < root.model.length {
+            root.current-value = root.model[root.current-index];
+        } else {
+            root.current-value = "";
         }
     }
-    if !root.enabled: Rectangle {
-        x: 0px; y: 0px; width: root.width; height: root.height;
-        border-radius: Tokens.small-radius; border-width: 1px; border-color: Tokens.line;
+    function choose(index: int) {
+        if !root.enabled || root.model.length == 0 { return; }
+        root.current-index = Math.clamp(index, 0, root.model.length - 1);
+        root.update-value();
+        root.selected(root.current-value);
+    }
+    function open-popup() {
+        if !root.enabled || root.model.length == 0 { return; }
+        root.popup-scroll-y = -max(0, root.current-index - root.visible-items + 1) * root.item-h;
+        root.popup-open = true;
+        popup.show();
+    }
+    function close-popup() {
+        popup.close();
+        root.popup-open = false;
+        focus.focus();
+    }
+    init => { root.update-value(); }
+    changed model => {
+        if root.model.length == 0 {
+            root.current-index = 0;
+        } else {
+            root.current-index = Math.clamp(root.current-index, 0, root.model.length - 1);
+        }
+        root.update-value();
+    }
+    changed current-index => { root.update-value(); }
+    min-width: 96px;
+    min-height: 24px;
+    preferred-width: 160px;
+    preferred-height: Tokens.control-height;
+    horizontal-stretch: 1;
+    vertical-stretch: 0;
+    border-radius: Tokens.control-radius;
+    background: root.popup-open ? Tokens.surface
+        : touch.pressed && root.enabled ? Tokens.control-fill-pressed
+        : touch.has-hover && root.enabled ? Tokens.control-fill-hover
+        : Tokens.surface-2;
+    border-width: 1px;
+    border-color: root.has-focus || root.popup-open ? Tokens.accent-border
+        : touch.has-hover && root.enabled ? Tokens.control-border.with-alpha(0.45)
+        : Tokens.line;
+    opacity: root.enabled ? 1 : 0.55;
+    animate background, border-color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    forward-focus: focus;
+    accessible-role: combobox;
+    accessible-label: root.a11y-label;
+    accessible-enabled: root.enabled;
+    accessible-expandable: true;
+    accessible-expanded: root.popup-open;
+    accessible-value: root.current-value;
+    accessible-action-expand => { root.open-popup(); }
+    FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: root.focus-visible && focus.has-focus; }
+    Text {
+        x: 10px;
+        width: max(0px, parent.width - 32px);
+        height: parent.height;
+        text: root.current-value;
+        color: root.enabled ? Tokens.ink : Tokens.faint;
+        font-size: Tokens.text-body;
+        vertical-alignment: center;
+        overflow: elide;
+        accessible-role: none;
+    }
+    Image {
+        x: parent.width - 22px;
+        y: (parent.height - self.height) / 2;
+        width: 14px; height: 14px;
+        image-fit: contain;
+        colorize: root.popup-open || (touch.has-hover && root.enabled) ? Tokens.accent : Tokens.muted;
+        source: root.popup-open ? @image-url("../../assets/icons/chevron-up.svg") : @image-url("../../assets/icons/chevron-down.svg");
+    }
+    focus := FocusScope {
+        enabled: root.enabled;
+        focus-gained(reason) => { root.focus-visible = reason == FocusReason.tab-navigation; }
+        focus-lost(reason) => { root.focus-visible = false; }
+        key-pressed(event) => {
+            if !root.enabled { return reject; }
+            if event.text == Key.UpArrow {
+                if root.current-index > 0 { root.choose(root.current-index - 1); }
+                return accept;
+            }
+            if event.text == Key.DownArrow {
+                if root.current-index < root.model.length - 1 { root.choose(root.current-index + 1); }
+                return accept;
+            }
+            if event.text == Key.Return || event.text == " " {
+                root.open-popup();
+                return accept;
+            }
+            return reject;
+        }
+    }
+    touch := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? pointer : default;
+        clicked => {
+            focus.focus();
+            if root.popup-open {
+                popup.close();
+                root.popup-open = false;
+            } else {
+                root.open-popup();
+            }
+        }
+    }
+    popup := PopupWindow {
+        x: 0px;
+        y: root.height + 4px;
+        width: root.width;
+        height: root.visible-items * root.item-h + 12px;
+        close-policy: close-on-click-outside;
+        forward-focus: popup-focus;
+        popup-focus := FocusScope {
+            changed has-focus => {
+                if !self.has-focus { root.popup-open = false; }
+            }
+            key-pressed(event) => {
+                if event.text == Key.UpArrow {
+                    if root.current-index > 0 { root.choose(root.current-index - 1); }
+                    return accept;
+                }
+                if event.text == Key.DownArrow {
+                    if root.current-index < root.model.length - 1 { root.choose(root.current-index + 1); }
+                    return accept;
+                }
+                if event.text == Key.Return || event.text == Key.Escape {
+                    root.close-popup();
+                    return accept;
+                }
+                return reject;
+            }
+            Rectangle {
+                border-radius: Tokens.card-radius;
+                background: Tokens.menu;
+                border-width: 1px;
+                border-color: Tokens.line;
+                drop-shadow-offset-y: 8px;
+                drop-shadow-blur: 24px;
+                drop-shadow-color: Tokens.menu-shadow;
+                popup-flick := Flickable {
+                    x: 0px; y: 6px;
+                    width: parent.width;
+                    height: parent.height - 12px;
+                    interactive: false;
+                    viewport-width: self.width;
+                    viewport-height: root.model.length * root.item-h;
+                    viewport-y <=> root.popup-scroll-y;
+                    for value[index] in root.model: Rectangle {
+                        x: 6px;
+                        y: index * root.item-h;
+                        width: parent.width - 12px;
+                        height: root.item-h;
+                        border-radius: Tokens.menu-item-radius;
+                        background: index == root.current-index ? Tokens.sidebar-selected
+                            : item-touch.pressed ? Tokens.control-pressed
+                            : item-touch.has-hover ? Tokens.control-hover
+                            : transparent;
+                        Text {
+                            x: 10px;
+                            width: max(0px, parent.width - 32px);
+                            height: parent.height;
+                            text: value;
+                            color: index == root.current-index ? Tokens.ink : Tokens.muted;
+                            font-size: Tokens.text-body;
+                            font-weight: index == root.current-index ? 600 : 400;
+                            vertical-alignment: center; overflow: elide;
+                        }
+                        Text {
+                            x: parent.width - 22px;
+                            width: 14px; height: parent.height;
+                            text: index == root.current-index ? "✓" : "";
+                            color: Tokens.accent;
+                            font-size: Tokens.text-body;
+                            font-weight: 700;
+                            horizontal-alignment: center; vertical-alignment: center;
+                        }
+                        item-touch := TouchArea {
+                            mouse-cursor: pointer;
+                            clicked => {
+                                root.choose(index);
+                                root.close-popup();
+                            }
+                        }
+                    }
+                }
+                // 超出 6 项时显示轻量滚动位置指示条（无额外交互子树，节省代码生成体积）。
+                Rectangle {
+                    visible: popup-flick.viewport-height > popup-flick.height + 1px;
+                    x: parent.width - 6px;
+                    width: 3px;
+                    border-radius: 1.5px;
+                    height: max(20px, (parent.height - 16px) * (popup-flick.height / max(1px, popup-flick.viewport-height)));
+                    y: 8px + (parent.height - 16px - self.height) * Math.clamp(-root.popup-scroll-y / max(1px, popup-flick.viewport-height - popup-flick.height), 0, 1);
+                    background: Tokens.faint.with-alpha(0.5);
+                }
+            }
+        }
+    }
+}
+
+// Claude 风格多行文本框：与 HotLineEdit 共用暖底、焦点环与细滚动条，取代标准 Cupertino TextEdit。
+export component HotTextEdit inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> read-only: false;
+    in property <string> placeholder-text;
+    in property <length> font-size: Tokens.text-body;
+    in-out property <string> text <=> input.text;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(string);
+    forward-focus: input;
+    min-width: 160px;
+    min-height: 72px;
+    horizontal-stretch: 1;
+    border-radius: Tokens.control-radius;
+    background: input.has-focus ? Tokens.surface : Tokens.surface-2;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent-border : touch.has-hover && root.enabled ? Tokens.control-border.with-alpha(0.45) : Tokens.line;
+    opacity: root.enabled ? 1 : 0.55;
+    animate background, border-color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    accessible-role: text-input;
+    accessible-enabled: root.enabled;
+    accessible-read-only: root.read-only;
+    accessible-placeholder-text: root.placeholder-text;
+    accessible-value: root.text;
+    accessible-action-set-value(value) => {
+        if root.enabled && !root.read-only { root.text = value; root.edited(value); }
+    }
+    FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: input.has-focus; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    flick := Flickable {
+        x: 10px; y: 8px;
+        width: max(1px, root.width - 22px);
+        height: max(1px, root.height - 16px);
+        interactive: false;
+        viewport-width: self.width;
+        viewport-height: max(self.height, input.preferred-height);
+        Text {
+            x: 0px; y: 0px;
+            width: parent.width;
+            text: root.text == "" && input.preedit-text == "" ? root.placeholder-text : "";
+            color: Tokens.faint; font-size: root.font-size;
+            wrap: word-wrap; accessible-role: none;
+        }
+        ContextMenuArea {
+            enabled: root.enabled;
+            x: 0px; y: 0px;
+            width: parent.width;
+            height: max(flick.height, input.preferred-height);
+            Menu {
+                MenuItem { title: "剪切"; enabled: !root.read-only && root.text != ""; activated => { input.cut(); } }
+                MenuItem { title: "复制"; enabled: root.text != ""; activated => { input.copy(); } }
+                MenuItem { title: "粘贴"; enabled: !root.read-only; activated => { input.paste(); } }
+                MenuItem { title: "全选"; enabled: root.text != ""; activated => { input.select-all(); } }
+            }
+            input := TextInput {
+                width: parent.width;
+                height: max(flick.height, self.preferred-height);
+                enabled: root.enabled; read-only: root.read-only;
+                font-size: root.font-size; color: Tokens.ink;
+                single-line: false; wrap: word-wrap;
+                selection-background-color: Tokens.accent-fill;
+                selection-foreground-color: Tokens.on-accent;
+                accessible-role: none;
+                cursor-position-changed(position) => {
+                    if position.y + flick.viewport-y < 0px {
+                        flick.viewport-y = -position.y;
+                    } else if position.y + flick.viewport-y > flick.height - 20px {
+                        flick.viewport-y = min(0px, flick.height - position.y - 20px);
+                    }
+                }
+                edited => { root.edited(self.text); }
+            }
+        }
+    }
+    ScrollCue {
+        x: root.width - self.width; y: 2px; height: root.height - 4px;
+        interactive: true; enabled: root.enabled;
+        viewport-y <=> flick.viewport-y;
+        viewport-height: flick.viewport-height;
+        visible-height: flick.height;
+    }
+}
+
+// Claude 风格数值步进框：暖底细边 + 右侧减/加按钮，取代标准 Cupertino SpinBox。
+export component HotSpinBox inherits Rectangle {
+    in-out property <int> value: 0;
+    in property <int> minimum: 0;
+    in property <int> maximum: 100;
+    in property <int> step-size: 1;
+    in property <bool> enabled: true;
+    out property <bool> has-focus: input.has-focus;
+    callback edited(int);
+    function step(delta: int) {
+        if !root.enabled { return; }
+        let next = Math.clamp(root.value + delta, root.minimum, root.maximum);
+        if next != root.value {
+            root.value = next;
+            input.text = "\{root.value}";
+            root.edited(root.value);
+        }
+    }
+    init => { input.text = "\{root.value}"; }
+    changed value => {
+        if !input.has-focus && input.text != "\{root.value}" {
+            input.text = "\{root.value}";
+        }
+    }
+    min-width: 112px;
+    height: Tokens.control-height;
+    horizontal-stretch: 0;
+    vertical-stretch: 0;
+    border-radius: Tokens.control-radius;
+    background: input.has-focus ? Tokens.surface : Tokens.surface-2;
+    border-width: 1px;
+    border-color: input.has-focus ? Tokens.accent-border : touch.has-hover && root.enabled ? Tokens.control-border.with-alpha(0.45) : Tokens.line;
+    opacity: root.enabled ? 1 : 0.55;
+    animate background, border-color { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+    forward-focus: input;
+    accessible-role: spinbox;
+    accessible-enabled: root.enabled;
+    accessible-value: root.value;
+    accessible-value-minimum: root.minimum;
+    accessible-value-maximum: root.maximum;
+    accessible-value-step: root.step-size;
+    accessible-action-increment => { root.step(root.step-size); }
+    accessible-action-decrement => { root.step(-root.step-size); }
+    FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: input.has-focus; }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
+    HorizontalLayout {
+        padding-left: 8px; padding-right: 2px; spacing: 4px;
+        Rectangle {
+            horizontal-stretch: 1; clip: true;
+            input := TextInput {
+                width: parent.width; height: parent.height;
+                enabled: root.enabled;
+                input-type: InputType.number;
+                font-size: Tokens.text-body; color: Tokens.ink;
+                single-line: true; vertical-alignment: center; horizontal-alignment: right;
+                selection-background-color: Tokens.accent-fill;
+                selection-foreground-color: Tokens.on-accent;
+                accessible-role: none;
+                changed has-focus => {
+                    if !self.has-focus { self.text = "\{root.value}"; }
+                }
+                edited => {
+                    if self.text != "" && self.text.is-float() {
+                        root.value = Math.clamp(round(self.text.to-float()), root.minimum, root.maximum);
+                        root.edited(root.value);
+                    }
+                }
+                accepted => {
+                    if self.text != "" && self.text.is-float() {
+                        root.value = Math.clamp(round(self.text.to-float()), root.minimum, root.maximum);
+                    }
+                    self.text = "\{root.value}";
+                    root.edited(root.value);
+                }
+            }
+        }
+        Rectangle { width: 1px; height: parent.height - 8px; y: 4px; background: Tokens.line; }
+        Rectangle {
+            width: 22px; height: parent.height - 4px; y: 2px; border-radius: Tokens.control-radius - 2px;
+            background: dec.pressed && root.enabled ? Tokens.control-pressed : dec.has-hover && root.enabled ? Tokens.control-hover : transparent;
+            animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            Text { text: "−"; color: root.enabled && root.value > root.minimum ? Tokens.ink : Tokens.faint; font-size: Tokens.text-body; horizontal-alignment: center; vertical-alignment: center; }
+            dec := TouchArea {
+                enabled: root.enabled && root.value > root.minimum;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { root.step(-root.step-size); }
+            }
+        }
+        Rectangle {
+            width: 22px; height: parent.height - 4px; y: 2px; border-radius: Tokens.control-radius - 2px;
+            background: inc.pressed && root.enabled ? Tokens.control-pressed : inc.has-hover && root.enabled ? Tokens.control-hover : transparent;
+            animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
+            Text { text: "+"; color: root.enabled && root.value < root.maximum ? Tokens.ink : Tokens.faint; font-size: Tokens.text-body; horizontal-alignment: center; vertical-alignment: center; }
+            inc := TouchArea {
+                enabled: root.enabled && root.value < root.maximum;
+                mouse-cursor: self.enabled ? pointer : default;
+                clicked => { root.step(root.step-size); }
+            }
+        }
     }
 }

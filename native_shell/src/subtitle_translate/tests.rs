@@ -705,9 +705,39 @@ fn websocket_pcm_translation_and_seek_reset_use_real_transport() {
 }
 
 #[test]
+fn disabled_translation_blocks_browser_and_player_before_session_creation() {
+    let service = SubtitleService::default();
+    let core = CoreCoordinator::new(crate::PersistentCore::in_memory().unwrap());
+    for preferences in [json!({}), json!({"enabled":false})] {
+        service
+            .dispatch(
+                &core,
+                &json!({"action":"configure","provider":"qwencloud","preferences":preferences}),
+            )
+            .unwrap();
+        let mut request = json!({"action":"start","session_id":"test","owner":"owner",
+                                 "source":"auto","target":"zh"});
+        for player in [false, true] {
+            if player {
+                request["player_generation"] = json!(1);
+            }
+            let error = service.dispatch(&core, &request).unwrap_err();
+            assert!(error.contains("翻译已关闭"), "{error}");
+            assert!(service.sessions.lock().unwrap().is_empty());
+        }
+    }
+}
+
+#[test]
 fn stopping_sessions_do_not_exhaust_four_session_cap() {
     let service = SubtitleService::default();
     let core = CoreCoordinator::new(crate::PersistentCore::in_memory().unwrap());
+    service
+        .dispatch(
+            &core,
+            &json!({"action":"configure","provider":"qwencloud","preferences":{"enabled":true}}),
+        )
+        .unwrap();
     {
         let mut sessions = service.sessions.lock().unwrap();
         for i in 0..4 {
@@ -747,10 +777,7 @@ fn stopping_sessions_do_not_exhaust_four_session_cap() {
             }),
         )
         .unwrap_err();
-    assert!(
-        !err.contains("最多同时翻译四个网页"),
-        "stopping sessions must not block new sessions: {err}"
-    );
+    assert!(err.contains("API Key"), "{err}");
     // Resetting a stopping session must be rejected rather than resurrecting it.
     let reset_err = service
         .dispatch(

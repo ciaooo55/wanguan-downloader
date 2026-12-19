@@ -454,6 +454,7 @@ impl TokenBucket {
 
 struct ThrottleState {
     scoped: HashMap<String, TokenBucket>,
+    task_queues: HashMap<String, String>,
     hourly: RollingQuota,
     global_schedule: GlobalSchedule,
 }
@@ -540,6 +541,7 @@ fn throttle() -> &'static Mutex<ThrottleState> {
     THROTTLE.get_or_init(|| {
         Mutex::new(ThrottleState {
             scoped: HashMap::new(),
+            task_queues: HashMap::new(),
             hourly: RollingQuota::new(),
             global_schedule: GlobalSchedule::default(),
         })
@@ -617,6 +619,9 @@ pub fn configure_hourly_quota_mib(limit_mib: u64) {
 pub fn clear_scoped_limit(scope: &str) {
     if let Ok(mut state) = throttle().lock() {
         state.scoped.remove(scope);
+        if let Some(task_id) = scope.strip_prefix("task:") {
+            state.task_queues.remove(task_id);
+        }
         update_throttle_hints(&state);
     }
 }
@@ -630,12 +635,38 @@ pub fn sync_queue_limits<'a>(limits: impl IntoIterator<Item = (&'a str, u64)>) {
         state
             .scoped
             .retain(|scope, _| !scope.starts_with("queue:") || limits.contains_key(scope));
+        // Removing a queue moves its tasks to the default queue in the same settings commit.
+        for queue in state.task_queues.values_mut() {
+            if !limits.contains_key(queue) {
+                *queue = format!("queue:{}", crate::DEFAULT_QUEUE_ID);
+            }
+        }
         for (scope, limit) in limits {
             state
                 .scoped
                 .entry(scope)
                 .or_insert_with(TokenBucket::new)
                 .set_limit_kib(limit);
+        }
+        update_throttle_hints(&state);
+    }
+}
+
+pub(crate) fn move_active_transfers<'a>(
+    tasks: impl Iterator<Item = &'a str>,
+    profile: &crate::QueueProfile,
+) {
+    if let Ok(mut state) = throttle().lock() {
+        let scope = format!("queue:{}", profile.id);
+        state
+            .scoped
+            .entry(scope.clone())
+            .or_insert_with(TokenBucket::new)
+            .set_limit_kib(profile.speed_limit_kib);
+        for task_id in tasks {
+            if let Some(current) = state.task_queues.get_mut(task_id) {
+                current.clone_from(&scope);
+            }
         }
         update_throttle_hints(&state);
     }
@@ -655,6 +686,12 @@ pub fn configure_throttle_context(context: &ThrottleContext) {
         context.queue_limit_kib,
     );
     configure_scoped_limit(&format!("task:{}", context.task_id), context.task_limit_kib);
+    if let Ok(mut state) = throttle().lock() {
+        state.task_queues.insert(
+            context.task_id.clone(),
+            format!("queue:{}", context.queue_id),
+        );
+    }
 }
 
 pub fn current_throttle_context() -> Option<ThrottleContext> {
@@ -678,6 +715,7 @@ pub fn with_throttle_context<T>(context: Option<ThrottleContext>, work: impl FnO
 
 fn consume_bucket<E>(
     scope: &str,
+    queue_for: Option<&str>,
     nbytes: usize,
     check: &mut impl FnMut() -> Result<(), E>,
 ) -> Result<(), E> {
@@ -692,7 +730,16 @@ fn consume_bucket<E>(
         if scope == "global" {
             refresh_global_limit_at(&mut state, chrono_minutes_now());
         }
-        let Some(bucket) = state.scoped.get_mut(scope) else {
+        // A task may move while this very block is waiting for tokens.
+        let ThrottleState {
+            task_queues,
+            scoped,
+            ..
+        } = &mut *state;
+        let current_scope = queue_for
+            .and_then(|id| task_queues.get(id))
+            .map_or(scope, String::as_str);
+        let Some(bucket) = scoped.get_mut(current_scope) else {
             return Ok(());
         };
         if bucket.limit_bps <= 0.0 {
@@ -800,7 +847,7 @@ pub fn consume<E>(nbytes: usize, mut check: impl FnMut() -> Result<(), E>) -> Re
                 } else {
                     String::new()
                 },
-                if check_task {
+                if check_task || check_queue {
                     context.task_id.clone()
                 } else {
                     String::new()
@@ -811,13 +858,18 @@ pub fn consume<E>(nbytes: usize, mut check: impl FnMut() -> Result<(), E>) -> Re
         return Ok(());
     }
     if check_global {
-        consume_bucket("global", nbytes, &mut check)?;
+        consume_bucket("global", None, nbytes, &mut check)?;
     }
     if check_queue {
-        consume_bucket(&format!("queue:{queue_id}"), nbytes, &mut check)?;
+        consume_bucket(
+            &format!("queue:{queue_id}"),
+            Some(&task_id),
+            nbytes,
+            &mut check,
+        )?;
     }
     if check_task {
-        consume_bucket(&format!("task:{task_id}"), nbytes, &mut check)?;
+        consume_bucket(&format!("task:{task_id}"), None, nbytes, &mut check)?;
     }
     if check_hourly {
         consume_hourly_quota(nbytes, &mut check)?;
@@ -843,7 +895,6 @@ pub fn throttle_or_quota_active() -> bool {
         if context.global_limit_kib > 0
             || context.schedule_enabled
             || context.hourly_quota_mib > 0
-            || context.queue_limit_kib > 0
             || context.task_limit_kib > 0
         {
             return true;
@@ -870,10 +921,12 @@ pub fn throttle_or_quota_active() -> bool {
         return true;
     }
     if let Some(context) = ctx {
+        let initial = format!("queue:{}", context.queue_id);
+        let scope = state.task_queues.get(&context.task_id).unwrap_or(&initial);
         if !context.queue_id.is_empty()
             && state
                 .scoped
-                .get(&format!("queue:{}", context.queue_id))
+                .get(scope)
                 .is_some_and(|bucket| bucket.limit_bps > 0.0)
         {
             return true;
@@ -1273,6 +1326,10 @@ pub fn task_schedule_open(start: &str, stop: &str) -> bool {
 pub fn task_schedule_stop_hit(start: &str, stop: &str) -> bool {
     let (_, stop_hit) = task_schedule_state(start, stop, chrono_minutes_now(), unix_now());
     stop_hit
+}
+
+pub(crate) fn task_has_daily_window(start: &str, stop: &str) -> bool {
+    parse_hhmm(start).is_some() && parse_hhmm(stop).is_some()
 }
 
 /// 返回 (允许运行, 停止条件成立)。

@@ -1,6 +1,9 @@
 //! IPC and Windows helpers for clients that never own download state.
 #![cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 
+pub const FIREFOX_ADDON_URL: &str =
+    "https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/";
+
 pub use wanguan_protocol::*;
 pub mod cached_ipc;
 pub mod core_ipc;

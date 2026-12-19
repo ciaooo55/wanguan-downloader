@@ -3,7 +3,36 @@
 use super::*;
 use rusqlite::{Connection, OpenFlags};
 
-pub fn cleanup_uninstall_cache() -> Result<(), String> {
+#[derive(Default)]
+struct CleanupPlan {
+    files: Vec<PathBuf>,
+    dirs: Vec<PathBuf>,
+    parents: HashSet<PathBuf>,
+}
+
+impl CleanupPlan {
+    fn remove(self) -> Result<(), String> {
+        for file in self.files {
+            fs::remove_file(file).map_err(|e| e.to_string())?;
+        }
+        for dir in self.dirs {
+            match fs::remove_dir(dir) {
+                Ok(()) => {}
+                Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => {}
+                Err(e) => return Err(e.to_string()),
+            }
+        }
+        for parent in self.parents {
+            let _ = fs::remove_dir(parent);
+        }
+        Ok(())
+    }
+}
+
+/// 先检查整个清单，避免后一个任务的只读或占用文件导致前一个任务丢失断点。
+/// 注销系统登记后再执行一次预检，不信任先前进程获取的路径和锁状态。
+pub fn cleanup_uninstall_cache(check_only: bool) -> Result<(), String> {
+    let mut plan = CleanupPlan::default();
     let local = std::env::var_os("LOCALAPPDATA").ok_or("无法定位本地用户目录")?;
     let root = PathBuf::from(local).join("Wanguan Data");
     let db = root.join("data.db");
@@ -17,10 +46,10 @@ pub fn cleanup_uninstall_cache() -> Result<(), String> {
             }
         }
         crate::claim_v7_instance()?;
-        cleanup_database_cache(&db)?;
+        collect_database_cache(&db, &mut plan)?;
         let exports = wanguan_client::profile_paths::browser_export_dir(&db)?;
         if exports.try_exists().map_err(|e| e.to_string())? {
-            clean_directory(&exports, "browser-exports")?;
+            collect_directory(&exports, "browser-exports", &mut plan)?;
         }
     }
     let updates = wanguan_client::update_install::update_root();
@@ -30,13 +59,16 @@ pub fn cleanup_uninstall_cache() -> Result<(), String> {
                 return Err("拒绝通过重解析路径清理更新缓存".into());
             }
         }
-        clean_directory(&updates, "updates")?;
-        let _ = fs::remove_dir(updates.parent().unwrap());
+        collect_directory(&updates, "updates", &mut plan)?;
+        plan.parents.insert(updates.parent().unwrap().to_owned());
+    }
+    if !check_only {
+        plan.remove()?;
     }
     Ok(())
 }
 
-fn cleanup_database_cache(db: &Path) -> Result<(), String> {
+fn collect_database_cache(db: &Path, plan: &mut CleanupPlan) -> Result<(), String> {
     // 只读打开，不能为卸载创建、迁移或修复任务库。
     let connection = Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY)
         .map_err(|e| e.to_string())?;
@@ -112,8 +144,8 @@ fn cleanup_database_cache(db: &Path) -> Result<(), String> {
         return Err("任务目录中有成品或源文件，保留缓存".into());
     }
     for dir in dirs {
-        clean_directory(&dir, "")?;
-        let _ = fs::remove_dir(dir.parent().unwrap());
+        collect_directory(&dir, "", plan)?;
+        plan.parents.insert(dir.parent().unwrap().to_owned());
     }
     Ok(())
 }
@@ -147,7 +179,11 @@ fn update_artifact(version: &str, name: &str) -> bool {
             .is_some_and(|s| numeric_pair(s, '-'))
 }
 
-fn clean_directory(dir: &Path, kind: &str) -> Result<(), String> {
+fn collect_directory(dir: &Path, kind: &str, plan: &mut CleanupPlan) -> Result<(), String> {
+    let metadata = fs::symlink_metadata(dir).map_err(|e| e.to_string())?;
+    if !metadata.is_dir() || is_link_metadata(&metadata) {
+        return Err("拒绝清理非普通缓存目录".into());
+    }
     for file in fs::read_dir(dir).map_err(|e| e.to_string())? {
         let entry = file.map_err(|e| e.to_string())?;
         let path = entry.path();
@@ -176,7 +212,7 @@ fn clean_directory(dir: &Path, kind: &str) -> Result<(), String> {
                 }
                 _ => continue,
             };
-            clean_directory(&path, child)?;
+            collect_directory(&path, child, plan)?;
             continue;
         }
         let partial = name.strip_prefix('.').and_then(|s| s.strip_suffix(".part"));
@@ -226,7 +262,7 @@ fn clean_directory(dir: &Path, kind: &str) -> Result<(), String> {
                                 | ".preview-audio.m3u8.tmp"
                         ))
                     || name
-                        .strip_prefix(".hls-concat-")
+                        .strip_prefix(".wanguan-concat-")
                         .and_then(|s| s.strip_suffix(".tmp"))
                         .is_some_and(|s| numeric_pair(s, '-'))
                     || matches!(
@@ -246,19 +282,66 @@ fn clean_directory(dir: &Path, kind: &str) -> Result<(), String> {
             }
         };
         if generated {
-            fs::remove_file(&path).map_err(|e| e.to_string())?;
+            if meta.permissions().readonly() {
+                return Err(format!("缓存文件只读：{}", path.display()));
+            }
+            #[cfg(windows)]
+            {
+                use std::os::windows::fs::OpenOptionsExt;
+                use windows_sys::Win32::Storage::FileSystem::{
+                    DELETE, FILE_FLAG_OPEN_REPARSE_POINT,
+                };
+                OpenOptions::new()
+                    .access_mode(DELETE)
+                    .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT)
+                    .open(&path)
+                    .map_err(|e| format!("无法删除缓存文件 {}：{e}", path.display()))?;
+            }
+            plan.files.push(path);
         }
     }
-    match fs::remove_dir(dir) {
-        Ok(()) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::DirectoryNotEmpty => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
+    plan.dirs.push(dir.to_owned());
+    Ok(())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn blocked_later_task_preserves_earlier_checkpoint() {
+        let root = tempfile::tempdir().unwrap();
+        let first = root.path().join("task-1");
+        let second = root.path().join("task-2");
+        for dir in [&first, &second] {
+            fs::create_dir(dir).unwrap();
+            fs::write(dir.join("payload.downloading"), b"paused").unwrap();
+        }
+        let blocked = second.join("payload.downloading");
+        let original = fs::metadata(&blocked).unwrap().permissions();
+        let mut readonly = original.clone();
+        readonly.set_readonly(true);
+        fs::set_permissions(&blocked, readonly).unwrap();
+        let mut plan = CleanupPlan::default();
+        collect_directory(&first, "", &mut plan).unwrap();
+        let result = collect_directory(&second, "", &mut plan);
+        fs::set_permissions(&blocked, original).unwrap();
+        assert!(result.is_err());
+        #[cfg(windows)]
+        {
+            use std::os::windows::fs::OpenOptionsExt;
+            let _lock = OpenOptions::new()
+                .read(true)
+                .share_mode(0)
+                .open(&blocked)
+                .unwrap();
+            assert!(collect_directory(&second, "", &mut plan).is_err());
+        }
+        assert_eq!(
+            fs::read(first.join("payload.downloading")).unwrap(),
+            b"paused"
+        );
+    }
 
     #[test]
     fn cleanup_update_cache_respects_version_and_unrelated_files() {
@@ -277,18 +360,26 @@ mod tests {
         for name in generated.iter().chain(&preserved) {
             fs::write(dir.join(name), b"fixture").unwrap();
         }
-        clean_directory(&updates, "updates").unwrap();
+        let mut plan = CleanupPlan::default();
+        collect_directory(&updates, "updates", &mut plan).unwrap();
+        plan.remove().unwrap();
         assert!(generated.iter().all(|name| !dir.join(name).exists()));
         assert!(preserved.iter().all(|name| dir.join(name).is_file()));
     }
 
     #[test]
     fn uninstall_only_removes_recorded_cache_and_never_reuses_leftovers() {
-        let root = std::env::temp_dir().join(format!("hls-uninstall-test-{}", std::process::id()));
+        let root =
+            std::env::temp_dir().join(format!("wanguan-uninstall-test-{}", std::process::id()));
         fs::create_dir(&root).unwrap();
         let db = root.join("data.db");
         let work = root.join("custom");
-        let dir = work.join(".hls-tasks/task-1");
+        let dir = work.join(".wanguan-tasks/task-1");
+        let legacy = work.join(".hls-tasks/task-1");
+        fs::create_dir_all(&legacy).unwrap();
+        let legacy_file = legacy.join("payload.downloading");
+        fs::write(&legacy_file, b"legacy").unwrap();
+        assert!(validate_owned_task_directory(&legacy).is_err());
         let spec = TaskSpec {
             url: "https://example.test/file.zip".into(),
             filename: "file.zip".into(),
@@ -303,7 +394,7 @@ mod tests {
         for folder in ["segments", "audio", "playback-ready"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
-        fs::create_dir_all(work.join(".hls-tasks/task-2")).unwrap();
+        fs::create_dir_all(work.join(".wanguan-tasks/task-2")).unwrap();
         let generated = [
             "control",
             "payload.downloading",
@@ -330,16 +421,19 @@ mod tests {
             dir.join("payload.downloading").to_string_lossy().as_bytes(),
         )
         .unwrap();
-        assert!(cleanup_database_cache(&db).is_err());
+        assert!(collect_database_cache(&db, &mut CleanupPlan::default()).is_err());
         assert!(dir.join("payload.downloading").is_file());
         fs::remove_file(dir.join("published.path")).unwrap();
-        cleanup_database_cache(&db).unwrap();
+        let mut plan = CleanupPlan::default();
+        collect_database_cache(&db, &mut plan).unwrap();
+        plan.remove().unwrap();
         for name in generated {
             assert!(!dir.join(name).exists());
         }
         for name in preserve {
             assert_eq!(fs::read(dir.join(name)).unwrap(), b"keep");
         }
+        assert_eq!(fs::read(legacy_file).unwrap(), b"legacy");
         assert_eq!(fs::read(root.join("file.zip")).unwrap(), b"complete");
         let mut fresh = PersistentCore::in_memory().unwrap();
         fresh.handle(CoreCommand::CreateTask { spec }).unwrap();

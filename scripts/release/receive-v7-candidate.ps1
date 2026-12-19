@@ -45,7 +45,7 @@ try {
         # 此机器上 gh 的大文件重定向下载会停在零字节；curl 强制 IPv4，并限定连接和总耗时。
         $request = [Net.HttpWebRequest]::Create("https://api.github.com/repos/$Repository/actions/artifacts/$($artifact[0].id)/zip")
         $request.AllowAutoRedirect = $false
-        $request.UserAgent = 'hls-release-receiver'
+        $request.UserAgent = 'wanguan-release-receiver'
         $request.Accept = 'application/vnd.github+json'
         $request.Headers['Authorization'] = "Bearer $env:GH_TOKEN"
         $request.Timeout = 60000

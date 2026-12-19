@@ -3,12 +3,14 @@ import { browser } from 'wxt/browser'
 import { SubtitlePcm } from './subtitlePcm'
 import { captureSubtitleAudio, waitForSubtitleAudio } from './subtitleAudio'
 import { installSubtitleContent } from './subtitleContent'
+import { mountSubtitlePopup } from './subtitlePopup'
 import { resolveSubtitleAudioSource, subtitleAllowed, subtitleReadyEnd, subtitleSettings, visibleSubtitle } from './subtitleSettings'
 import { parseHlsManifest } from './hlsManifest'
 import { prefetchSubtitleAudio, subtitleWindowEnd } from './subtitlePrefetch'
 
 vi.mock('wxt/browser', () => ({
   browser: {
+    storage: { session: { get: vi.fn().mockResolvedValue({}) }, onChanged: { addListener: vi.fn(), removeListener: vi.fn() } },
     runtime: {
       id: 'test-ext',
       getURL: (path: string) => `moz-extension://fixture/${path}`,
@@ -310,6 +312,40 @@ describe('字幕的实际行为边界', () => {
     expect(info.audioTracks).toHaveLength(2)
     expect(info.audioTracks[0]).toMatchObject({ language: 'en', default: true, url: 'https://media.example/audio/en.m3u8?token=secret' })
     expect(info.audioTracks[1].url).toBeUndefined()
+  })
+
+  it('字幕服务恢复时清除轮询错误，但保留尚未解决的操作错误', async () => {
+    vi.useFakeTimers()
+    const nodes: any[] = []
+    const createElement = () => {
+      const node = { dataset: {}, options: [], setAttribute() {}, append() {}, replaceChildren() {} }
+      nodes.push(node)
+      return node
+    }
+    vi.stubGlobal('document', { createElement })
+    vi.stubGlobal('window', { addEventListener: vi.fn() })
+    vi.stubGlobal('Option', class {})
+    const send = browser.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>
+    send.mockRejectedValueOnce(new Error('服务断开')).mockResolvedValue({
+      ok: true, settings: subtitleSettings({ enabled: true }), pages: {}, pageUrl: 'https://site.test/', players: [],
+    })
+    try {
+      mountSubtitlePopup(createElement() as unknown as HTMLElement, 7)
+      const error = nodes.find(node => node.className === 'subtitle-error')
+      await vi.advanceTimersByTimeAsync(0)
+      expect(error.textContent).toBe('服务断开')
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(error.hidden).toBe(true)
+      send.mockRejectedValueOnce(new Error('无法保存设置'))
+      nodes.find(node => node.onchange).onchange()
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(error.textContent).toBe('无法保存设置')
+    } finally {
+      send.mockReset()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
   })
 
   it('无媒体元素的页面不启动 10 秒 subtitle-players 轮询，发现后轮询并在移除后发一次清空即停', async () => {

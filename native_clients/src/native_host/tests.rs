@@ -720,7 +720,7 @@ fn ping_reports_the_connected_extension_and_selects_its_update_page() {
             json!({"op":"ping","browser":"firefox","version":"7.0.3"}),
             "Firefox",
             "7.0.3",
-            FIREFOX_GUIDE_URL,
+            wanguan_client::FIREFOX_ADDON_URL,
         ),
         (
             json!({"op":"ping","browser":"edge","version":"11.0.2"}),

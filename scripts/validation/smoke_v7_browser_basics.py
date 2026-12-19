@@ -312,7 +312,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
                 (target.title===null || b.title===target.title));
             if(button)button.scrollIntoView({block:'start',inline:'nearest'});
         }
-        sendAsyncMessage('hls-qa-popup', {
+        sendAsyncMessage('wanguan-qa-popup', {
             ready:content.document.documentElement.dataset.popupReady,
             text:content.document.body.textContent,
             scale:content.devicePixelRatio,
@@ -326,9 +326,9 @@ ConvertTo-Json -InputObject @($matches) -Compress
             const b=[...document.querySelectorAll('panel browser')].find(b=>b.getAttribute('webextension-view-type')==='popup' && b.closest('panel')?.state==='open');
             if(!b){done({ready:'closed'});return}
             const mm=b.messageManager;
-            const listener=m=>{clearTimeout(timer);mm.removeMessageListener('hls-qa-popup',listener);done(m.data)};
-            const timer=setTimeout(()=>{mm.removeMessageListener('hls-qa-popup',listener);done({ready:'unavailable'})},1500);
-            mm.addMessageListener('hls-qa-popup',listener);mm.loadFrameScript(url,false);
+            const listener=m=>{clearTimeout(timer);mm.removeMessageListener('wanguan-qa-popup',listener);done(m.data)};
+            const timer=setTimeout(()=>{mm.removeMessageListener('wanguan-qa-popup',listener);done({ready:'unavailable'})},1500);
+            mm.addMessageListener('wanguan-qa-popup',listener);mm.loadFrameScript(url,false);
         """, 'data:application/javascript,' + quote(source))
 
     with tempfile.TemporaryDirectory(prefix='browser-basics-', dir=test_tmp()) as temporary:
@@ -373,7 +373,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
                         if not p.is_file(): continue
                         if args.stage == 'errors' and p.name == 'manifest.json':
                             manifest = json.loads(p.read_text(encoding='utf8'))
-                            manifest['browser_specific_settings']['gecko']['id'] = 'hls-qa-unregistered@example.test'
+                            manifest['browser_specific_settings']['gecko']['id'] = 'wanguan-qa-unregistered@example.test'
                             archive.writestr('manifest.json', json.dumps(manifest))
                         else: archive.write(p, p.relative_to(extension).as_posix())
                 options = FirefoxOptions()
@@ -526,7 +526,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
                 driver.get(fixture_url + '/index.html')
                 token = uuid.uuid4().hex
                 base = fixture_url + '/flower'
-                url = base + '.mp4?hls-entry=' + token
+                url = base + '.mp4?wanguan-entry=' + token
                 hashes={url:fixture_sha256}
                 link = driver.execute_script('const a=document.createElement("a");a.href=arguments[0];a.textContent="QA download";document.body.append(a);return a', url)
                 def context_command(element, label):
@@ -727,7 +727,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
                     browser_pid = driver.capabilities['moz:processID']
                 context_command(link, '使用 Wanguan Downloader 下载')
                 finish(url);record('actual-link-context-menu-confirmation-download-sha256')
-                urls=[base+'.mp4?hls-selection='+token+'-0',base+'-copy.mp4?hls-selection='+token+'-1']
+                urls=[base+'.mp4?wanguan-selection='+token+'-0',base+'-copy.mp4?wanguan-selection='+token+'-1']
                 hashes[urls[0]]=fixture_sha256
                 hashes[urls[1]]=fixture_sha256
                 class SelectionPage(BaseHTTPRequestHandler):
@@ -742,8 +742,8 @@ ConvertTo-Json -InputObject @($matches) -Compress
                 context_command(selected,'批量发送选中的链接')
                 wait(lambda: driver.execute_script('return document.querySelector("wanguan-media-panel")?.shadowRoot?.querySelectorAll(".item").length')==2,'Selection panel did not contain exactly two selected links',15)
                 assert shadow('.pin').text=='固定', 'Selection test must not rely on pinned mode'
-                driver.execute_script('window.__hlsQaClicks=[];document.querySelector("wanguan-media-panel").shadowRoot.addEventListener("click",e=>window.__hlsQaClicks.push({text:e.target.textContent,trusted:e.isTrusted,row:e.target.closest(".item")?.querySelector(".resource-url")?.textContent}),true)')
-                driver.execute_script('window.addEventListener("mousemove",e=>window.__hlsQaPointer={x:e.clientX,y:e.clientY},true)')
+                driver.execute_script('window.__wanguanQaClicks=[];document.querySelector("wanguan-media-panel").shadowRoot.addEventListener("click",e=>window.__wanguanQaClicks.push({text:e.target.textContent,trusted:e.isTrusted,row:e.target.closest(".item")?.querySelector(".resource-url")?.textContent}),true)')
+                driver.execute_script('window.addEventListener("mousemove",e=>window.__wanguanQaPointer={x:e.clientX,y:e.clientY},true)')
                 windows=[]
                 @ctypes.WINFUNCTYPE(wintypes.BOOL,wintypes.HWND,wintypes.LPARAM)
                 def locate_browser(hwnd,_):
@@ -764,12 +764,12 @@ ConvertTo-Json -InputObject @($matches) -Compress
                     time.sleep(.2)
                     report.setdefault('selection_targets', []).append(driver.execute_script('const b=arguments[0],s=document.querySelector("wanguan-media-panel").shadowRoot,r=b.getBoundingClientRect();return {wanted:arguments[1],rows:[...s.querySelectorAll(".item")].map(e=>({name:e.querySelector(".name")?.textContent,url:e.querySelector(".resource-url")?.textContent})),target:b.closest(".item")?.querySelector(".resource-url")?.textContent,bounds:[r.x,r.y,r.width,r.height],hit:s.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML?.slice(0,500)}', button, wanted))
                     native_user32.SetForegroundWindow(windows[0])
-                    before_click=driver.execute_script('return window.__hlsQaClicks.length')
+                    before_click=driver.execute_script('return window.__wanguanQaClicks.length')
                     ActionChains(driver).move_to_element(button).pause(.1).perform()
-                    report.setdefault('selection_after_mouse_move', []).append(driver.execute_script('const b=arguments[0],s=document.querySelector("wanguan-media-panel").shadowRoot,r=b.getBoundingClientRect(),w=s.querySelector(".wrap").getBoundingClientRect(),p=window.__hlsQaPointer;return {wanted:arguments[1],button:[r.x,r.y,r.width,r.height],wrap:[w.x,w.y,w.width,w.height],hit:s.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML?.slice(0,500),pointer:p,pointer_hit:p?s.elementFromPoint(p.x,p.y)?.outerHTML?.slice(0,500):null,scroll_y:scrollY}', button, wanted))
+                    report.setdefault('selection_after_mouse_move', []).append(driver.execute_script('const b=arguments[0],s=document.querySelector("wanguan-media-panel").shadowRoot,r=b.getBoundingClientRect(),w=s.querySelector(".wrap").getBoundingClientRect(),p=window.__wanguanQaPointer;return {wanted:arguments[1],button:[r.x,r.y,r.width,r.height],wrap:[w.x,w.y,w.width,w.height],hit:s.elementFromPoint(r.x+r.width/2,r.y+r.height/2)?.outerHTML?.slice(0,500),pointer:p,pointer_hit:p?s.elementFromPoint(p.x,p.y)?.outerHTML?.slice(0,500):null,scroll_y:scrollY}', button, wanted))
                     ActionChains(driver).click().perform()
-                    wait(lambda:driver.execute_script('return window.__hlsQaClicks.length')>before_click,'Native page click was not delivered',5)
-                    report['selection_clicks']=driver.execute_script('return window.__hlsQaClicks')
+                    wait(lambda:driver.execute_script('return window.__wanguanQaClicks.length')>before_click,'Native page click was not delivered',5)
+                    report['selection_clicks']=driver.execute_script('return window.__wanguanQaClicks')
                     assert report['selection_clicks'][-1]['row'].endswith(filename), report['selection_clicks'][-1]
                     assert report['selection_clicks'][-1]['text'] == '下载', report['selection_clicks'][-1]
                     received.append(finish(wanted))
@@ -863,7 +863,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
                 ActionChains(driver).click(widget).perform()
                 panel_browser = wait(lambda: driver.execute_script("return [...document.querySelectorAll('panel browser')].find(b => b.getAttribute('webextension-view-type')==='popup' && b.closest('panel')?.state==='open') || null"), 'Native popup browser missing', 10)
                 report['native_popup_attributes'] = driver.execute_script('return [...arguments[0].attributes].map(a=>[a.name,a.value])', panel_browser)
-                driver.execute_script("window.__hlsQaPopupHidden=false;arguments[0].closest('panel').addEventListener('popuphidden',()=>window.__hlsQaPopupHidden=true,{once:true})",panel_browser)
+                driver.execute_script("window.__wanguanQaPopupHidden=false;arguments[0].closest('panel').addEventListener('popuphidden',()=>window.__wanguanQaPopupHidden=true,{once:true})",panel_browser)
                 state = wait(lambda: (s if (s:=toolbar_state()).get('ready')=='ready' else None), 'Toolbar popup not ready', 15)
                 assert 'Wanguan Downloader' in state['text']
                 assert state['mainHeight'] <= state['viewport']['height'] + 1, state
@@ -1031,7 +1031,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
                     if args.browser == 'firefox':
                         driver.set_context('content')
                     report['last_context_tasks'] = [{key:task.get(key) for key in ['task_id','url','status','error_message']} for task in tasks() if task['task_id'] not in initial]
-                    report['last_context_handoffs'] = [json.loads(item) for item in core({'type':'load_handoffs','request_id':3})['items'] if any(marker in json.loads(item).get('offer',{}).get('url','') for marker in ['hls-entry='+token,'hls-selection='+token+'-'])]
+                    report['last_context_handoffs'] = [json.loads(item) for item in core({'type':'load_handoffs','request_id':3})['items'] if any(marker in json.loads(item).get('offer',{}).get('url','') for marker in ['wanguan-entry='+token,'wanguan-selection='+token+'-'])]
                     report['page_error']=driver.execute_script('return document.querySelector("wanguan-media-panel")?.shadowRoot?.querySelector(".result")?.textContent')
                     driver.save_screenshot(str(args.report.with_name(args.report.stem+'-page-failure.png')))
                     driver.switch_to.new_window('tab');driver.get(popup_url)
@@ -1049,7 +1049,7 @@ ConvertTo-Json -InputObject @($matches) -Compress
             if video_server:
                 video_server.shutdown();video_server.server_close()
             if args.stage=='entries' and 'token' in locals():
-                markers=['hls-entry='+token,'hls-selection='+token+'-']
+                markers=['wanguan-entry='+token,'wanguan-selection='+token+'-']
                 created.update(t['task_id'] for t in tasks() if any(m in t['url'] for m in markers))
             # 失败的工具栏验收也会留下待确认请求，必须收回本轮服务器的交接，避免遮挡下一项。
             fixture_prefixes = [fixture_url + '/'] if 'fixture_url' in locals() else []

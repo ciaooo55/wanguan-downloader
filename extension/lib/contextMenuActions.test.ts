@@ -40,7 +40,7 @@ describe('browser context menu capabilities', () => {
   })
 
   it('enables page-link harvest only on http(s) pages', () => {
-    expect(CONTEXT_MENU_IDS.downloadPageLinks).toBe('hls-download-page-links')
+    expect(CONTEXT_MENU_IDS.downloadPageLinks).toBe('wanguan-download-page-links')
     expect(canHarvestPageLinks('https://files.test/releases')).toBe(true)
     expect(canHarvestPageLinks('http://localhost:8080/index.html')).toBe(true)
     expect(canHarvestPageLinks('chrome://extensions')).toBe(false)

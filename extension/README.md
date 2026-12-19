@@ -42,12 +42,12 @@ fetch/XHR 的响应正文通过精确 URL 和可见响应字段关联到网络�
 
 桌面安装包和便携包均不内置插件。请先安装桌面程序，再按浏览器选择安装方式。
 
-- **Firefox** 请按下方说明临时加载。
+- **Firefox** 优先从 [Firefox 扩展商店](https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/) 安装。商店页面暂不可用时，可按下方说明临时加载。
 - **Chrome / Edge** 使用本地构建的、文件名以 `Chromium.zip` 结尾的扩展，解压到固定目录。打开 `chrome://extensions` 或 `edge://extensions`，开启「开发者模式」，点击「加载已解压的扩展」，选择包含 `manifest.json` 的目录。
 
 ## Firefox
 
-先启动 Wanguan Downloader，打开 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件」，选择构建出的 Firefox.zip 或解压目录中的 `manifest.json`。重启 Firefox 后临时加载失效。新商店页面尚未上线。请停用旧版接管扩展，避免重复下载。
+从 [GitHub 发布页](https://github.com/ciaooo55/wanguan-downloader/releases/latest) 下载文件名以 Firefox.zip 结尾的扩展包，或使用本地构建的同名包。启动 Wanguan Downloader，在 Firefox 打开 `about:debugging#/runtime/this-firefox`，点击「临时载入附加组件」，选择构建出的 Firefox.zip 或解压目录中的 `manifest.json`。重启 Firefox 后临时加载失效。请停用旧版接管扩展，避免重复下载。
 
 安装完成后刷新目标网页。
 

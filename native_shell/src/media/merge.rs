@@ -105,7 +105,10 @@ pub fn concat_files(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let staged = output.with_file_name(format!(".hls-concat-{}-{stamp}.tmp", std::process::id()));
+    let staged = output.with_file_name(format!(
+        ".wanguan-concat-{}-{stamp}.tmp",
+        std::process::id()
+    ));
     let mut dest = fs::File::create_new(&staged).map_err(|error| error.to_string())?;
     let result = (|| {
         for input in inputs {
@@ -330,7 +333,7 @@ pub(crate) fn run_ffmpeg_to_output(
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default()
         .as_nanos();
-    let mut name = std::ffi::OsString::from(format!(".hls-mux-{}-{stamp}", std::process::id()));
+    let mut name = std::ffi::OsString::from(format!(".wanguan-mux-{}-{stamp}", std::process::id()));
     // FFmpeg 根据后缀选择封装格式，暂存文件必须保留原输出后缀。
     if let Some(extension) = output.extension() {
         name.push(".");

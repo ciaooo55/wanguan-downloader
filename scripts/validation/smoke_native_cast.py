@@ -112,7 +112,7 @@ def main():
     server = http.server.ThreadingHTTPServer((host, 0), Receiver)
     threading.Thread(target=server.serve_forever, daemon=True).start()
     try:
-        with tempfile.TemporaryDirectory(prefix="hls-native-cast-", dir=temporary) as name:
+        with tempfile.TemporaryDirectory(prefix="wanguan-native-cast-", dir=temporary) as name:
             directory = Path(name)
             media = directory / "local-fixture.mp4"
             media.write_bytes(payload)

@@ -34,6 +34,8 @@ pub(crate) fn bind_confirm_commands(
             match command.as_str() {
                 "accept"
                 | "accept_paused"
+                | "save_here"
+                | "save_here_paused"
                 | "rename_copy"
                 | "accept_long_path"
                 | "accept_paused_long_path"
@@ -41,12 +43,15 @@ pub(crate) fn bind_confirm_commands(
                     let copy = matches!(command.as_str(), "rename_copy" | "copy_long_path");
                     let start_paused = matches!(
                         command.as_str(),
-                        "accept_paused" | "accept_paused_long_path"
+                        "accept_paused" | "accept_paused_long_path" | "save_here_paused"
                     );
-                    let allow_long = matches!(
-                        command.as_str(),
-                        "accept_long_path" | "accept_paused_long_path" | "copy_long_path"
-                    );
+                    // 「另存为副本」只会在目标校验通过后出现，编辑路径或文件名会清除此操作。
+                    let save_here = matches!(command.as_str(), "save_here" | "save_here_paused");
+                    let allow_long = save_here
+                        || matches!(
+                            command.as_str(),
+                            "accept_long_path" | "accept_paused_long_path" | "copy_long_path"
+                        );
                     let Some(offer) = pending.lock().ok().and_then(|items| items.front().cloned())
                     else {
                         return;
@@ -135,52 +140,68 @@ pub(crate) fn bind_confirm_commands(
                             };
                             target_check::check_target(&download_dir, &filename, allow_long)
                                 .map_err(map_issue)?;
-                            (|| {
-                                let mut client = CoreIpcClient::connect()?;
-                                let events = client.command(CoreCommand::AcceptHandoff {
-                                    handoff_id: offer.handoff_id.clone(),
-                                    filename,
-                                    download_dir: download_dir.clone(),
-                                    allow_duplicate: copy,
-                                    trusted_ui: true,
-                                    start_paused,
-                                    queue_id,
-                                    spec_override: None,
-                                })?;
-                                for envelope in &events {
-                                    update_known_tasks(
-                                        &known_tasks,
-                                        envelope.sequence,
-                                        &envelope.event,
-                                    );
-                                }
-                                core_feedback::command_result(events)?;
-                                if !download_dir.is_empty() {
-                                    if let Ok(mut settings) = presenter_settings.lock() {
-                                        settings.record_recent_dir(&download_dir);
-                                    }
-                                }
-                                if remember
-                                    && settings_jobs
-                                        .send(PresenterSettingsJob::RememberDirectory {
-                                            category,
-                                            directory: download_dir,
-                                        })
-                                        .is_err()
-                                {
-                                    let _ = weak.upgrade_in_event_loop(|item| {
-                                        item.invoke_open_workbench(true, "".into());
-                                        item.invoke_notice("下载已提交，但无法保存分类目录".into());
-                                    });
-                                }
-                                Ok::<(), String>(())
-                            })()
-                            .map_err(|error| {
+                            let retry = |error: String| {
                                 (
                                     format!("未能开始下载：{error}"),
                                     [("重试", retry_command), ("选择其他位置", "browse")],
                                 )
-                            })
+                            };
+                            let events = CoreIpcClient::connect()
+                                .and_then(|mut client| {
+                                    client.command(CoreCommand::AcceptHandoff {
+                                        handoff_id: offer.handoff_id.clone(),
+                                        filename,
+                                        download_dir: download_dir.clone(),
+                                        allow_duplicate: copy || save_here,
+                                        trusted_ui: true,
+                                        start_paused,
+                                        queue_id,
+                                        spec_override: None,
+                                    })
+                                })
+                                .map_err(retry)?;
+                            if let Some(message) =
+                                events.iter().find_map(|event| match &event.event {
+                                    CoreEvent::DuplicateOffered {
+                                        action, message, ..
+                                    } if action == "save_as" => Some(message.clone()),
+                                    _ => None,
+                                })
+                            {
+                                let confirm = if start_paused {
+                                    "save_here_paused"
+                                } else {
+                                    "save_here"
+                                };
+                                return Err((message, [("另存为副本", confirm), ("", "")]));
+                            }
+                            for envelope in &events {
+                                update_known_tasks(
+                                    &known_tasks,
+                                    envelope.sequence,
+                                    &envelope.event,
+                                );
+                            }
+                            core_feedback::command_result(events).map_err(retry)?;
+                            if !download_dir.is_empty() {
+                                if let Ok(mut settings) = presenter_settings.lock() {
+                                    settings.record_recent_dir(&download_dir);
+                                }
+                            }
+                            if remember
+                                && settings_jobs
+                                    .send(PresenterSettingsJob::RememberDirectory {
+                                        category,
+                                        directory: download_dir,
+                                    })
+                                    .is_err()
+                            {
+                                let _ = weak.upgrade_in_event_loop(|item| {
+                                    item.invoke_open_workbench(true, "".into());
+                                    item.invoke_notice("下载已提交，但无法保存分类目录".into());
+                                });
+                            }
+                            Ok(())
                         })();
                         // Core 的终态事件按 ID 移除队列项。处理较晚的失败时不能改到下一个确认窗。
                         if let Err((text, actions)) = result {

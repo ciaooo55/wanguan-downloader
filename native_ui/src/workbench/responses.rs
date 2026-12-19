@@ -234,9 +234,15 @@ impl Workbench {
                                 } => {
                                     editor.set_result_tone("info".into());
                                     editor.set_result(label.clone().into());
-                                    editor.set_kind(kind_label(*resource_kind).into());
-                                    editor.set_manual_kind(false);
-                                    self.set_probed_variants(editor, variants);
+                                    if !editor.get_manual_kind() {
+                                        editor.set_kind(kind_label(*resource_kind).into());
+                                    }
+                                    let compatible = editor_kind(editor.get_kind().as_str())
+                                        == Some(*resource_kind);
+                                    self.set_probed_variants(
+                                        editor,
+                                        if compatible { variants } else { &[] },
+                                    );
                                 }
                                 CoreEvent::TaskCreated { snapshot } => {
                                     created += 1;

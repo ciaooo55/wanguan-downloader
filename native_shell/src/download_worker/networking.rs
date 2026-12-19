@@ -235,11 +235,15 @@ pub(crate) fn task_throttle_context(
         .store()
         .setting_string("download_speed_schedule_end", "08:00")?;
     let schedule_limit_kib = core.store().setting_u64("download_speed_schedule_kib", 0)?;
+    // Register against the current queue under the same lock as AssignQueue.
+    // The worker's spec may have been captured before the latest move.
+    let spec = core.task_spec(task_id).unwrap_or(spec);
+    let queue_id = &spec.queue_id;
     let profile = load_queue_profiles(core.store())?
         .into_iter()
-        .find(|profile| profile.id == spec.queue_id)
-        .ok_or_else(|| format!("任务所属队列不存在: {}", spec.queue_id))?;
-    Ok(crate::net_policy::ThrottleContext {
+        .find(|profile| profile.id == *queue_id)
+        .ok_or_else(|| format!("任务所属队列不存在: {queue_id}"))?;
+    let throttle = crate::net_policy::ThrottleContext {
         global_limit_kib: global,
         schedule_enabled,
         schedule_start,
@@ -251,5 +255,7 @@ pub(crate) fn task_throttle_context(
         task_id: task_id.to_string(),
         task_limit_kib: u64::from(spec.speed_limit_kib),
         control,
-    })
+    };
+    crate::net_policy::configure_throttle_context(&throttle);
+    Ok(throttle)
 }

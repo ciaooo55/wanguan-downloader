@@ -10,6 +10,7 @@ struct PendingAction {
     title: String,
     deadline: Instant,
     generation: u64,
+    still_due: Box<dyn FnOnce() -> bool + Send>,
 }
 
 static NEXT_GENERATION: AtomicU64 = AtomicU64::new(1);
@@ -57,18 +58,22 @@ pub fn cancel() -> bool {
 }
 
 pub fn confirm() -> Result<bool, String> {
-    let action = PENDING
+    let pending = PENDING
         .lock()
         .map_err(|_| "电源动作状态不可用".to_string())?
-        .take()
-        .map(|pending| pending.action);
-    match action {
-        Some(action) => {
-            execute(&action)?;
-            Ok(true)
-        }
-        None => Ok(false),
+        .take();
+    execute_if_due(pending)
+}
+
+fn execute_if_due(pending: Option<PendingAction>) -> Result<bool, String> {
+    let Some(pending) = pending else {
+        return Ok(false);
+    };
+    if !(pending.still_due)() {
+        return Ok(false);
     }
+    execute(&pending.action)?;
+    Ok(true)
 }
 
 #[cfg(test)]
@@ -91,6 +96,7 @@ pub fn schedule_with_title(
         action.clone(),
         title.to_string(),
         Instant::now() + Duration::from_secs(wait),
+        still_due,
     )?;
     thread::spawn(move || {
         for _ in 0..wait {
@@ -99,16 +105,17 @@ pub fn schedule_with_title(
             }
             thread::sleep(Duration::from_secs(1));
         }
-        if let Some(action) = take_pending_generation(generation) {
-            if still_due() {
-                let _ = execute(&action);
-            }
-        }
+        let _ = execute_if_due(take_pending_generation(generation));
     });
     Ok(())
 }
 
-fn replace_pending(action: String, title: String, deadline: Instant) -> Result<u64, String> {
+fn replace_pending(
+    action: String,
+    title: String,
+    deadline: Instant,
+    still_due: impl FnOnce() -> bool + Send + 'static,
+) -> Result<u64, String> {
     let generation = NEXT_GENERATION.fetch_add(1, Ordering::SeqCst);
     let mut guard = PENDING
         .lock()
@@ -118,6 +125,7 @@ fn replace_pending(action: String, title: String, deadline: Instant) -> Result<u
         title,
         deadline,
         generation,
+        still_due: Box::new(still_due),
     });
     Ok(generation)
 }
@@ -133,13 +141,13 @@ fn pending_generation_matches(generation: u64) -> bool {
         .unwrap_or(false)
 }
 
-fn take_pending_generation(generation: u64) -> Option<String> {
+fn take_pending_generation(generation: u64) -> Option<PendingAction> {
     PENDING.lock().ok().and_then(|mut guard| {
         if guard
             .as_ref()
             .is_some_and(|pending| pending.generation == generation)
         {
-            guard.take().map(|pending| pending.action)
+            guard.take()
         } else {
             None
         }
@@ -355,17 +363,19 @@ mod tests {
         let _guard = TEST_LOCK.lock().unwrap();
         let deadline = Instant::now() + Duration::from_secs(30);
         let old_generation =
-            replace_pending("shutdown".into(), "first.mp4".into(), deadline).unwrap();
+            replace_pending("shutdown".into(), "first.mp4".into(), deadline, || true).unwrap();
         let new_generation =
-            replace_pending("shutdown".into(), "second.mp4".into(), deadline).unwrap();
+            replace_pending("shutdown".into(), "second.mp4".into(), deadline, || true).unwrap();
         assert_ne!(old_generation, new_generation);
-        assert_eq!(take_pending_generation(old_generation), None);
+        assert!(take_pending_generation(old_generation).is_none());
         assert_eq!(pending().as_deref(), Some("shutdown"));
         let (_, title, remaining) = pending_details().unwrap();
         assert_eq!(title, "second.mp4");
         assert!(remaining >= 1);
         assert_eq!(
-            take_pending_generation(new_generation).as_deref(),
+            take_pending_generation(new_generation)
+                .map(|p| p.action)
+                .as_deref(),
             Some("shutdown")
         );
         assert!(pending().is_none());
