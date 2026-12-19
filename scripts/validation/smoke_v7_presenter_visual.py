@@ -158,10 +158,10 @@ def wait_window(pid: int, title: str, timeout: float = 5.0) -> int:
 
 
 def button_fills(dark: bool):
-    # 普通、主要、主要悬停。米白同时是浅色画布，不能跨主题匹配。
+    # AppButton 的 control-fill、accent-fill 和 accent-hover。真实鼠标悬停会切换填充色。
     if dark:
-        return (56, 63, 71), (246, 240, 230), (255, 250, 241)
-    return (238, 231, 220), (52, 58, 66), (70, 78, 88)
+        return (58, 57, 54), (217, 119, 87), (226, 135, 106)
+    return (239, 237, 230), (191, 86, 54), (173, 76, 46)
 
 
 def accent_pixels(image: Image.Image, dark: bool) -> int:
@@ -268,7 +268,7 @@ def simulate_confirm_height(hwnd: int, logical_height: int) -> dict[str, object]
 
 def confirm_footer_geometry(image: Image.Image, scale: float, dark: bool) -> dict[str, object]:
     # 只在底栏内找填充色的独立连通块；正文的分类选中态不能冒充确认按钮。
-    colors = button_fills(dark)[:2]
+    colors = button_fills(dark)
     width, height = image.size
     top = max(0, height - round(60 * scale))
     pixels = image.load()
@@ -482,7 +482,7 @@ def check_footer_detector_controls() -> None:
     # 检测器的正负对照不启动窗口；黑图、缺按钮或按钮下移都必须拒绝。
     for scale in (1.0, 1.25, 1.5, 2.0):
         for dark in (False, True):
-            background = (39, 44, 51) if dark else (255, 252, 247)
+            background = (43, 43, 41) if dark else (255, 255, 255)
             fills = button_fills(dark)[:2]
             for logical_height in (480, 516, 568, 584):
                 size = (round(620 * scale), round(logical_height * scale))
