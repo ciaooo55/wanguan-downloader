@@ -139,7 +139,7 @@ impl Drop for TrayIcon {
     fn drop(&mut self) {
         if self.owned {
             // SAFETY: `self.owned` is set only when `self.handle` is a non-null private icon
-            // loaded via `LoadImageW(..., LR_LOADFROMFILE)` (never a shared `LoadIconW` handle),
+            // loaded via `LoadImageW` without LR_SHARED (never a shared `LoadIconW` handle),
             // and `TrayIcon` is dropped after `Shell_NotifyIconW(NIM_DELETE, ...)` and
             // `DestroyWindow` complete.
             unsafe { windows_sys::Win32::UI::WindowsAndMessaging::DestroyIcon(self.handle) };
@@ -163,13 +163,21 @@ fn load_product_icon() -> TrayIcon {
         LoadIconW, LoadImageW, HICON, IDI_APPLICATION, IMAGE_ICON, LR_DEFAULTSIZE, LR_LOADFROMFILE,
     };
 
-    // winresource::set_icon embeds the application icon as resource 1.
-    // SAFETY: The current module stays loaded. Without LR_SHARED we own the returned icon.
+    // SAFETY: A null name requests the current process module, which stays loaded.
     let module = unsafe { GetModuleHandleW(std::ptr::null()) };
     if !module.is_null() {
-        let handle =
-            unsafe { LoadImageW(module, 1 as *const u16, IMAGE_ICON, 0, 0, LR_DEFAULTSIZE) }
-                as HICON;
+        // SAFETY: MAKEINTRESOURCEW(1) identifies the icon group from winresource::set_icon.
+        // Windows interprets this low word as an ID. Without LR_SHARED we own the icon.
+        let handle = unsafe {
+            LoadImageW(
+                module,
+                std::ptr::without_provenance(1),
+                IMAGE_ICON,
+                0,
+                0,
+                LR_DEFAULTSIZE,
+            )
+        } as HICON;
         if !handle.is_null() {
             return TrayIcon {
                 handle,
