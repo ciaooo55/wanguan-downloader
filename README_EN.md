@@ -16,7 +16,7 @@
     Multi-connection HTTP · HLS / DASH · Dual-track Muxing · Browser Handoff · Play While Downloading · LAN Casting
   </p>
 
-  <p><a href="README.md">简体中文</a> · English · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/README.md">Documentation</a></p>
+  <p><a href="README.md">简体中文</a> · English · <a href="#-screenshots">Screenshots</a> · <a href="CHANGELOG.md">Changelog</a> · <a href="docs/README.md">Documentation</a></p>
 </div>
 
 <br />
@@ -26,6 +26,15 @@
 Active downloads run inside an independent background **Rust Core** — **closing the main window, the video player, or the browser never interrupts ongoing transfers**. Start watching a video while it downloads, or cast it straight to a TV on your local network.
 
 > 🐕 **Wanguan is the name of my Siberian Husky.** Huskies are born sled dogs — energetic, tireless, and once they pick a direction they just keep pulling. That's exactly what this downloader aims to be. [About the name ↓](#-about-the-name)
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workbench-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/workbench-light.png" />
+    <img alt="Wanguan Downloader Main Workbench" src="assets/screenshots/workbench-light.png" width="100%" />
+  </picture>
+  <sub>Main workbench · Supports Light, Dark, and System themes (this preview adapts to your GitHub theme)</sub>
+</div>
 
 ---
 
@@ -76,6 +85,78 @@ Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so th
     </td>
   </tr>
 </table>
+
+---
+
+## 🖼️ Screenshots
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="bottom">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/confirm-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/confirm-light.png" />
+        <img alt="Confirm download dialog" src="assets/screenshots/confirm-light.png" width="100%" />
+      </picture>
+      <br />
+      <strong>Confirm Download Dialog</strong><br />
+      <sub>Pick folder, category, or queue on browser handoff — or switch to silent one-click downloads</sub>
+    </td>
+    <td width="50%" align="center" valign="bottom">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/progress-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/progress-light.png" />
+        <img alt="Floating progress HUD with live speed graph and segments" src="assets/screenshots/progress-light.png" width="100%" />
+      </picture>
+      <br />
+      <strong>Progress HUD · Live Speed &amp; Segments</strong><br />
+      <sub>Lightweight floating HUD showing real-time speed history and multi-connection segment status</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>🌓 More views: Light &amp; Dark comparison, Task Inspector &amp; Settings</summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img alt="Main workbench in Light theme" src="assets/screenshots/workbench-light.png" width="100%" />
+      <br />
+      <sub>Light theme</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img alt="Main workbench in Dark theme" src="assets/screenshots/workbench-dark.png" width="100%" />
+      <br />
+      <sub>Dark theme</sub>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/inspector-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/inspector-light.png" />
+    <img alt="Task Inspector Drawer" src="assets/screenshots/inspector-light.png" width="100%" />
+  </picture>
+  <sub>Right-hand task inspector drawer · Live speed bars, segment connection map, and log shortcut</sub>
+</div>
+
+<br />
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/settings-light.png" />
+    <img alt="Settings Window" src="assets/screenshots/settings-light.png" width="76%" />
+  </picture>
+  <br />
+  <sub>Organized settings · Save paths, schedules, browser handoff, media muxing, and site rules</sub>
+</div>
+
+</details>
 
 ---
 
@@ -179,15 +260,25 @@ Further reading: [Documentation index](docs/README.md) · [Runtime architecture]
 
 ## 🐕 About the Name
 
-**Wanguan is the name of my Siberian Husky.**
-
-Huskies were bred to pull sleds: full of energy, fast, with endless stamina — once they pick a direction, they keep going without complaint. That's what I want this downloader to be:
-
-- 🛷 **Pulls hard**: segmented multi-connection downloads that make full use of your bandwidth;
-- 🏃 **Runs long**: a background engine that keeps working after you close the window;
-- 🧭 **Never gets lost**: dropped connections and expired links pick up right where they left off.
-
-The biggest difference from a real Husky? This one doesn't chew up your furniture. 😄
+<table>
+  <tr>
+    <td width="220" align="center" valign="middle">
+      <img src="assets/wanguan-mascot.png" alt="Wanguan Siberian Husky mascot illustration" width="196" />
+      <br />
+      <sub>Wanguan mascot illustration</sub>
+    </td>
+    <td valign="middle">
+      <p><strong>Wanguan is the name of my Siberian Husky.</strong></p>
+      <p>Huskies were bred to pull sleds: full of energy, fast, with endless stamina — once they pick a direction, they keep going without complaint. That's what I want this downloader to be:</p>
+      <ul>
+        <li>🛷 <strong>Pulls hard</strong>: segmented multi-connection downloads that make full use of your bandwidth;</li>
+        <li>🏃 <strong>Runs long</strong>: a background engine that keeps working after you close the window;</li>
+        <li>🧭 <strong>Never gets lost</strong>: dropped connections and expired links pick up right where they left off.</li>
+      </ul>
+      <p>The biggest difference from a real Husky? This one doesn't chew up your furniture. 😄</p>
+    </td>
+  </tr>
+</table>
 
 ---
 

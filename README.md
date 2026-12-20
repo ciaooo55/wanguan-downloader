@@ -16,7 +16,7 @@
     多线程加速 · HLS / DASH 流媒体 · 双轨无损合流 · 浏览器接管 · 边下边播 · 局域网投屏
   </p>
 
-  <p>简体中文 · <a href="README_EN.md">English</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/README.md">完整文档</a></p>
+  <p>简体中文 · <a href="README_EN.md">English</a> · <a href="#-界面预览">界面预览</a> · <a href="CHANGELOG.md">更新日志</a> · <a href="docs/README.md">完整文档</a></p>
 </div>
 
 <br />
@@ -26,6 +26,15 @@
 下载引擎在后台独立常驻：**关掉主窗口、关掉浏览器，甚至退出播放器，正在下载的任务都会继续**。视频下到一半就能边下边播，也可以一键投到局域网电视上。
 
 > 🐕 **Wanguan 是我家哈士奇的名字。** 哈士奇是天生的雪橇犬，精力旺盛、耐力十足，认准方向就一路往前拉——这也是这个下载器想做到的样子。[名字由来 ↓](#-名字由来)
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/workbench-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/workbench-light.png" />
+    <img alt="Wanguan Downloader 主工作台" src="assets/screenshots/workbench-light.png" width="100%" />
+  </picture>
+  <sub>主工作台 · 支持浅色 / 深色 / 跟随系统主题（预览随 GitHub 主题自动切换）</sub>
+</div>
 
 ---
 
@@ -76,6 +85,78 @@
     </td>
   </tr>
 </table>
+
+---
+
+## 🖼️ 界面预览
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="bottom">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/confirm-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/confirm-light.png" />
+        <img alt="确认下载弹窗" src="assets/screenshots/confirm-light.png" width="100%" />
+      </picture>
+      <br />
+      <strong>确认下载弹窗</strong><br />
+      <sub>浏览器接管时可选择目录、分类与稍后下载，也支持静默一键直下</sub>
+    </td>
+    <td width="50%" align="center" valign="bottom">
+      <picture>
+        <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/progress-dark.png" />
+        <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/progress-light.png" />
+        <img alt="下载进度浮窗与实时速率曲线" src="assets/screenshots/progress-light.png" width="100%" />
+      </picture>
+      <br />
+      <strong>进度浮窗 · 速率曲线与多线程分段</strong><br />
+      <sub>轻量浮窗实时呈现速率波动与各分段连接状态，不打断当前窗口</sub>
+    </td>
+  </tr>
+</table>
+
+<details>
+<summary>🌓 查看深浅色主题对比、任务检视面板与设置界面</summary>
+
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center" valign="top">
+      <img alt="浅色主题主工作台" src="assets/screenshots/workbench-light.png" width="100%" />
+      <br />
+      <sub>浅色主题</sub>
+    </td>
+    <td width="50%" align="center" valign="top">
+      <img alt="深色主题主工作台" src="assets/screenshots/workbench-dark.png" width="100%" />
+      <br />
+      <sub>深色主题</sub>
+    </td>
+  </tr>
+</table>
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/inspector-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/inspector-light.png" />
+    <img alt="任务检视面板" src="assets/screenshots/inspector-light.png" width="100%" />
+  </picture>
+  <sub>右侧任务检视抽屉 · 实时速率柱状图、分段连接状态与日志入口</sub>
+</div>
+
+<br />
+
+<div align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="assets/screenshots/settings-dark.png" />
+    <source media="(prefers-color-scheme: light)" srcset="assets/screenshots/settings-light.png" />
+    <img alt="设置界面" src="assets/screenshots/settings-light.png" width="76%" />
+  </picture>
+  <br />
+  <sub>分类设置 · 覆盖保存目录、限速计划、浏览器接管、媒体封装与站点规则</sub>
+</div>
+
+</details>
 
 ---
 
@@ -179,15 +260,25 @@ pnpm run build
 
 ## 🐕 名字由来
 
-**Wanguan 是我家哈士奇的名字。**
-
-哈士奇本来就是拉雪橇的狗：精力旺盛、跑得快、耐力好，认准方向就一路往前拉，从不喊累。我希望这个下载器也是这样——
-
-- 🛷 **拉得动**：多线程分段并发，把带宽跑满；
-- 🏃 **跑得久**：后台引擎常驻，关掉窗口也照样干活；
-- 🧭 **不走丢**：断线、签名过期也能接着上次的进度继续跑。
-
-至于它和真哈士奇最大的区别嘛——它不拆家。😄
+<table>
+  <tr>
+    <td width="220" align="center" valign="middle">
+      <img src="assets/wanguan-mascot.png" alt="Wanguan 哈士奇吉祥物插画" width="196" />
+      <br />
+      <sub>Wanguan 吉祥物插画</sub>
+    </td>
+    <td valign="middle">
+      <p><strong>Wanguan 是我家哈士奇的名字。</strong></p>
+      <p>哈士奇本来就是拉雪橇的狗：精力旺盛、跑得快、耐力好，认准方向就一路往前拉，从不喊累。我希望这个下载器也是这样——</p>
+      <ul>
+        <li>🛷 <strong>拉得动</strong>：多线程分段并发，把带宽跑满；</li>
+        <li>🏃 <strong>跑得久</strong>：后台引擎常驻，关掉窗口也照样干活；</li>
+        <li>🧭 <strong>不走丢</strong>：断线、签名过期也能接着上次的进度继续跑。</li>
+      </ul>
+      <p>至于它和真哈士奇最大的区别嘛——它不拆家。😄</p>
+    </td>
+  </tr>
+</table>
 
 ---
 
