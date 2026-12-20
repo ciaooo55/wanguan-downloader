@@ -6,6 +6,13 @@
   <p><strong>A fast, lightweight native Windows downloader built for streaming video and everyday files</strong></p>
 
   <p>
+    <a href="https://github.com/ciaooo55/wanguan-downloader/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ciaooo55/wanguan-downloader?style=flat-square" /></a>
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" /></a>
+    <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows" />
+    <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-DEA584?style=flat-square&logo=rust" />
+  </p>
+
+  <p>
     Multi-connection HTTP · HLS / DASH · Dual-track Muxing · Browser Handoff · Play While Downloading · LAN Casting
   </p>
 
@@ -14,9 +21,24 @@
 
 <br />
 
-**Wanguan Downloader** is a native **Rust + Slint** desktop download manager for Windows (no Electron, no Java runtime). It brings multi-connection file downloads, HLS/DASH stream capture and lossless muxing, FTP/SFTP transfers, and browser download handoff into one clean, responsive workbench.
+**Wanguan Downloader** is a native **Rust + Slint** download manager for Windows (no Electron, no Java runtime). It brings multi-connection file downloads, HLS/DASH stream capture and lossless muxing, FTP/SFTP transfers, and browser download handoff into one clean, responsive workbench.
 
-Active downloads live inside an independent background **Rust Core** — **closing the main window, video player, or browser never interrupts ongoing transfers**. Start watching a video while it downloads, or cast it straight to a TV on your local network.
+Active downloads run inside an independent background **Rust Core** — **closing the main window, the video player, or the browser never interrupts ongoing transfers**. Start watching a video while it downloads, or cast it straight to a TV on your local network.
+
+> 🐕 **Wanguan is the name of my Siberian Husky.** Huskies are born sled dogs — energetic, tireless, and once they pick a direction they just keep pulling. That's exactly what this downloader aims to be. [About the name ↓](#-about-the-name)
+
+---
+
+## 🚀 Quick Start
+
+1. **Install the desktop app**: download `Wanguan-<version>-Windows-x64.exe` from [GitHub Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest) and run it. It installs for the current user, and you can choose the folder.
+2. **Install the browser extension** (optional, for browser handoff):
+   - **Firefox**: install from [Firefox Add-ons](https://addons.mozilla.org/firefox/addon/wanguan-downloader/).
+   - **Chrome / Edge**: download `Wanguan-Extension-<version>-Chromium.zip` from [Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest), unzip it to a permanent folder, enable *Developer mode* on the extensions page, then click *Load unpacked*.
+   - If you have another download-handoff extension installed, disable it first so you don't get two download prompts. See the [extension guide](extension/README.md).
+3. **Start downloading**: paste a link into the workbench, or hover over a web video and click a quality pill.
+
+Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so they survive upgrades and reinstalls. See the [local upgrade guide](docs/guides/v7-local-upgrade.md) for upgrading and uninstalling.
 
 ---
 
@@ -26,7 +48,7 @@ Active downloads live inside an independent background **Rust Core** — **closi
   <tr>
     <td width="50%" valign="top">
       <strong>⚡ Multi-Connection Speed &amp; Resume</strong><br />
-      <sub>Dynamic HTTP Range tail splitting, global and per-task speed limits, and seamless expired presigned URL refresh without losing downloaded bytes.</sub>
+      <sub>Dynamic HTTP Range tail splitting, global and per-task speed limits, and expired presigned URL refresh that keeps your downloaded bytes.</sub>
     </td>
     <td width="50%" valign="top">
       <strong>🎬 HLS, DASH &amp; Dual-Track Muxing</strong><br />
@@ -36,11 +58,11 @@ Active downloads live inside an independent background **Rust Core** — **closi
   <tr>
     <td width="50%" valign="top">
       <strong>🌐 Seamless Browser Handoff</strong><br />
-      <sub>Hover quality pills on web videos, interactive confirmation or 1-click silent quick download, safe one-time <code>POST</code> / <code>Blob</code> handling, and instant <code>Alt</code>-click bypass.</sub>
+      <sub>Quality pills appear when you hover over web videos. Choose a confirmation dialog or a silent one-click download. One-time <code>POST</code> / <code>Blob</code> downloads are handled safely, and <code>Alt</code>-click skips the handoff.</sub>
     </td>
     <td width="50%" valign="top">
       <strong>📺 Play While Downloading &amp; LAN Cast</strong><br />
-      <sub>Built-in standalone <code>libmpv</code> player supports playback during download, plus local media proxy casting to DLNA, Chromecast, and TVBox devices.</sub>
+      <sub>A built-in standalone <code>libmpv</code> player supports playback during download, plus a local media proxy for casting to DLNA, Chromecast, and TVBox devices.</sub>
     </td>
   </tr>
   <tr>
@@ -57,12 +79,6 @@ Active downloads live inside an independent background **Rust Core** — **closi
 
 ---
 
-## Windows installation
-
-Download `Wanguan-<version>-Windows-x64.exe` from [GitHub Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest). Run the installer and choose an installation directory for the current user. User data lives in `%LOCALAPPDATA%\Wanguan Data`.
-
-Read the [browser extension instructions](extension/README.md) for Firefox, Chrome and Edge. Use the extension built for Wanguan Downloader. Disable the previous extension before testing to avoid two download prompts.
-
 ## 🔌 Supported Capabilities
 
 | Feature | Support | Notes |
@@ -78,7 +94,21 @@ Read the [browser extension instructions](extension/README.md) for Firefox, Chro
 
 ---
 
-## 🧭 Reference & Development
+## 🧭 Reference &amp; Development
+
+<details>
+<summary>❓ FAQ &amp; Shortcuts</summary>
+
+| Problem | Solution |
+| :--- | :--- |
+| A new task doesn't show up in the list | Check the status/queue filters on the left and the search box. If the app says the task is hidden, click *Show all* to clear the filters. |
+| Download stopped because the link or signature expired | Select the task and press `Enter` to open *Details &amp; Log*, paste the new link, and click *Update and continue*. Or right-click and choose *Refresh download URL (browser-assisted)*. |
+| The extension says the desktop app isn't detected | Start the desktop app first, then click *Detect again* or *Retry connection* in the extension popup. |
+| The same file triggers two download prompts | Another download-handoff extension is probably active. Disable one of them. |
+| Can't find a finished file | Right-click the task and choose *Open containing folder*. Files go to your Windows *Downloads* folder by default; you can change this in Settings. |
+| I want to remove the task but keep the file | *Delete task* only clears temporary data and keeps the finished file. *Delete task and file* removes the local file too. |
+
+</details>
 
 <details>
 <summary>💻 System Requirements</summary>
@@ -87,8 +117,8 @@ Read the [browser extension instructions](extension/README.md) for Firefox, Chro
 | :--- | :--- |
 | **OS** | Windows 10 or Windows 11 (64-bit) |
 | **Architecture** | **x64 only** (bundled `ffmpeg`, `libmpv`, and `curl-impersonate` target x64) |
-| **Runtime** | Pure native Rust + Slint — no Java / JRE or external runtimes needed |
-| **Install Scope** | Per-user NSIS installer (default: `%LOCALAPPDATA%\Wanguan`; custom writable folders supported) |
+| **Runtime** | Pure native Rust + Slint — no Java / JRE or extra runtimes needed |
+| **Install Scope** | Per-user installer (default: `%LOCALAPPDATA%\Wanguan`; any writable folder can be chosen) |
 | **Display** | 560×360 minimum; 1024×600+ recommended; automatic DPI scaling with Light / Dark / System themes |
 
 </details>
@@ -96,7 +126,7 @@ Read the [browser extension instructions](extension/README.md) for Firefox, Chro
 <details>
 <summary>🏗️ Architecture &amp; Repository Layout</summary>
 
-**The Rust Core** owns download state, SQLite persistence, and DPAPI-encrypted credentials. The Slint workbench, HUD popups, Native Messaging Host, and CLI communicate with the Core over overlapped Named Pipe IPC, while external helper processes are isolated with Win32 Job Objects.
+**The Rust Core** is the only owner of download state, SQLite persistence, and DPAPI-encrypted credentials. The Slint workbench, HUD popups, Native Messaging Host, and CLI talk to the Core over overlapped Named Pipe IPC, while external helper processes are isolated with Win32 Job Objects.
 
 ```mermaid
 flowchart LR
@@ -147,13 +177,27 @@ Further reading: [Documentation index](docs/README.md) · [Runtime architecture]
 
 ---
 
-## ⚖️ Lawful Use & License
+## 🐕 About the Name
+
+**Wanguan is the name of my Siberian Husky.**
+
+Huskies were bred to pull sleds: full of energy, fast, with endless stamina — once they pick a direction, they keep going without complaint. That's what I want this downloader to be:
+
+- 🛷 **Pulls hard**: segmented multi-connection downloads that make full use of your bandwidth;
+- 🏃 **Runs long**: a background engine that keeps working after you close the window;
+- 🧭 **Never gets lost**: dropped connections and expired links pick up right where they left off.
+
+The biggest difference from a real Husky? This one doesn't chew up your furniture. 😄
+
+---
+
+## ⚖️ Lawful Use &amp; License
 
 Only download content you are authorized to access, store, or process, and comply with applicable laws, website terms of service, and content licenses.
 
-Project documents: [LICENSE](LICENSE) · [SECURITY](SECURITY.md) · [PRIVACY](PRIVACY.md) · [TERMS](TERMS.md) · [Third-party Notices](THIRD_PARTY_NOTICES.md)
+Released under the [MIT License](LICENSE). Project documents: [SECURITY](SECURITY.md) · [PRIVACY](PRIVACY.md) · [TERMS](TERMS.md) · [Third-party Notices](THIRD_PARTY_NOTICES.md)
 
 <div align="center">
   <br />
-  <sub>If Wanguan Downloader helps your workflow, consider giving it a ⭐ <strong>Star</strong>! Bug reports and feature ideas are always welcome in <a href="https://github.com/ciaooo55/wanguan-downloader/issues">Issues</a>.</sub>
+  <sub>If Wanguan Downloader helps your workflow, consider giving it a ⭐ <strong>Star</strong> (Wanguan says thanks 🐾)! Bug reports and feature ideas are always welcome in <a href="https://github.com/ciaooo55/wanguan-downloader/issues">Issues</a>.</sub>
 </div>

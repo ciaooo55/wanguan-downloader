@@ -6,6 +6,13 @@
   <p><strong>轻量、快速的 Windows 原生下载器，专为网页视频与日常大文件而生</strong></p>
 
   <p>
+    <a href="https://github.com/ciaooo55/wanguan-downloader/releases/latest"><img alt="Release" src="https://img.shields.io/github/v/release/ciaooo55/wanguan-downloader?style=flat-square" /></a>
+    <a href="LICENSE"><img alt="License: MIT" src="https://img.shields.io/badge/license-MIT-blue?style=flat-square" /></a>
+    <img alt="Platform: Windows x64" src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0078D6?style=flat-square&logo=windows" />
+    <img alt="Built with Rust" src="https://img.shields.io/badge/built%20with-Rust%20%2B%20Slint-DEA584?style=flat-square&logo=rust" />
+  </p>
+
+  <p>
     多线程加速 · HLS / DASH 流媒体 · 双轨无损合流 · 浏览器接管 · 边下边播 · 局域网投屏
   </p>
 
@@ -14,9 +21,24 @@
 
 <br />
 
-**Wanguan Downloader** 是一款纯原生 **Rust + Slint** 打造的 Windows 下载器（不套 Electron、无需 Java 运行库），把日常大文件多线程下载、网页 HLS/DASH 流媒体抓取合流、FTP/SFTP 传输和浏览器接管收进同一个清爽顺手的桌面工作台。
+**Wanguan Downloader** 是一款纯原生 **Rust + Slint** 打造的 Windows 下载器（不套 Electron、无需 Java 运行库），把大文件多线程下载、网页 HLS/DASH 流媒体抓取与合流、FTP/SFTP 传输和浏览器接管，集中到一个清爽顺手的桌面工作台里。
 
-下载引擎在后台独立常驻运行——**关掉主窗口、关掉浏览器甚至退出播放器，正在下载的任务依然稳稳继续**；视频下到一半就能直接边下边播，或者一键投到局域网电视上看。
+下载引擎在后台独立常驻：**关掉主窗口、关掉浏览器，甚至退出播放器，正在下载的任务都会继续**。视频下到一半就能边下边播，也可以一键投到局域网电视上。
+
+> 🐕 **Wanguan 是我家哈士奇的名字。** 哈士奇是天生的雪橇犬，精力旺盛、耐力十足，认准方向就一路往前拉——这也是这个下载器想做到的样子。[名字由来 ↓](#-名字由来)
+
+---
+
+## 🚀 快速开始
+
+1. **安装桌面程序**：从 [GitHub Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest) 下载 `Wanguan-版本号-Windows-x64.exe`，运行后选择安装位置（仅为当前用户安装）。
+2. **安装浏览器扩展**（可选，用于网页接管）：
+   - **Firefox**：从 [Firefox 扩展商店](https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/) 安装。
+   - **Chrome / Edge**：从 [Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest) 下载 `Wanguan-Extension-版本号-Chromium.zip`，解压到固定目录后，在扩展管理页开启「开发者模式」→「加载已解压的扩展」。
+   - 如果之前装过其他下载接管扩展，请先停用，避免同一个文件弹出两次下载。详见 [扩展安装说明](extension/README.md)。
+3. **开始下载**：在工作台粘贴链接，或者在网页视频上悬停，点击画质胶囊一键抓取。
+
+任务和设置独立保存在 `%LOCALAPPDATA%\Wanguan Data`，升级或重装不会丢失。升级与卸载说明见 [本地升级指南](docs/guides/v7-local-upgrade.md)。
 
 ---
 
@@ -26,42 +48,36 @@
   <tr>
     <td width="50%" valign="top">
       <strong>⚡ 多线程加速 &amp; 断点续传</strong><br />
-      <sub>动态尾块拆分跑满带宽，支持全局/单任务限速。遇到临时签名链接过期，支持手动或浏览器辅助刷新地址接着下，已下载进度不丢失。</sub>
+      <sub>动态拆分尾块，尽量跑满带宽，支持全局 / 单任务限速。临时签名链接过期后，可手动或借助浏览器刷新地址继续下载，已下载的进度不会丢。</sub>
     </td>
     <td width="50%" valign="top">
       <strong>🎬 流媒体抓取 &amp; 双轨无损合流</strong><br />
-      <sub>原生解析点播/直播 HLS（<code>.m3u8</code>）、DASH（<code>.mpd</code>）与音视频分离双轨流（如 Bilibili <code>.m4s</code>），自由选择画质和音轨，FFmpeg 无损封装 <code>.mp4</code>。</sub>
+      <sub>原生解析点播 / 直播 HLS（<code>.m3u8</code>）、DASH（<code>.mpd</code>）与音视频分离的双轨流（如 Bilibili <code>.m4s</code>），可自选画质和音轨，由 FFmpeg 无损封装为 <code>.mp4</code>。</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>🌐 无打扰的浏览器接管</strong><br />
-      <sub>网页视频悬停画质胶囊一键抓取，支持标准确认窗与静默快速下载。一次性 <code>POST</code> 表单与 <code>Blob</code> 导出安全保全，按住 <code>Alt</code> 点击可随时绕过。</sub>
+      <sub>网页视频悬停即出现画质胶囊，支持确认窗口与静默快速下载两种模式。一次性 <code>POST</code> 表单与 <code>Blob</code> 导出会被安全保全，按住 <code>Alt</code> 点击即可绕过接管。</sub>
     </td>
     <td width="50%" valign="top">
       <strong>📺 边下边播 &amp; 局域网投屏</strong><br />
-      <sub>内置独立窗口 <code>libmpv</code> 播放器，支持兼容流媒体与 Range 文件边下边看；支持发布局域网代理并推送到 DLNA、Chromecast 与 TVBox 设备。</sub>
+      <sub>内置独立窗口的 <code>libmpv</code> 播放器，兼容的流媒体和支持 Range 的文件可以边下边看；还能发布局域网代理，推送到 DLNA、Chromecast 与 TVBox 设备。</sub>
     </td>
   </tr>
   <tr>
     <td width="50%" valign="top">
       <strong>📦 全协议统一队列</strong><br />
-      <sub>HTTP/HTTPS、HLS/DASH、FTP/FTPS、SFTP（支持 HTTP CONNECT / SOCKS 代理隧道）共享命名队列与定时计划，支持通配符批量建任务与 cURL 导入。</sub>
+      <sub>HTTP/HTTPS、HLS/DASH、FTP/FTPS、SFTP（支持 HTTP CONNECT / SOCKS 代理隧道）共用命名队列与定时计划，支持通配符批量建任务与 cURL 命令导入。</sub>
     </td>
     <td width="50%" valign="top">
       <strong>🧠 独立 Rust Core 守护</strong><br />
-      <sub>SQLite 持久化任务库 + Windows DPAPI 凭据加密，通过 Win32 Job Object 托管子进程不留残留；配备实时速率曲线、分段监控与命令行 CLI。</sub>
+      <sub>SQLite 持久化任务库 + Windows DPAPI 凭据加密，通过 Win32 Job Object 托管子进程、退出不留残留；提供实时速率曲线、分段监控与命令行 CLI。</sub>
     </td>
   </tr>
 </table>
 
 ---
-
-## 安装与浏览器接管
-
-从 [GitHub Releases](https://github.com/ciaooo55/wanguan-downloader/releases/latest) 下载 `Wanguan-版本号-Windows-x64.exe`。运行安装包即可选择安装位置。任务和设置独立保存在 `%LOCALAPPDATA%\Wanguan Data`。
-
-请使用 [Wanguan Downloader 浏览器扩展](extension/README.md)。测试前先停用旧版扩展，避免两个插件同时接管下载。[查看安装、升级与卸载说明](docs/guides/v7-local-upgrade.md)。
 
 ## 🔌 支持协议与功能
 
@@ -69,7 +85,7 @@
 | :--- | :---: | :--- |
 | **HTTP / HTTPS** | ✅ | 多线程分段加速、动态尾块切分、断点续传、过期签名链接刷新续传 |
 | **HLS（`.m3u8`）** | ✅ | 点播 / 直播、AES-128 解密、画质与音轨选择、FFmpeg 无损 `.mp4` 封装 |
-| **DASH（`.mpd` / `.m4s`）** | ✅ | 多轨道流媒体与音视频分离双轨并发下载、自动无损混流 `.mp4` |
+| **DASH（`.mpd` / `.m4s`）** | ✅ | 多轨道流媒体、音视频分离双轨并发下载、自动无损混流为 `.mp4` |
 | **FTP / FTPS / SFTP** | ✅ | 多连接传输、断点续传、SSH 主机密钥校验、HTTP CONNECT / SOCKS 代理隧道 |
 | **浏览器接管（MV3）** | ✅ | Chrome / Edge / Firefox 网页嗅探、GET 直连接管、`POST` / `Blob` 安全移交、`Alt` 绕过 |
 | **本地播放 &amp; 局域网投屏** | ✅ | 独立窗口 `libmpv` 边下边播，支持 DLNA / Chromecast / TVBox 推送 |
@@ -85,11 +101,12 @@
 
 | 遇到的问题 | 解决办法 |
 | :--- | :--- |
-| 添加任务后列表里看不到 | 检查左侧状态/队列筛选与顶部搜索框；添加提示「已隐藏」时点击「查看全部」即可清除筛选。 |
-| 链接失效或签名过期中断 | 选中任务按 `Enter` 打开「详情与日志」，填入新链接点击「更新并继续」，或右键选择「刷新下载地址（浏览器辅助）」。 |
-| 扩展提示未检测到桌面端 | 先启动对应版本的桌面程序，再在扩展弹窗中点击「重新检测」或「重试连接」。 |
+| 添加任务后列表里看不到 | 检查左侧状态 / 队列筛选与顶部搜索框；添加时提示「已隐藏」的话，点击「查看全部」即可清除筛选。 |
+| 链接失效或签名过期导致中断 | 选中任务按 `Enter` 打开「详情与日志」，填入新链接后点击「更新并继续」；或右键选择「刷新下载地址（浏览器辅助）」。 |
+| 扩展提示未检测到桌面端 | 先启动桌面程序，再在扩展弹窗中点击「重新检测」或「重试连接」。 |
+| 同一个文件弹出两次下载 | 通常是同时启用了其他下载接管扩展，停用其中一个即可。 |
 | 找不到下载好的文件 | 在任务上右键选择「打开所在位置」（默认保存到 Windows「下载」文件夹，可在设置中修改）。 |
-| 只想删记录不想删文件 | 「删除任务」仅清理过程缓存并保留成品文件；「删除任务和文件」才会同时删除本地成品。 |
+| 只想删记录，不想删文件 | 「删除任务」只清理过程缓存、保留成品文件；「删除任务和文件」才会同时删除本地成品。 |
 
 </details>
 
@@ -99,17 +116,17 @@
 | 项目 | 要求 |
 | :--- | :--- |
 | **操作系统** | Windows 10 或 Windows 11（64 位） |
-| **处理器架构** | 仅支持 **x64**（内置 `ffmpeg`、`libmpv`、`curl-impersonate` 均为 x64 构建） |
-| **运行环境** | 纯原生 Rust + Slint 构建，无需安装 Java / JRE 或额外运行库 |
-| **安装目录** | 仅为当前用户安装，默认位于 `%LOCALAPPDATA%\Wanguan`，首次安装可自由选择可写目录 |
-| **窗口与显示** | 最小 560×360，推荐 1024×600 及以上；自动适配系统高 DPI 与深浅主题 |
+| **处理器架构** | 仅支持 **x64**（内置的 `ffmpeg`、`libmpv`、`curl-impersonate` 均为 x64 构建） |
+| **运行环境** | 纯原生 Rust + Slint 构建，无需安装 Java / JRE 或其他运行库 |
+| **安装目录** | 仅为当前用户安装，默认位于 `%LOCALAPPDATA%\Wanguan`，首次安装可选择任意可写目录 |
+| **窗口与显示** | 最小 560×360，推荐 1024×600 及以上；自动适配系统高 DPI 与深浅色主题 |
 
 </details>
 
 <details>
 <summary>🏗️ 架构与项目结构</summary>
 
-**Rust Core** 是下载状态、SQLite 数据库与 DPAPI 加密凭据的唯一持有者；Slint 工作台、轻量弹窗、Native Messaging Host 与 CLI 均通过 Overlapped Named Pipe IPC 与其通信，外部媒体进程通过 Win32 Job Object 隔离托管。
+**Rust Core** 是下载状态、SQLite 数据库与 DPAPI 加密凭据的唯一持有者；Slint 工作台、轻量弹窗、Native Messaging Host 与 CLI 都通过 Overlapped Named Pipe IPC 与它通信，外部媒体进程则由 Win32 Job Object 隔离托管。
 
 ```mermaid
 flowchart LR
@@ -138,7 +155,7 @@ flowchart LR
 <details>
 <summary>🛠️ 从源码构建与参与贡献</summary>
 
-开发环境需在 Windows x64 准备 **Rust MSVC 工具链**、**Visual Studio C++ Build Tools**、**Node.js** 与 **`pnpm`**（完整版本锁定与贡献规范见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
+开发环境需要 Windows x64，并准备 **Rust MSVC 工具链**、**Visual Studio C++ Build Tools**、**Node.js** 与 **`pnpm`**（版本锁定与贡献规范见 [CONTRIBUTING.md](CONTRIBUTING.md)）。
 
 ```powershell
 # 运行全仓库集成测试
@@ -154,9 +171,23 @@ pnpm test
 pnpm run build
 ```
 
-延伸文档：[完整文档索引](docs/README.md) · [运行架构](docs/architecture/v7-architecture.md) · [模块职责映射](docs/architecture/v7-module-map.md) · [下载缓存与边播边下](docs/guides/download-cache-and-playback.md) · [验证状态](docs/validation/v7-verification.md)
+延伸文档：[完整文档索引](docs/README.md) · [运行架构](docs/architecture/v7-architecture.md) · [模块职责映射](docs/architecture/v7-module-map.md) · [下载缓存与边下边播](docs/guides/download-cache-and-playback.md) · [验证状态](docs/validation/v7-verification.md)
 
 </details>
+
+---
+
+## 🐕 名字由来
+
+**Wanguan 是我家哈士奇的名字。**
+
+哈士奇本来就是拉雪橇的狗：精力旺盛、跑得快、耐力好，认准方向就一路往前拉，从不喊累。我希望这个下载器也是这样——
+
+- 🛷 **拉得动**：多线程分段并发，把带宽跑满；
+- 🏃 **跑得久**：后台引擎常驻，关掉窗口也照样干活；
+- 🧭 **不走丢**：断线、签名过期也能接着上次的进度继续跑。
+
+至于它和真哈士奇最大的区别嘛——它不拆家。😄
 
 ---
 
@@ -164,9 +195,9 @@ pnpm run build
 
 请仅下载你有权访问、保存或处理的内容，并遵守当地法律法规、目标网站服务条款及内容许可协议。
 
-相关文档：[LICENSE](LICENSE) · [SECURITY](SECURITY.md) · [PRIVACY](PRIVACY.md) · [TERMS](TERMS.md) · [Third-party Notices](THIRD_PARTY_NOTICES.md)
+本项目基于 [MIT License](LICENSE) 开源。相关文档：[SECURITY](SECURITY.md) · [PRIVACY](PRIVACY.md) · [TERMS](TERMS.md) · [Third-party Notices](THIRD_PARTY_NOTICES.md)
 
 <div align="center">
   <br />
-  <sub>如果 Wanguan Downloader 帮到了你，欢迎点一颗 ⭐ <strong>Star</strong> 支持！遇到 Bug 或站点兼容问题欢迎提交 <a href="https://github.com/ciaooo55/wanguan-downloader/issues">Issue</a>。</sub>
+  <sub>如果 Wanguan Downloader 帮到了你，欢迎点一颗 ⭐ <strong>Star</strong>（顺便替 Wanguan 谢谢你 🐾）！遇到 Bug 或站点兼容问题，欢迎提交 <a href="https://github.com/ciaooo55/wanguan-downloader/issues">Issue</a>。</sub>
 </div>
