@@ -36,7 +36,7 @@ def wait(predicate, description, timeout=30):
 
 def run(args):
     assert os.environ.get('WANGUAN_VM_ACCEPTANCE') == '1', 'Run only in the acceptance VM'
-    root = test_tmp() / ('hls-prefetch-' + uuid.uuid4().hex)
+    root = test_tmp() / ('wanguan-prefetch-' + uuid.uuid4().hex)
     root.mkdir()
     fixture = root / 'media'
     fixture.mkdir()

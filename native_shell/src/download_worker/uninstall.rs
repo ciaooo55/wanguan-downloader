@@ -150,14 +150,6 @@ fn collect_database_cache(db: &Path, plan: &mut CleanupPlan) -> Result<(), Strin
     Ok(())
 }
 
-fn numeric_pair(value: &str, separator: char) -> bool {
-    value.split_once(separator).is_some_and(|(first, second)| {
-        [first, second]
-            .iter()
-            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
-    })
-}
-
 fn update_artifact(version: &str, name: &str) -> bool {
     let stem = format!("Wanguan-{version}-Windows-x64");
     matches!(
@@ -237,10 +229,11 @@ fn collect_directory(dir: &Path, kind: &str, plan: &mut CleanupPlan) -> Result<(
                                 hash.len() == 16 && hash.bytes().all(|c| c.is_ascii_hexdigit())
                             }))
                 }) || (kind == "subtitle-cache"
-                    && matches!(
-                        name,
-                        "init.bin" | "converted.vtt" | "subtitle.mp4" | "subtitle.ffmpeg.log"
-                    ))
+                    && (is_merge_stage(name)
+                        || matches!(
+                            name,
+                            "init.bin" | "converted.vtt" | "subtitle.mp4" | "subtitle.ffmpeg.log"
+                        )))
             }
             "subs" => matches!(
                 path.extension().and_then(|v| v.to_str()),
@@ -249,10 +242,6 @@ fn collect_directory(dir: &Path, kind: &str, plan: &mut CleanupPlan) -> Result<(
             "live-subtitles" => false,
             _ => {
                 is_generated_artifact(name)
-                    || partial.is_some_and(|file| {
-                        (file.starts_with("seg-") || file == "init.mp4")
-                            && is_generated_artifact(file)
-                    })
                     || (kind == "audio"
                         && matches!(
                             name,
@@ -261,23 +250,9 @@ fn collect_directory(dir: &Path, kind: &str, plan: &mut CleanupPlan) -> Result<(
                                 | "preview-audio.m3u8"
                                 | ".preview-audio.m3u8.tmp"
                         ))
-                    || name
-                        .strip_prefix(".wanguan-concat-")
-                        .and_then(|s| s.strip_suffix(".tmp"))
-                        .is_some_and(|s| numeric_pair(s, '-'))
                     || matches!(
                         name,
-                        "control"
-                            | ".live_subtitles.json.tmp"
-                            | "progress.json"
-                            | "progress.json.tmp"
-                            | "published.path"
-                            | "payload.ftp-state.json"
-                            | "payload.ftp-state.json.tmp"
-                            | "payload.ftp-ranges.json"
-                            | "payload.ftp-ranges.json.tmp"
-                            | "sftp-resume.json.tmp"
-                            | "track.sha256"
+                        "control" | "progress.json" | "progress.json.tmp" | "published.path"
                     )
             }
         };
@@ -347,16 +322,16 @@ mod tests {
     fn cleanup_update_cache_respects_version_and_unrelated_files() {
         let root = tempfile::tempdir().unwrap();
         let updates = root.path().join("updates");
-        let dir = updates.join("11.0.3");
+        let dir = updates.join("1.0.1");
         fs::create_dir_all(&dir).unwrap();
         let generated = [
-            "Wanguan-11.0.3-Windows-x64.exe",
-            "Wanguan-11.0.3-Windows-x64.exe.10.2.part",
-            "WanguanUpdater-11.0.3-123-0.exe",
+            "Wanguan-1.0.1-Windows-x64.exe",
+            "Wanguan-1.0.1-Windows-x64.exe.10.2.part",
+            "WanguanUpdater-1.0.1-123-0.exe",
             "download.control",
             "../last-install-result.json",
         ];
-        let preserved = ["Wanguan-11.0.2-Windows-x64.exe", "notes.txt", "other.part"];
+        let preserved = ["Wanguan-1.0.0-Windows-x64.exe", "notes.txt", "other.part"];
         for name in generated.iter().chain(&preserved) {
             fs::write(dir.join(name), b"fixture").unwrap();
         }
@@ -391,7 +366,7 @@ mod tests {
         core.handle(CoreCommand::CreateTask { spec: spec.clone() })
             .unwrap();
         drop(core);
-        for folder in ["segments", "audio", "playback-ready"] {
+        for folder in ["segments", "audio", "playback-ready", "subs/zh"] {
             fs::create_dir_all(dir.join(folder)).unwrap();
         }
         fs::create_dir_all(work.join(".wanguan-tasks/task-2")).unwrap();
@@ -403,6 +378,8 @@ mod tests {
             ".seg-0001.m4s.part",
             "playback-ready/index.tsv",
             "audio/merged.mka",
+            "subs/zh/.wanguan-mux-12-333.vtt",
+            "subs/zh/.wanguan-concat-12-456.tmp",
             "audio/preview-audio.m3u8",
             "payload.ftp-ranges.json",
         ];
@@ -411,6 +388,8 @@ mod tests {
             "../task-2/control",
             "playback-ready/notes.txt",
             "segments/.user.ts.part",
+            "subs/zh/.wanguan-mux-my-notes.vtt",
+            ".wanguan-mux-12-333.txt",
         ];
         for name in generated.iter().chain(&preserve) {
             fs::write(dir.join(name), b"keep").unwrap();

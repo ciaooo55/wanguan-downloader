@@ -147,7 +147,7 @@ impl CoreCoordinator {
                 } else {
                     None
                 };
-                if let Some(published) = published {
+                if let (Some(paths), Some(published)) = (marker, published) {
                     let size = fs::metadata(&published).ok().map(|meta| meta.len());
                     let mut core = self.lock()?;
                     core.set_output_path(&task.task_id, published.to_string_lossy().into_owned())?;
@@ -159,6 +159,18 @@ impl CoreCoordinator {
                         stage: "finished".into(),
                         status: "completed".into(),
                     })?;
+                    let keep_temp = keep_temp_files_setting(&core).unwrap_or(true);
+                    let subtitles = core
+                        .store()
+                        .setting_bool("download_subtitles", true)
+                        .unwrap_or(true);
+                    drop(core);
+                    // 此时尚未启动 IPC、播放器或投屏。只收尾已核实归属并持久化的成品。
+                    if let Err(error) =
+                        finish_deferred_cache(paths, &published, subtitles, keep_temp)
+                    {
+                        report_cache_error(&self.core, &task.task_id, &error);
+                    }
                     continue;
                 }
                 let saved = spec.as_ref().and_then(|spec| {

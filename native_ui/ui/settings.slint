@@ -8,20 +8,21 @@ export struct SettingField { key: string, label: string, hint: string, value: st
 
 export component SettingsWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: "设置"; default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
+    title: root.web ? @tr("ui" => "网页下载规则") : @tr("ui" => "设置"); default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
     background: Tokens.canvas;
     preferred-width: 880px; preferred-height: 700px; min-width: 640px; min-height: 360px;
     in property <[string]> groups;
     in property <[SettingField]> fields;
     in-out property <string> selected-group: "通用";
-    private property <string> description: selected-group == "通用" ? "启动、通知与外观。" : selected-group == "下载" ? "保存位置、连接、速度与同名文件处理。" : selected-group == "计划" ? "按时段限速、定时开始或停止队列、全部完成后的动作。" : selected-group == "浏览器" ? "浏览器扩展与下载接管。" : selected-group == "媒体" ? "HLS / DASH 封装、字幕、直播录制与 FFmpeg。" : "代理、请求头与站点规则。";
+    private property <bool> web: selected-group == "网页下载规则";
+    private property <string> description: web ? @tr("ui" => "管理手动下载的请求头、站点规则和登录信息。") : selected-group == "通用" ? @tr("ui" => "启动、通知与外观。") : selected-group == "下载" ? @tr("ui" => "保存位置、连接、速度与同名文件处理。") : selected-group == "计划" ? @tr("ui" => "按时段限速、定时开始或停止队列、全部完成后的动作。") : selected-group == "浏览器" ? @tr("ui" => "浏览器扩展与下载接管。") : selected-group == "媒体" ? @tr("ui" => "视频封装、字幕、直播录制与 TVBox。") : @tr("ui" => "网络代理与 HTTP 分段大小。");
     changed selected-group => { content.viewport-y = 0px; }
     in property <string> status;
     // 页脚状态语气：info / success / warning / error，由 Rust 随状态文字一起设置。
     in property <string> status-tone: "warning";
     in property <bool> busy: false;
     in property <[SiteRuleRow]> site-rules;
-    callback group-selected(string);
+    callback group-selected(int);
     callback edited(string, string);
     callback action(string);
     callback site-rule-edited(int, string, string);
@@ -38,13 +39,13 @@ export component SettingsWindow inherits Window {
                 height: 48px; background: Tokens.rail;
                 HorizontalLayout {
                     padding-left: 24px; padding-right: 24px; spacing: 24px;
-                    Text { text: "设置"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
-                    SegmentedControl {
+                    Text { text: root.title; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
+                    if !root.web: SegmentedControl {
                         labels: root.groups; enabled: !root.busy;
                         current: root.selected-group == "通用" ? 0 : root.selected-group == "下载" ? 1 : root.selected-group == "计划" ? 2 : root.selected-group == "浏览器" ? 3 : root.selected-group == "媒体" ? 4 : 5;
                         y: (parent.height - self.height) / 2;
-                        horizontal-stretch: 1; a11y-label: "设置分组";
-                        selected(index) => { root.selected-group = root.groups[index]; root.group-selected(root.groups[index]); }
+                        horizontal-stretch: 1; a11y-label: @tr("ui" => "设置分组");
+                        selected(index) => { root.group-selected(index); }
                     }
                 }
             }
@@ -95,7 +96,7 @@ export component SettingsWindow inherits Window {
                                     spacing: 12px; alignment: end;
                                     if field.key == "completion_sound_enabled": VerticalLayout {
                                         alignment: center;
-                                        AppButton { label: "试听"; icon: "play"; enabled: !root.busy; clicked => { root.action("preview_sound"); } }
+                                        AppButton { label: @tr("ui" => "试听"); icon: "play"; enabled: !root.busy; clicked => { root.action("preview_sound"); } }
                                     }
                                     VerticalLayout {
                                         alignment: center;
@@ -125,7 +126,7 @@ export component SettingsWindow inherits Window {
                                     HorizontalLayout {
                                         spacing: Tokens.control-gap;
                                         edit := HotLineEdit { horizontal-stretch: 1; enabled: !root.busy; text <=> field.value; accessible-label: field.label; edited(value) => { root.edited(field.key, value); } }
-                                        if field.kind == "directory": AppButton { enabled: !root.busy; label: "浏览…"; icon: "folder"; icon-only: root.width < 760px; clicked => { root.action("folder:" + field.key); } }
+                                        if field.kind == "directory": AppButton { enabled: !root.busy; label: @tr("ui" => "浏览…"); icon: "folder"; icon-only: root.width < 760px; clicked => { root.action("folder:" + field.key); } }
                                     }
                                     if field.kind == "directory": Rectangle {
                                         min-width: 0px; preferred-width: 0px;
@@ -140,19 +141,19 @@ export component SettingsWindow inherits Window {
                             }
                         }
                     }
-                    if root.selected-group == "高级": Rectangle { height: 28px; }
-                    if root.selected-group == "高级": SiteRulesEditor {
+                    if root.web: Rectangle { height: 28px; }
+                    if root.web: SiteRulesEditor {
                         rows: root.site-rules; enabled: !root.busy;
                         edited(index, key, value) => { root.site-rule-edited(index, key, value); }
                         action(index, action) => { root.site-rule-action(index, action); }
                     }
                     Rectangle { height: 12px; }
                     // 检查更新不是设置项，只留在主窗口菜单与「软件更新」窗口里。
-                    if root.selected-group == "高级" || root.selected-group == "浏览器" || root.selected-group == "媒体": HorizontalLayout {
+                    if root.web || root.selected-group == "浏览器" || root.selected-group == "媒体": HorizontalLayout {
                         alignment: start;
-                        if root.selected-group == "高级": AppButton { enabled: !root.busy; label: "管理默认 Cookie"; icon: "security"; clicked => { root.action("default_cookie"); } }
-                        if root.selected-group == "浏览器": AppButton { enabled: !root.busy; label: "浏览器扩展管理"; icon: "extension"; clicked => { root.action("extension"); } }
-                        if root.selected-group == "媒体": AppButton { enabled: !root.busy; label: "字幕翻译服务设置"; icon: "subtitle"; clicked => { root.action("subtitle"); } }
+                        if root.web: AppButton { enabled: !root.busy; label: @tr("ui" => "管理默认 Cookie"); icon: "security"; clicked => { root.action("default_cookie"); } }
+                        if root.selected-group == "浏览器": AppButton { enabled: !root.busy; label: @tr("ui" => "浏览器扩展管理"); icon: "extension"; clicked => { root.action("extension"); } }
+                        if root.selected-group == "媒体": AppButton { enabled: !root.busy; label: @tr("ui" => "字幕翻译服务设置"); icon: "subtitle"; clicked => { root.action("subtitle"); } }
                     }
                 }
             }
@@ -161,8 +162,8 @@ export component SettingsWindow inherits Window {
         }
         DialogFooter {
             status: root.status; tone: root.status-tone;
-            AppButton { label: root.busy ? "关闭" : "取消"; clicked => { root.action("close"); } }
-            AppButton { label: "保存设置"; busy-label: "保存中…"; busy: root.busy; icon: "save"; primary: true; clicked => { root.action("save"); } }
+            AppButton { label: root.busy ? @tr("ui" => "关闭") : @tr("ui" => "取消"); clicked => { root.action("close"); } }
+            AppButton { label: @tr("ui" => "保存设置"); busy-label: @tr("ui" => "保存中…"); busy: root.busy; icon: "save"; primary: true; clicked => { root.action("save"); } }
         }
     }
     }

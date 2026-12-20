@@ -137,7 +137,7 @@ def run(args):
 
             download({**detected, "filename": "portable-browser.bin"}, PAYLOAD_SIZE,
                      hashlib.sha256(BLOCK*(PAYLOAD_SIZE//len(BLOCK))).hexdigest(), "local-32mib")
-            public_url = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm?hls-browser-smoke="+uuid.uuid4().hex
+            public_url = "https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.webm?wanguan-browser-smoke="+uuid.uuid4().hex
             with urlopen(public_url, timeout=30) as response:
                 expected = response.read(8*1024*1024+1)
             if not expected or len(expected) > 8*1024*1024:

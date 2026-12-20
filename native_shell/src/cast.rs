@@ -116,17 +116,17 @@ pub fn remember_devices(devices: Vec<CastDeviceInfo>) {
     }
 }
 
-/// 按设备类型选择附加扫描；SSDP 为两类接收端共用，始终启动。
+/// 电视使用 SSDP 和 mDNS，TVBox 单独探测推送服务。
 #[derive(Debug, PartialEq, Eq)]
 struct DiscoveryPlan {
-    chromecast: bool,
+    television: bool,
     tvbox_sweep: bool,
 }
 
 fn discovery_scan_plan(mode: &str) -> DiscoveryPlan {
     let normalized = mode.trim().to_ascii_lowercase();
     DiscoveryPlan {
-        chromecast: normalized != "tvbox",
+        television: normalized != "tvbox",
         tvbox_sweep: normalized != "cast",
     }
 }
@@ -136,25 +136,30 @@ pub fn discover_devices_for_mode(
     mode: &str,
 ) -> Result<Vec<CastDeviceInfo>, String> {
     if std::env::var_os("WANGUAN_CAST_NULL").is_some() {
+        remember_devices(Vec::new());
         return Ok(Vec::new());
     }
     let plan = discovery_scan_plan(mode);
-    let ssdp_worker = thread::spawn(move || {
-        let locations = ssdp_search(timeout).unwrap_or_default();
-        let deadline = Instant::now() + Duration::from_secs(6);
-        locations
-            .into_iter()
-            .take_while(|_| Instant::now() < deadline)
-            .filter_map(|location| describe_device(&location))
-            .collect::<Vec<_>>()
+    let ssdp_worker = plan.television.then(|| {
+        thread::spawn(move || {
+            let locations = ssdp_search(timeout).unwrap_or_default();
+            let deadline = Instant::now() + Duration::from_secs(6);
+            locations
+                .into_iter()
+                .take_while(|_| Instant::now() < deadline)
+                .filter_map(|location| describe_device(&location))
+                .collect::<Vec<_>>()
+        })
     });
     let chromecast_worker = plan
-        .chromecast
+        .television
         .then(|| thread::spawn(move || discover_chromecasts(timeout)));
     let tvbox_worker = plan
         .tvbox_sweep
         .then(|| thread::spawn(move || discover_tvboxes(timeout)));
-    let mut devices = ssdp_worker.join().unwrap_or_default();
+    let mut devices = ssdp_worker
+        .and_then(|worker| worker.join().ok())
+        .unwrap_or_default();
     devices.extend(
         chromecast_worker
             .and_then(|worker| worker.join().ok())
@@ -167,9 +172,7 @@ pub fn discover_devices_for_mode(
     );
     devices.sort_by(|left, right| left.label.cmp(&right.label).then(left.id.cmp(&right.id)));
     devices.dedup_by(|left, right| left.id == right.id || left.control_url == right.control_url);
-    if let Ok(mut cache) = device_cache().lock() {
-        *cache = devices.clone();
-    }
+    remember_devices(devices.clone());
     Ok(devices)
 }
 
@@ -309,7 +312,7 @@ fn same_device_host(base: &str, url: &str) -> bool {
     matches!((split_http_url(base), split_http_url(url)), (Ok((a, _, _)), Ok((b, _, _))) if a == b)
 }
 
-fn is_lan_url(url: &str) -> bool {
+pub(crate) fn is_lan_url(url: &str) -> bool {
     split_http_url(url).is_ok_and(|(host, _, _)| is_lan_host(&host))
 }
 

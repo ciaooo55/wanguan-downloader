@@ -82,7 +82,10 @@ pub(super) fn execute_workbench_job<C>(
                                     if let CoreEvent::DuplicateOffered { message, .. }
                                     | CoreEvent::Error { message, .. } = &mut event.event
                                     {
-                                        *message = format!("第 {item_index} 项：{message}");
+                                        *message = tr_format!(
+                                            "第 {item_index} 项：{message}",
+                                            "Item {item_index}: {message}"
+                                        );
                                     }
                                 }
                             }
@@ -97,7 +100,10 @@ pub(super) fn execute_workbench_job<C>(
                                 event: CoreEvent::Error {
                                     code: "batch_item_failed".into(),
                                     message: if multiple {
-                                        format!("第 {item_index} 项：{message}")
+                                        tr_format!(
+                                            "第 {item_index} 项：{message}",
+                                            "Item {item_index}: {message}"
+                                        )
                                     } else {
                                         message
                                     },
@@ -107,9 +113,13 @@ pub(super) fn execute_workbench_job<C>(
                         Ok(_) => {
                             transport_broken = true;
                             let message = if multiple && !is_cleanup_reject {
-                                format!("第 {item_index} 项响应不兼容，后续项目未提交")
+                                tr_format!("第 {item_index} 项响应不兼容，后续项目未提交", "Item {item_index}: incompatible response. Remaining items were not sent")
                             } else {
-                                "引擎响应不兼容，请重试".into()
+                                tr!(
+                                    "引擎响应不兼容，请重试",
+                                    "Incompatible engine response. Try again."
+                                )
+                                .into()
                             };
                             if item_index <= 1 {
                                 return Err(message);
@@ -127,9 +137,9 @@ pub(super) fn execute_workbench_job<C>(
                             // Never replay the remaining batch after transport failure.
                             transport_broken = true;
                             let message = if multiple && !is_cleanup_reject {
-                                format!("第 {item_index} 项未能确认接收，后续项目未提交：{error}")
+                                tr_format!("第 {item_index} 项未能确认接收，后续项目未提交：{error}", "Item {item_index}: could not confirm receipt. Remaining items were not sent: {error}")
                             } else {
-                                format!("未能确认引擎是否已接收请求：{error}")
+                                tr_format!("未能确认引擎是否已接收请求：{error}", "Could not confirm whether the engine received the request: {error}")
                             };
                             if item_index <= 1 {
                                 return Err(message);

@@ -111,6 +111,38 @@ pub fn download_output_filename_candidates(
     candidates
 }
 
+pub fn category_label(category: &str) -> &'static str {
+    match category {
+        "media" => "媒体",
+        "program" => "程序",
+        "archive" => "压缩包",
+        _ => "其他",
+    }
+}
+
+pub fn category_directory(
+    download_dir: &str,
+    chosen: &str,
+    configured: &str,
+    auto_category: bool,
+) -> String {
+    let configured = configured.trim();
+    if !configured.is_empty() {
+        return configured.to_string();
+    }
+    if !auto_category {
+        return download_dir.to_string();
+    }
+    let root = if download_dir.trim().is_empty() {
+        std::path::PathBuf::from("downloads")
+    } else {
+        std::path::PathBuf::from(download_dir)
+    };
+    root.join(category_label(chosen))
+        .to_string_lossy()
+        .into_owned()
+}
+
 pub fn download_category(filename: &str, url: &str, kind: crate::ResourceKind) -> &'static str {
     if matches!(
         kind,

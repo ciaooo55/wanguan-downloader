@@ -315,9 +315,15 @@ impl CoreCoordinator {
             task_id: task_id.to_string(),
             expires_at: Instant::now() + ARMED_TASK_REFRESH_TTL,
         });
+        let english = core.uses_english();
         core.emit(CoreEvent::Toast {
             level: wanguan_protocol::ToastLevel::Info,
-            message: "已进入刷新地址模式：请在浏览器重新点击该下载链接".into(),
+            message: if english {
+                "To refresh the URL, click the download link again in your browser."
+            } else {
+                "已进入刷新地址模式：请在浏览器重新点击该下载链接"
+            }
+            .into(),
         })
     }
 
@@ -719,9 +725,6 @@ impl CoreCoordinator {
         self.require_legal()?;
         let download_dir = download_dir.trim().to_string();
         let trust_download_dir = trusted_ui && !download_dir.is_empty();
-        if trust_download_dir {
-            reject_path_escape(&download_dir)?;
-        }
         let Some(offer) = self.lock()?.pending_handoff(&handoff_id) else {
             return Err("接管请求不存在或已过期".into());
         };

@@ -15,6 +15,7 @@ pub enum SettingsGroup {
     Browser,
     Media,
     Advanced,
+    Web,
 }
 
 impl SettingsGroup {
@@ -35,15 +36,19 @@ impl SettingsGroup {
             Self::Browser => "浏览器",
             Self::Media => "媒体",
             Self::Advanced => "高级",
+            Self::Web => "网页下载规则",
         }
     }
 
     pub fn from_label(label: &str) -> Option<Self> {
-        Self::ALL.into_iter().find(|group| group.label() == label)
+        Self::ALL
+            .into_iter()
+            .chain([Self::Web])
+            .find(|group| group.label() == label)
     }
 }
 
-use SettingsGroup::{Advanced, Browser, Download, General, Media, Schedule};
+use SettingsGroup::{Advanced, Browser, Download, General, Media, Schedule, Web};
 
 /// One row on a settings page: the Core setting it edits, the card (section) it sits in,
 /// its name, and a one-line explanation shown under the name (units, what 0 or empty means).
@@ -119,6 +124,7 @@ const FIELDS: &[FieldSpec] = &[
         "完成提示音",
         "",
     ),
+    field(General, "外观", "ui_language", "语言 / Language", ""),
     field(General, "外观", "theme_mode", "主题", ""),
     field(
         General,
@@ -144,7 +150,7 @@ const FIELDS: &[FieldSpec] = &[
         "保存位置",
         "temp_dir",
         "临时文件位置",
-        "下载中的分片与合并过程文件",
+        "留空跟随保存位置，或选择完整路径。仅影响新任务",
     ),
     field(
         Download,
@@ -195,7 +201,7 @@ const FIELDS: &[FieldSpec] = &[
         "文件",
         "keep_temp_files",
         "保留过程文件",
-        "完成后不删除分片和临时文件，便于排查问题",
+        "完成后保留分片和临时文件，删除任务记录时清理",
     ),
     field(
         Schedule,
@@ -312,17 +318,10 @@ const FIELDS: &[FieldSpec] = &[
     ),
     field(
         Media,
-        "组件",
-        "ffmpeg_path",
-        "FFmpeg 位置",
-        "留空使用随附的 FFmpeg",
-    ),
-    field(
-        Media,
         "投屏",
         "tvbox_endpoint",
-        "TVBox 接收地址",
-        "仅使用 TVBox 时填写",
+        "TVBox 备用地址",
+        "自动搜索不到时填写，例如 http://192.168.1.10:9978",
     ),
     field(Advanced, "网络代理", "proxy_mode", "代理", ""),
     field(
@@ -340,33 +339,202 @@ const FIELDS: &[FieldSpec] = &[
         "多个地址用逗号分隔",
     ),
     field(
-        Advanced,
+        Web,
         "请求",
         "default_user_agent",
         "User-Agent",
         "留空使用内置值",
     ),
-    field(Advanced, "请求", "default_referer", "Referer", "留空不发送"),
-    field(Advanced, "请求", "default_origin", "Origin", "留空不发送"),
+    field(Web, "请求", "default_referer", "Referer", "留空不发送"),
+    field(Web, "请求", "default_origin", "Origin", "留空不发送"),
     field(
-        Advanced,
+        Web,
         "请求",
         "allowed_hosts",
-        "允许使用手动凭据的站点",
+        "允许下载的域名",
         "多个域名用逗号分隔；留空不限制",
     ),
     field(
         Advanced,
-        "请求",
+        "数据传输",
         "http_chunk_size_mb",
         "HTTP 分段大小",
         "单位 MiB",
     ),
 ];
 
+fn localized(text: &str) -> &str {
+    if !crate::language::is_english() {
+        return text;
+    }
+    match text {
+        "通用" => "General",
+        "下载" => "Downloads",
+        "计划" => "Schedule",
+        "浏览器" => "Browser",
+        "媒体" => "Media",
+        "高级" => "Advanced",
+        "网页下载规则" => "Web download rules",
+        "启动" => "Startup",
+        "登录 Windows 时启动" => "Start with Windows",
+        "启动时继续未完成的任务" => "Resume unfinished downloads on startup",
+        "监视剪贴板" => "Monitor clipboard",
+        "复制下载链接时提示新建任务" => "Offer to download copied links",
+        "通知" => "Notifications",
+        "显示下载进度浮窗" => "Show download progress",
+        "主窗口未打开时显示在屏幕右下角" => {
+            "Show in the lower right when the main window is closed"
+        }
+        "下载完成时通知" => "Notify when downloads finish",
+        "完成后打开保存位置" => "Open folder after download",
+        "每个任务完成后自动打开所在文件夹" => {
+            "Open the destination folder after each download"
+        }
+        "完成提示音" => "Play a completion sound",
+        "外观" => "Appearance",
+        "语言 / Language" => "Language",
+        "主题" => "Theme",
+        "减少动态效果" => "Reduce motion",
+        "关闭窗口和列表的过渡动画" => "Disable window and list transitions",
+        "保存位置" => "Folders",
+        "默认保存位置" => "Default download folder",
+        "按类型分开保存" => "Sort downloads by file type",
+        "媒体、程序、压缩包和其他文件分别存到下面的文件夹" => {
+            "Use separate folders for media, apps, archives and other files"
+        }
+        "程序" => "Apps",
+        "压缩包" => "Archives",
+        "其他" => "Other files",
+        "临时文件位置" => "Temporary files",
+        "留空跟随保存位置，或选择完整路径。仅影响新任务" => {
+            "Leave blank to use the download folder. Changes apply to new tasks."
+        }
+        "连接" => "Connections",
+        "每个任务的连接数" => "Connections per task",
+        "同时下载的任务数" => "Simultaneous downloads",
+        "失败后自动重试次数" => "Automatic retries",
+        "0 表示不自动重试" => "Set to 0 to disable retries",
+        "速度" => "Speed",
+        "限制下载速度" => "Limit download speed",
+        "主窗口状态栏也可以一键开关" => "Also available in the status bar",
+        "速度上限" => "Speed limit",
+        "单位 KiB/s，作用于全部任务" => "KiB/s across all tasks",
+        "每小时流量上限" => "Hourly data limit",
+        "单位 MiB，按最近 60 分钟统计；0 表示不限制" => {
+            "MiB over the last 60 minutes. Set to 0 for unlimited."
+        }
+        "文件" => "Files",
+        "遇到同名文件" => "If a file already exists",
+        "允许重复添加同一地址" => "Allow duplicate URLs",
+        "保留过程文件" => "Keep temporary files",
+        "完成后保留分片和临时文件，删除任务记录时清理" => {
+            "Keep segments after completion until the task is removed"
+        }
+        "定时限速" => "Scheduled speed limit",
+        "按时段限速" => "Limit speed on a schedule",
+        "时段内改用下面的速度上限" => "Use the speed limit below during this period",
+        "开始时间" => "Start time",
+        "24 小时制，例如 09:00" => "24-hour time, e.g. 09:00",
+        "结束时间" => "End time",
+        "24 小时制，例如 18:00" => "24-hour time, e.g. 18:00",
+        "时段内速度上限" => "Scheduled speed limit",
+        "单位 KiB/s" => "KiB/s",
+        "队列" => "Queues",
+        "定时开始下载队列" => "Start queues on a schedule",
+        "24 小时制，例如 02:00" => "24-hour time, e.g. 02:00",
+        "定时停止下载队列" => "Stop queues on a schedule",
+        "停止时间" => "Stop time",
+        "24 小时制，例如 07:00" => "24-hour time, e.g. 07:00",
+        "生效日" => "Active days",
+        "周一为 1、周日为 7，用逗号分隔，例如 1,2,3,4,5" => {
+            "Monday = 1, Sunday = 7. Separate with commas, e.g. 1,2,3,4,5"
+        }
+        "完成后" => "Completion",
+        "全部下载完成后" => "When all downloads finish",
+        "单个队列可在队列管理里另设" => "Individual queues can override this action",
+        "下载接管" => "Browser integration",
+        "接管浏览器下载" => "Take over browser downloads",
+        "最小接管大小" => "Minimum file size",
+        "单位字节；更小的文件仍由浏览器下载" => {
+            "Bytes. Smaller files stay in the browser."
+        }
+        "接管后直接开始" => "Start immediately",
+        "不弹出确认窗口" => "Skip the confirmation window",
+        "流媒体" => "Streaming",
+        "将 TS 封装为 MP4" => "Remux TS to MP4",
+        "点播 HLS 无损转换，不重新编码" => {
+            "Lossless conversion for on-demand HLS without re-encoding"
+        }
+        "跳过已识别的广告分段" => "Skip detected ad segments",
+        "同时下载字幕" => "Download subtitles",
+        "直播最长录制时长" => "Maximum live recording time",
+        "单位分钟，0 表示不限制" => "Minutes. Set to 0 for unlimited.",
+        "投屏" => "Casting",
+        "TVBox 备用地址" => "TVBox fallback address",
+        "自动搜索不到时填写，例如 http://192.168.1.10:9978" => {
+            "If discovery fails, enter an address such as http://192.168.1.10:9978"
+        }
+        "网络代理" => "Network proxy",
+        "代理" => "Proxy",
+        "代理服务器" => "Proxy server",
+        "例如 http://127.0.0.1:7890" => "Example: http://127.0.0.1:7890",
+        "不使用代理的地址" => "Bypass proxy for",
+        "多个地址用逗号分隔" => "Separate addresses with commas",
+        "请求" => "Request headers",
+        "留空使用内置值" => "Leave blank to use the built-in value",
+        "留空不发送" => "Leave blank to omit",
+        "允许下载的域名" => "Allowed download domains",
+        "多个域名用逗号分隔；留空不限制" => {
+            "Separate with commas. Leave blank to allow all domains."
+        }
+        "数据传输" => "Data transfer",
+        "HTTP 分段大小" => "HTTP chunk size",
+        "单位 MiB" => "MiB",
+        _ => text,
+    }
+}
+
 // Choice settings keep Core values in storage and show product copy in the UI.
 pub(crate) fn choice_options(key: &str) -> &'static [(&'static str, &'static str)] {
+    if crate::language::is_english() {
+        match key {
+            "ui_language" => {
+                return &[
+                    ("system", "System default"),
+                    ("zh-CN", "简体中文"),
+                    ("en", "English"),
+                ]
+            }
+            "theme_mode" => {
+                return &[
+                    ("system", "System default"),
+                    ("light", "Light"),
+                    ("dark", "Dark"),
+                ]
+            }
+            "proxy_mode" => {
+                return &[
+                    ("direct", "Direct"),
+                    ("system", "System proxy"),
+                    ("manual", "Manual proxy"),
+                ]
+            }
+            "existing_file_policy" => {
+                return &[
+                    ("rename", "Rename automatically"),
+                    ("overwrite", "Overwrite"),
+                    ("skip", "Skip"),
+                ]
+            }
+            _ => {}
+        }
+    }
     match key {
+        "ui_language" => &[
+            ("system", "跟随系统"),
+            ("zh-CN", "简体中文"),
+            ("en", "English"),
+        ],
         "theme_mode" => &[("system", "跟随系统"), ("light", "浅色"), ("dark", "深色")],
         "proxy_mode" => &[
             ("direct", "直连"),
@@ -378,7 +546,7 @@ pub(crate) fn choice_options(key: &str) -> &'static [(&'static str, &'static str
             ("overwrite", "覆盖已有文件"),
             ("skip", "跳过下载"),
         ],
-        "completion_power_action" => &crate::presenter::POWER_ACTION_CHOICES,
+        "completion_power_action" => crate::presenter::power_action_choices(),
         _ => &[],
     }
 }
@@ -415,22 +583,21 @@ impl SettingsEditor {
     pub fn new(
         response: &CorePipeResponse,
         parent: &crate::WorkbenchWindow,
+        group: SettingsGroup,
     ) -> Result<Self, slint::PlatformError> {
         let window = SettingsWindow::new()?;
         crate::native_window::inherit_appearance(&window, parent);
-        window.set_groups(ModelRc::new(VecModel::from(
-            SettingsGroup::ALL
-                .iter()
-                .map(|group| group.label().into())
-                .collect::<Vec<_>>(),
-        )));
         let values = settings_values(response);
-        let parsed = crate::site_rules::SiteRuleDraft::parse(
-            values
-                .get("site_rules")
-                .and_then(Value::as_str)
-                .unwrap_or_default(),
-        );
+        let parsed = if group == Web {
+            crate::site_rules::SiteRuleDraft::parse(
+                values
+                    .get("site_rules")
+                    .and_then(Value::as_str)
+                    .unwrap_or_default(),
+            )
+        } else {
+            Ok(Vec::new())
+        };
         let (rules, rules_error) = match parsed {
             Ok(rules) => (rules, None),
             Err(error) => (Vec::new(), Some(error)),
@@ -444,8 +611,10 @@ impl SettingsEditor {
             rules_error,
             rules_changed: false,
         };
-        editor.render_rules();
-        editor.render(General);
+        if group == Web {
+            editor.render_rules();
+        }
+        editor.render(group);
         Ok(editor)
     }
 
@@ -464,7 +633,10 @@ impl SettingsEditor {
     }
 
     pub fn edit(&mut self, key: &str, text: &str) -> Result<(), String> {
-        let original = self.values.get(key).ok_or("未知设置项")?;
+        let original = self
+            .values
+            .get(key)
+            .ok_or(tr!("未知设置项", "Unknown setting"))?;
         if let Err(error) = validate_setting_text(key, text) {
             self.dirty.remove(key);
             let draft = if key == "proxy_url" { "" } else { text };
@@ -485,15 +657,18 @@ impl SettingsEditor {
                 .iter()
                 .find(|(_, label)| *label == text)
                 .map(|(code, _)| *code)
-                .ok_or("未知选项")?
+                .ok_or(tr!("未知选项", "Unknown option"))?
         };
         let value = match original {
-            Value::Bool(_) => Value::Bool(text.parse().map_err(|_| "开关值无效")?),
+            Value::Bool(_) => Value::Bool(
+                text.parse()
+                    .map_err(|_| tr!("开关值无效", "Invalid switch value"))?,
+            ),
             Value::Number(_) => {
                 let number: u64 = match text.trim().parse() {
                     Ok(number) => number,
                     Err(_) => {
-                        let error = "请输入有效的非负整数";
+                        let error = tr!("请输入有效的非负整数", "Enter a non-negative integer");
                         self.invalid.insert(key.into(), (text.into(), error.into()));
                         return Err(error.into());
                     }
@@ -557,10 +732,10 @@ impl SettingsEditor {
             "text"
         };
         Some(SettingField {
-            section: spec.section.into(),
-            hint: spec.hint.into(),
+            section: localized(spec.section).into(),
+            hint: localized(spec.hint).into(),
             key: key.into(),
-            label: spec.label.into(),
+            label: localized(spec.label).into(),
             value: self
                 .invalid
                 .get(key)
@@ -590,6 +765,12 @@ impl SettingsEditor {
     }
 
     pub fn render(&self, group: SettingsGroup) {
+        self.window.set_groups(ModelRc::new(VecModel::from(
+            SettingsGroup::ALL
+                .iter()
+                .map(|group| localized(group.label()).into())
+                .collect::<Vec<_>>(),
+        )));
         if self.window.get_selected_group().as_str() != group.label() {
             self.window.set_selected_group(group.label().into());
         }
@@ -703,13 +884,23 @@ impl SettingsEditor {
 
     pub fn credential_host(&self, index: i32) -> Result<String, String> {
         if self.rules_changed {
-            return Err("请先保存站点规则，再管理登录信息".into());
+            return Err(tr!(
+                "请先保存站点规则，再管理登录信息",
+                "Save site rules before managing credentials"
+            )
+            .into());
         }
         self.rules
             .get(index as usize)
             .map(|rule| rule.row.host.trim().to_owned())
             .filter(|host| !host.is_empty())
-            .ok_or_else(|| "请先填写并保存站点域名".into())
+            .ok_or_else(|| {
+                tr!(
+                    "请先填写并保存站点域名",
+                    "Enter and save the site domain first"
+                )
+                .into()
+            })
     }
 
     pub fn receive_settings(&mut self, response: &CorePipeResponse, saved: bool) {
@@ -726,43 +917,45 @@ impl SettingsEditor {
             self.dirty
                 .retain(|key, dirty_value| self.values.get(key) != Some(dirty_value));
         }
-        if !self.rules_changed {
-            match crate::site_rules::SiteRuleDraft::parse(
-                self.values
-                    .get("site_rules")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            ) {
-                Ok(rules) => {
-                    self.rules = rules;
-                    self.rules_error = None;
+        let selected_group = self.selected_group();
+        if selected_group == Web {
+            if !self.rules_changed {
+                match crate::site_rules::SiteRuleDraft::parse(
+                    self.values
+                        .get("site_rules")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                ) {
+                    Ok(rules) => {
+                        self.rules = rules;
+                        self.rules_error = None;
+                    }
+                    Err(error) => self.rules_error = Some(error),
                 }
-                Err(error) => self.rules_error = Some(error),
-            }
-            self.render_rules();
-        } else {
-            let saved_rules = crate::site_rules::SiteRuleDraft::parse(
-                self.values
-                    .get("site_rules")
-                    .and_then(Value::as_str)
-                    .unwrap_or_default(),
-            )
-            .unwrap_or_default();
-            for (index, rule) in self.rules.iter_mut().enumerate() {
-                let has_cred = saved_rules.iter().any(|saved_rule| {
-                    crate::site_rules::host_identity(&saved_rule.row.host)
-                        == crate::site_rules::host_identity(&rule.row.host)
-                        && saved_rule.row.has_credential
-                });
-                if rule.row.has_credential != has_cred {
-                    rule.row.has_credential = has_cred;
-                    self.window
-                        .get_site_rules()
-                        .set_row_data(index, rule.row.clone());
+                self.render_rules();
+            } else {
+                let saved_rules = crate::site_rules::SiteRuleDraft::parse(
+                    self.values
+                        .get("site_rules")
+                        .and_then(Value::as_str)
+                        .unwrap_or_default(),
+                )
+                .unwrap_or_default();
+                for (index, rule) in self.rules.iter_mut().enumerate() {
+                    let has_cred = saved_rules.iter().any(|saved_rule| {
+                        crate::site_rules::host_identity(&saved_rule.row.host)
+                            == crate::site_rules::host_identity(&rule.row.host)
+                            && saved_rule.row.has_credential
+                    });
+                    if rule.row.has_credential != has_cred {
+                        rule.row.has_credential = has_cred;
+                        self.window
+                            .get_site_rules()
+                            .set_row_data(index, rule.row.clone());
+                    }
                 }
             }
         }
-        let selected_group = self.selected_group();
         if saved || (!self.has_unsaved_changes() && !self.has_validation_errors()) {
             self.render(selected_group);
         } else {
@@ -775,9 +968,9 @@ impl SettingsEditor {
             let label = FIELDS
                 .iter()
                 .find(|spec| spec.key == key)
-                .map(|spec| spec.label)
+                .map(|spec| localized(spec.label))
                 .unwrap_or(key);
-            return Err(format!("{label}：{error}"));
+            return Err(tr_format!("{label}：{error}", "{label}: {error}"));
         }
         let mut changes = storage_changes(&self.values, &self.dirty);
         if self.rules_changed {
@@ -801,14 +994,22 @@ fn validate_setting_text(key: &str, text: &str) -> Result<(), String> {
     if matches!(key, "proxy_url" | "download_dir" | "temp_dir")
         && text.chars().any(char::is_control)
     {
-        return Err("设置值不能包含控制字符".into());
+        return Err(tr!(
+            "设置值不能包含控制字符",
+            "Control characters are not allowed"
+        )
+        .into());
     }
     if matches!(
         key,
         "schedule_start" | "schedule_end" | "queue_auto_start_time" | "queue_auto_stop_time"
     ) && !valid_clock(text)
     {
-        return Err("计划时间必须使用有效的 HH:mm（00:00 到 23:59）".into());
+        return Err(tr!(
+            "计划时间必须使用有效的 HH:mm（00:00 到 23:59）",
+            "Use HH:mm from 00:00 to 23:59"
+        )
+        .into());
     }
     Ok(())
 }
@@ -988,7 +1189,7 @@ mod tests {
             "download_dir": "D:\\Downloads"
         }))
         .unwrap();
-        let mut editor = SettingsEditor::new(&response, &parent).unwrap();
+        let mut editor = SettingsEditor::new(&response, &parent, Web).unwrap();
         assert!(!editor.has_unsaved_changes());
         assert!(!editor.has_validation_errors());
 
@@ -1072,11 +1273,12 @@ mod tests {
             "speed_limit_kib": 0,
             "download_dir": "D:\\Downloads",
             "existing_file_policy": "skip",
+            "ui_language": "system",
             "proxy_mode": "manual",
             "theme_mode": "dark"
         }))
         .unwrap();
-        let mut editor = SettingsEditor::new(&initial, &parent).unwrap();
+        let mut editor = SettingsEditor::new(&initial, &parent, General).unwrap();
 
         let find_choice = |ed: &SettingsEditor, key: &str| {
             let fields = ed.window.get_fields();
@@ -1105,6 +1307,23 @@ mod tests {
         let theme = find_choice(&editor, "theme_mode");
         assert_eq!(theme.choice_index, 2);
         assert_eq!(theme.value.as_str(), "深色");
+
+        editor.edit("ui_language", "English").unwrap();
+        assert_eq!(editor.storage_changes().unwrap()["ui_language"], "en");
+        crate::language::apply(true);
+        editor.render(General);
+        assert_eq!(parent.get_heading().as_str(), "All tasks");
+        assert_eq!(find_choice(&editor, "theme_mode").value.as_str(), "Dark");
+        assert_eq!(find_choice(&editor, "ui_language").choice_index, 2);
+        editor.edit("ui_language", "简体中文").unwrap();
+        assert_eq!(editor.storage_changes().unwrap()["ui_language"], "zh-CN");
+        editor.edit("ui_language", "System default").unwrap();
+        assert!(!editor
+            .storage_changes()
+            .unwrap()
+            .contains_key("ui_language"));
+        crate::language::apply(false);
+        assert_eq!(parent.get_heading().as_str(), "全部任务");
     }
 
     #[test]
@@ -1134,7 +1353,7 @@ mod tests {
             "theme_mode": "dark"
         }))
         .unwrap();
-        let mut editor = SettingsEditor::new(&initial, &parent).unwrap();
+        let mut editor = SettingsEditor::new(&initial, &parent, General).unwrap();
         let find_field = |ed: &SettingsEditor, key: &str| {
             let fields = ed.window.get_fields();
             (0..fields.row_count())

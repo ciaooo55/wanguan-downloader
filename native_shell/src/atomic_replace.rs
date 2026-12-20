@@ -198,7 +198,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn shared_atomic_writers_replace_files_beyond_max_path() {
-        let root = std::env::temp_dir().join(format!("hls-long-atomic-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("wanguan-long-atomic-{}", std::process::id()));
         let mut directory = root.clone();
         for _ in 0..6 {
             directory.push(format!("deep-{}", "测".repeat(35)));
@@ -297,7 +297,7 @@ mod tests {
     #[test]
     fn move_file_exclusive_rejects_existing_destination_without_overwriting() {
         let root = std::env::temp_dir().join(format!(
-            "hls-exclusive-move-{}-{}",
+            "wanguan-exclusive-move-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

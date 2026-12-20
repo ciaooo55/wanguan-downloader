@@ -29,22 +29,24 @@ impl BatchExpansion {
         if self.truncated {
             if !self.has_wildcards {
                 return (
-                    format!(
+                    tr_format!(
                         "共 {} 个地址，超过单批上限 {} 个，请分批添加",
-                        self.total_estimated, self.cap
+                        "{} URLs exceed the batch limit of {}. Add them in smaller groups.",
+                        self.total_estimated,
+                        self.cap
                     ),
                     false,
                     true,
                 );
             }
             let count_text = if self.total_estimated == usize::MAX {
-                format!("超过 {}", self.cap)
+                tr_format!("超过 {}", "more than {}", self.cap)
             } else {
                 format!("{}", self.total_estimated)
             };
             return (
-                format!(
-                    "将展开为 {} 个任务，超过单批上限 {} 个，请缩小范围",
+                tr_format!(
+                    "将展开为 {} 个任务，超过单批上限 {} 个，请缩小范围", "This would create {} tasks, exceeding the batch limit of {}. Reduce the range.",
                     count_text, self.cap
                 ),
                 true,
@@ -58,21 +60,38 @@ impl BatchExpansion {
             .len();
         let repeats = self.urls.len() - distinct;
         match self.urls.as_slice() {
-            [] => (DEFAULT_BATCH_HINT.to_owned(), false, false),
+            [] => (
+                tr!(DEFAULT_BATCH_HINT, "Wildcards: [001-050], [1-100:2], [a-z]").to_owned(),
+                false,
+                false,
+            ),
             _ if repeats > 0 => (
-                format!("共 {} 个地址，其中 {repeats} 个重复", self.urls.len()),
+                tr_format!(
+                    "共 {} 个地址，其中 {repeats} 个重复",
+                    "URLs: {} · Duplicates: {repeats}",
+                    self.urls.len()
+                ),
                 true,
                 true,
             ),
-            _ if !self.has_wildcards => (format!("共 {} 个地址", self.urls.len()), true, false),
+            _ if !self.has_wildcards => (
+                tr_format!("共 {} 个地址", "URLs: {}", self.urls.len()),
+                true,
+                false,
+            ),
             [only] => (
-                format!("将展开为 1 个任务（示例：{}）", preview_snippet(only)),
+                tr_format!(
+                    "将展开为 1 个任务（示例：{}）",
+                    "1 task (example: {})",
+                    preview_snippet(only)
+                ),
                 true,
                 false,
             ),
             [first, .., last] => (
-                format!(
+                tr_format!(
                     "将展开为 {} 个任务（示例：{} … {}）",
+                    "{} tasks (example: {} … {})",
                     self.urls.len(),
                     preview_snippet(first),
                     preview_snippet(last)

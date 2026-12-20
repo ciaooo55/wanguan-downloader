@@ -46,14 +46,21 @@ fn open_workbench() -> Result<(), String> {
     Err("Wanguan.exe was not found next to the installed Core".to_string())
 }
 
-fn format_tray_tooltip(active_count: usize, total_speed_bps: u64, speed_limited: bool) -> String {
-    let limit = if speed_limited {
-        "限速开启"
-    } else {
-        "限速关闭"
+fn format_tray_tooltip(
+    active_count: usize,
+    total_speed_bps: u64,
+    speed_limited: bool,
+    english: bool,
+) -> String {
+    let limit = match (english, speed_limited) {
+        (true, true) => "Speed limit on",
+        (true, false) => "Speed limit off",
+        (false, true) => "限速开启",
+        (false, false) => "限速关闭",
     };
     if active_count == 0 {
-        return format!("Wanguan Downloader · 待机 · {limit}");
+        let idle = if english { "Idle" } else { "待机" };
+        return format!("Wanguan Downloader · {idle} · {limit}");
     }
     let speed = if total_speed_bps >= 1024 * 1024 * 1024 {
         format!(
@@ -67,7 +74,8 @@ fn format_tray_tooltip(active_count: usize, total_speed_bps: u64, speed_limited:
     } else {
         format!("{total_speed_bps} B/s")
     };
-    format!("Wanguan Downloader · {active_count} 下载中 · {speed} · {limit}")
+    let downloading = if english { "downloading" } else { "下载中" };
+    format!("Wanguan Downloader · {active_count} {downloading} · {speed} · {limit}")
 }
 
 fn current_tray_snapshot_with_active(
@@ -79,8 +87,14 @@ fn current_tray_snapshot_with_active(
         speed_limited: settings.speed_limit_enabled && settings.speed_limit_kib > 0,
         takeover_enabled: settings.takeover_enabled,
         clipboard_watch: settings.clipboard_watch,
+        english: wanguan_client::language::uses_english(&settings.ui_language),
     };
-    let tooltip = format_tray_tooltip(active_count, total_speed_bps, state.speed_limited);
+    let tooltip = format_tray_tooltip(
+        active_count,
+        total_speed_bps,
+        state.speed_limited,
+        state.english,
+    );
     Some((active_count, tooltip, state))
 }
 
@@ -609,22 +623,22 @@ mod tests {
     #[test]
     fn tray_tooltip_formats_idle_and_active_transfer_rates() {
         assert_eq!(
-            super::format_tray_tooltip(0, 0, false),
+            super::format_tray_tooltip(0, 0, false, false),
             "Wanguan Downloader · 待机 · 限速关闭"
         );
         assert_eq!(
-            super::format_tray_tooltip(1, 512, true),
+            super::format_tray_tooltip(1, 512, true, false),
             "Wanguan Downloader · 1 下载中 · 512 B/s · 限速开启"
         );
         assert_eq!(
-            super::format_tray_tooltip(2, 500 * 1024, false),
+            super::format_tray_tooltip(2, 500 * 1024, false, false),
             "Wanguan Downloader · 2 下载中 · 500 KB/s · 限速关闭"
         );
         assert_eq!(
-            super::format_tray_tooltip(3, 5 * 1024 * 1024 + 512 * 1024, false),
+            super::format_tray_tooltip(3, 5 * 1024 * 1024 + 512 * 1024, false, false),
             "Wanguan Downloader · 3 下载中 · 5.5 MB/s · 限速关闭"
         );
-        let max_tip = super::format_tray_tooltip(usize::MAX, u64::MAX, true);
+        let max_tip = super::format_tray_tooltip(usize::MAX, u64::MAX, true, false);
         assert!(max_tip.encode_utf16().count() < 128);
     }
 
@@ -633,6 +647,16 @@ mod tests {
         let server = wanguan_native_shell::CoreServer::in_memory().unwrap();
         let coordinator = server.coordinator();
 
+        coordinator
+            .set_setting("ui_language", serde_json::json!("en"))
+            .unwrap();
+        assert_eq!(
+            super::current_tray_snapshot(&server).unwrap().0,
+            "Wanguan Downloader · Idle · Speed limit off"
+        );
+        coordinator
+            .set_setting("ui_language", serde_json::json!("zh-CN"))
+            .unwrap();
         // Initially 0 KiB / disabled -> enabling defaults speed_limit_kib to 1024.
         let (_, state) = super::current_tray_snapshot(&server).unwrap();
         assert!(!state.speed_limited);

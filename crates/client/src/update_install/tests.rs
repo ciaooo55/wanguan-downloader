@@ -5,11 +5,11 @@ fn installer_rejects_legacy_and_unrelated_product_names() {
     for name in ["Wanguan", "Unrelated Downloader"] {
         let identity = InstallerIdentity {
             product_name: name.into(),
-            product_version: "10.0.0".into(),
+            product_version: "1.0.0".into(),
             upgrade_code: EXPECTED_UPGRADE_CODE.into(),
             per_user: true,
         };
-        assert!(validate_installer_identity_fields(&identity, "10.0.0")
+        assert!(validate_installer_identity_fields(&identity, "1.0.0")
             .unwrap_err()
             .contains("产品名"));
     }
@@ -33,7 +33,7 @@ fn verifier_rejection_is_recorded_before_installer_execution() {
             OsString::from("--installer"),
             root.join("unverified.exe").into_os_string(),
             "--version".into(),
-            "10.0.0".into(),
+            "1.0.0".into(),
             "--core-pid".into(),
             "0".into(),
             "--workbench-pid".into(),
@@ -88,7 +88,7 @@ fn verifier_rejection_waits_for_running_product_shutdown_before_restarting() {
     let result = root.join("last-install-result.json");
     let args = HelperArgs {
         installer: root.join("unverified.exe"),
-        version: "10.0.0".into(),
+        version: "1.0.0".into(),
         core_pid: 4242,
         workbench_pid: 4343,
         install_root: root.clone(),
@@ -124,7 +124,7 @@ fn verifier_rejection_waits_for_running_product_shutdown_before_restarting() {
         |_, _, _| {
             Ok(InstallerIdentity {
                 product_name: EXPECTED_PRODUCT_NAME.into(),
-                product_version: "10.0.0".into(),
+                product_version: "1.0.0".into(),
                 upgrade_code: EXPECTED_UPGRADE_CODE.into(),
                 per_user: true,
             })
@@ -227,29 +227,29 @@ fn authenticode_rejects_unsigned_update_payload() {
 fn installer_identity_rejects_another_product_version_or_upgrade_family() {
     let valid = InstallerIdentity {
         product_name: EXPECTED_PRODUCT_NAME.into(),
-        product_version: "7.1.0".into(),
+        product_version: "1.1.0".into(),
         upgrade_code: EXPECTED_UPGRADE_CODE.to_ascii_lowercase(),
         per_user: true,
     };
-    assert!(validate_installer_identity_fields(&valid, "v7.1.0").is_ok());
-    assert!(validate_installer_identity_fields(&valid, "v7.1.0-r3").is_ok());
-    assert!(validate_installer_identity_fields(&valid, "v7.1.0-preview").is_err());
+    assert!(validate_installer_identity_fields(&valid, "v1.1.0").is_ok());
+    assert!(validate_installer_identity_fields(&valid, "v1.1.0-r3").is_ok());
+    assert!(validate_installer_identity_fields(&valid, "v1.1.0-preview").is_err());
     let mut invalid = valid.clone();
     invalid.product_name = "AnotherDownloader".into();
-    assert!(validate_installer_identity_fields(&invalid, "7.1.0").is_err());
+    assert!(validate_installer_identity_fields(&invalid, "1.1.0").is_err());
     invalid = valid.clone();
-    invalid.product_version = "7.2.0".into();
-    assert!(validate_installer_identity_fields(&invalid, "7.1.0").is_err());
+    invalid.product_version = "1.2.0".into();
+    assert!(validate_installer_identity_fields(&invalid, "1.1.0").is_err());
     invalid = valid;
     invalid.upgrade_code = "{00000000-0000-0000-0000-000000000000}".into();
-    assert!(validate_installer_identity_fields(&invalid, "7.1.0").is_err());
+    assert!(validate_installer_identity_fields(&invalid, "1.1.0").is_err());
     let invalid_context = InstallerIdentity {
         product_name: EXPECTED_PRODUCT_NAME.into(),
-        product_version: "7.1.0".into(),
+        product_version: "1.1.0".into(),
         upgrade_code: EXPECTED_UPGRADE_CODE.into(),
         per_user: false,
     };
-    assert!(validate_installer_identity_fields(&invalid_context, "7.1.0").is_err());
+    assert!(validate_installer_identity_fields(&invalid_context, "1.1.0").is_err());
 }
 
 #[test]
@@ -285,7 +285,7 @@ fn windows_signer_extraction_rejects_unsigned_payload() {
 fn helper_gate_reads_the_installer_argument_without_changing_argument_order() {
     let args = [
         "--version",
-        "7.0.2",
+        "1.0.2",
         "--installer",
         r"C:\Temp\Wanguan.exe",
         "--core-pid",
@@ -312,7 +312,7 @@ fn helper_arguments_keep_unicode_paths_and_reject_missing_values() {
             "--installer",
             r"A:\测试\更新.exe",
             "--version",
-            "7.1.0",
+            "1.1.0",
             "--core-pid",
             "10",
             "--workbench-pid",
@@ -348,7 +348,7 @@ fn install_result_is_utf8_without_bom_and_round_trips() {
     ));
     let path = root.join("result.json");
     let expected = InstallResult {
-        version: "7.1.0".into(),
+        version: "1.1.0".into(),
         status: "failed".into(),
         exit_code: 1603,
         message: "安装失败".into(),
@@ -381,7 +381,7 @@ fn an_install_result_interrupted_mid_publish_is_still_reported() {
     ));
     let path = root.join("last-install-result.json");
     let expected = InstallResult {
-        version: "7.1.0".into(),
+        version: "1.1.0".into(),
         status: "failed".into(),
         exit_code: 1603,
         message: "覆盖升级未完成".into(),
@@ -480,7 +480,7 @@ fn corrupt_install_result_falls_back_to_valid_sidecar_and_never_wedges_subsequen
     let _ = has_pending_install_result();
 
     let expected = InstallResult {
-        version: "10.2.0".into(),
+        version: "1.1.0".into(),
         status: "success".into(),
         exit_code: 0,
         message: "ok".into(),

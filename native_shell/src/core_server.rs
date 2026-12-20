@@ -558,6 +558,7 @@ fn dispatch(
                     | CoreCommand::ReorderQueue { .. }
                     | CoreCommand::PlaceQueue { .. }
                     | CoreCommand::ClearCompleted
+                    | CoreCommand::ClearCompletedTasks { .. }
             );
             let should_shutdown = matches!(&command, CoreCommand::Shutdown);
             let had_subscribers = should_shutdown && presenter_bridge.has_subscribers();
@@ -938,7 +939,6 @@ fn settings_response(coordinator: &CoreCoordinator, request_id: u64) -> CorePipe
             temp_dir: settings.temp_dir,
             default_concurrency: settings.default_concurrency,
             proxy_url: settings.proxy_url,
-            ffmpeg_path: settings.ffmpeg_path,
             clipboard_watch: settings.clipboard_watch,
             completion_sound_enabled: settings.completion_sound_enabled,
             progress_window_enabled: settings.progress_window_enabled,
@@ -955,6 +955,7 @@ fn settings_response(coordinator: &CoreCoordinator, request_id: u64) -> CorePipe
             default_user_agent: settings.default_user_agent,
             tvbox_endpoint: settings.tvbox_endpoint,
             theme_mode: settings.theme_mode,
+            ui_language: settings.ui_language,
             allow_duplicate: settings.allow_duplicate,
             queue_auto_start_enabled: settings.queue_auto_start_enabled,
             queue_auto_start_time: settings.queue_auto_start_time,

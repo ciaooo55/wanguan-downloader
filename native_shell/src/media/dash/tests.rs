@@ -536,7 +536,7 @@ fn whole_file_segment_base_downloads_whole_resource() {
         .unwrap()
         .representations
         .remove(0);
-    let root = std::env::temp_dir().join(format!("hls-dash-whole-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-dash-whole-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let control = root.join("control");
@@ -574,7 +574,8 @@ fn whole_file_segment_base_resumes_legacy_checkpoint() {
         r#"<MPD><Period duration="PT2S"><Representation id="v" mimeType="video/mp4"><SegmentBase><Initialization sourceURL="{init}" range="0-3"/></SegmentBase></Representation></Period></MPD>"#
     );
     let track = parse_mpd(&xml, &url).unwrap().representations.remove(0);
-    let root = std::env::temp_dir().join(format!("hls-dash-legacy-whole-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("wanguan-dash-legacy-whole-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let control = root.join("control");
     fs::write(&control, "run").unwrap();
@@ -638,7 +639,7 @@ fn multi_period_primary_writes_period_maps_into_local_playlists() {
     let parsed = parse_mpd(xml, &format!("{base}/manifest.mpd")).unwrap();
     let track = concat_period_parts(period_parts(&parsed, &parsed.representations[0], "").unwrap())
         .unwrap();
-    let root = std::env::temp_dir().join(format!("hls-dash-periods-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-dash-periods-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let control = root.join("control");
@@ -677,7 +678,7 @@ fn real_multi_period_av_download_merges_through_ffmpeg() {
     let ffmpeg = crate::media::merge::locate_ffmpeg().expect("configure WANGUAN_FFMPEG");
     for shared_init in [false, true] {
         let root =
-            std::env::temp_dir().join(format!("hls-dash-real-periods-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-dash-real-periods-{}", std::process::id()));
         let _ = fs::remove_dir_all(&root);
         let mut files = HashMap::new();
         let mut periods = Vec::new();
@@ -3450,7 +3451,7 @@ fn live_dash_finish_restores_webm_audio_and_muxes_both_tracks() {
 
 #[test]
 fn live_dash_state_persists_resumes_and_merge_sub_track_dedups_changes() {
-    let dir = std::env::temp_dir().join(format!("hls-live-dash-state-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-live-dash-state-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     let audio_dir = dir.join("audio");
     fs::create_dir_all(&audio_dir).unwrap();

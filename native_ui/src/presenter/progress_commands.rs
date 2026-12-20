@@ -116,12 +116,21 @@ pub(crate) fn bind_progress_commands(
                                 }
                                 Err(error) => {
                                     item.set_action_error(true);
-                                    item.set_action_text(format!("无法打开目录：{error}").into());
+                                    item.set_action_text(
+                                        tr_format!(
+                                            "无法打开目录：{error}",
+                                            "Could not open folder: {error}"
+                                        )
+                                        .into(),
+                                    );
                                 }
                             },
                             None => {
                                 item.set_action_error(true);
-                                item.set_action_text("当前任务未设置保存目录".into());
+                                item.set_action_text(
+                                    tr!("当前任务未设置保存目录", "This task has no save folder.")
+                                        .into(),
+                                );
                             }
                         }
                     }
@@ -135,7 +144,9 @@ pub(crate) fn bind_progress_commands(
                     let Some(task_id) = task_id else {
                         if let Some(item) = hud.window.upgrade() {
                             item.set_action_error(true);
-                            item.set_action_text("当前没有可操作的下载任务".into());
+                            item.set_action_text(
+                                tr!("当前没有可操作的下载任务", "No downloads available").into(),
+                            );
                         }
                         return;
                     };
@@ -174,12 +185,14 @@ pub(crate) fn bind_progress_commands(
                         item.set_pending_action(action.as_str().into());
                         item.set_action_text(
                             match action.as_str() {
-                                "pause" => "正在暂停…",
-                                "resume" => "正在继续…",
-                                "retry" => "正在重试…",
-                                "refresh_url" => "正在更新下载地址…",
-                                "finish" => "正在结束录制并保存…",
-                                _ => "正在取消…",
+                                "pause" => tr!("正在暂停…", "Pausing…"),
+                                "resume" => tr!("正在继续…", "Resuming…"),
+                                "retry" => tr!("正在重试…", "Retrying…"),
+                                "refresh_url" => tr!("正在更新下载地址…", "Updating download URL…"),
+                                "finish" => {
+                                    tr!("正在结束录制并保存…", "Stopping and saving recording…")
+                                }
+                                _ => tr!("正在取消…", "Canceling…"),
                             }
                             .into(),
                         );

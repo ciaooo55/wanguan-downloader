@@ -108,7 +108,7 @@ try {
     $runtimeFixture = Join-Path $portableFfmpegDir 'vcruntime140.dll'
     [IO.File]::WriteAllBytes($runtimeFixture, [byte[]](0, 128, 255))
     $internal = New-Item -ItemType Directory -Path (Join-Path $ffmpegTestTemp 'internal')
-    $portableZip = Join-Path $internal.FullName 'Wanguan-10.1.0-Windows-x64-Portable.zip'
+    $portableZip = Join-Path $internal.FullName 'Wanguan-1.0.0-Windows-x64-Portable.zip'
     Add-Type -AssemblyName System.IO.Compression.FileSystem
     [IO.Compression.ZipFile]::CreateFromDirectory($portableStageDir, $portableZip)
 
@@ -129,7 +129,7 @@ try {
     $artifactManifestPath = Join-Path $ffmpegTestTemp 'ARTIFACT-MANIFEST.json'
     $artifactManifestObj = [ordered]@{
         schema = 1
-        product_version = '10.1.0'
+        product_version = '1.0.0'
         package_tier = 'formal'
         ui_runtime = 'native'
         third_party = [ordered]@{
@@ -178,7 +178,7 @@ print(json.dumps({'components': items, 'identity': identity, 'has_yaml': importl
 
     if ($bundledResult.has_yaml) {
         $sbomTemp = Join-Path $ffmpegTestTemp 'sbom-contract.json'
-        & $pythonCmd.Source (Join-Path $repo 'scripts\release\generate_sbom.py') --version 10.1.0 --output $sbomTemp --ui-runtime native --artifact-manifest $artifactManifestPath --portable-zip $portableZip
+        & $pythonCmd.Source (Join-Path $repo 'scripts\release\generate_sbom.py') --version 1.0.0 --output $sbomTemp --ui-runtime native --artifact-manifest $artifactManifestPath --portable-zip $portableZip
         if ($LASTEXITCODE -ne 0) { throw "generate_sbom.py failed with exit code $LASTEXITCODE" }
         $sbom = Get-Content -LiteralPath $sbomTemp -Raw -Encoding UTF8 | ConvertFrom-Json
         $runtime = @($sbom.components | Where-Object { $_.name -eq 'vcruntime140.dll' })

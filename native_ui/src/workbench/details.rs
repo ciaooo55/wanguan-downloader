@@ -8,7 +8,7 @@ impl Workbench {
         let Some(id) =
             selected_task_for(&self.state.borrow(), "details").map(|task| task.task_id.clone())
         else {
-            self.show_notice("warning", "请选择任务");
+            self.show_notice("warning", tr!("请选择任务", "Select a task."));
             return;
         };
         self.open_task_details(id);
@@ -55,7 +55,7 @@ impl Workbench {
                                 task_id: id.clone(),
                                 action: "retry".into(),
                             },
-                            "正在重新开始任务…",
+                            tr!("正在重新开始任务…", "Restarting task…"),
                         ) {
                             this.details_requests.borrow_mut().insert(
                                 request_id,
@@ -73,8 +73,13 @@ impl Workbench {
                             cookie: submitted_cookie.clone(),
                             auto_resume: true,
                         };
-                        if let Some(request_id) = submit(command, "正在提交新请求信息并尝试续传…")
-                        {
+                        if let Some(request_id) = submit(
+                            command,
+                            tr!(
+                                "正在提交新请求信息并尝试续传…",
+                                "Updating the request and resuming…"
+                            ),
+                        ) {
                             // 等 Core 确认更新成功后再清空 Cookie，避免地址校验失败时丢失用户粘贴的凭据。
                             this.details_requests.borrow_mut().insert(
                                 request_id,
@@ -92,7 +97,7 @@ impl Workbench {
                                 task_id: id.clone(),
                                 action: format!("speed:{limit}"),
                             },
-                            "正在更新任务限速…",
+                            tr!("正在更新任务限速…", "Updating the speed limit…"),
                         ) {
                             this.details_requests.borrow_mut().insert(
                                 request_id,
@@ -106,7 +111,9 @@ impl Workbench {
                         let command = CoreCommand::GetTaskLog {
                             task_id: id.clone(),
                         };
-                        if let Some(request_id) = submit(command, "正在刷新任务日志…") {
+                        if let Some(request_id) =
+                            submit(command, tr!("正在刷新任务日志…", "Refreshing task log…"))
+                        {
                             this.details_requests.borrow_mut().insert(
                                 request_id,
                                 DetailsPendingRequest::GetLogs {
@@ -140,7 +147,7 @@ impl Workbench {
                             CoreCommand::SaveSiteProfile {
                                 task_id: id.clone(),
                             },
-                            "正在保存站点下载规则…",
+                            tr!("正在保存站点下载规则…", "Saving site rules…"),
                         ) {
                             this.details_requests.borrow_mut().insert(
                                 request_id,
@@ -166,8 +173,13 @@ impl Workbench {
                             match file_dialogs::write_clipboard_text(&source_url) {
                                 Ok(()) => {
                                     window.set_footer_tone("success".into());
-                                    window.set_footer_status("已复制来源页面链接".into());
-                                    this.show_notice("success", "已复制来源页面链接");
+                                    window.set_footer_status(
+                                        tr!("已复制来源页面链接", "Source page URL copied").into(),
+                                    );
+                                    this.show_notice(
+                                        "success",
+                                        tr!("已复制来源页面链接", "Source page URL copied"),
+                                    );
                                 }
                                 Err(error) => {
                                     window.set_footer_tone("error".into());
@@ -257,7 +269,11 @@ impl Workbench {
         window.set_checksum_tone(telemetry.checksum_tone.into());
         window.set_source_page_url(task.source_page_url.trim().into());
         window.set_diagnostic(if task.output_missing {
-            "找不到已下载的文件，请检查保存位置或重新下载。".into()
+            tr!(
+                "找不到已下载的文件，请检查保存位置或重新下载。",
+                "Downloaded file not found. Check the save location or download it again."
+            )
+            .into()
         } else {
             [
                 task.error_message.as_deref().unwrap_or_default(),

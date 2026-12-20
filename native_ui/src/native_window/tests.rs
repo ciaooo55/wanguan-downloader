@@ -210,8 +210,10 @@ fn window_long_ptr_helpers_distinguish_invalid_hwnd_zero_from_valid_zero() {
 #[test]
 fn maximized_close_persists_latest_normal_rect_over_stale_disk_geometry_and_falls_back_when_invalid(
 ) {
-    let dir =
-        std::env::temp_dir().join(format!("hls-native-window-geometry-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "wanguan-native-window-geometry-{}",
+        std::process::id()
+    ));
     let _ = std::fs::remove_dir_all(&dir);
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("window-geometry.properties");

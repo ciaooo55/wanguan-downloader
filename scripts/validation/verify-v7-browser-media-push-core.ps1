@@ -168,7 +168,7 @@ $edgeDriverPath = if ($EdgeDriver) { (Resolve-Path -LiteralPath $EdgeDriver).Pat
 $firefoxDriverPath = if ($FirefoxDriver) { (Resolve-Path -LiteralPath $FirefoxDriver).Path } else { '' }
 
 $evidenceRoot = Join-Path $repo 'artifacts\v7-productization\release-evidence\browser-media-push'
-$tempRoot = Join-Path $env:RUNNER_TEMP ('hls-v7-browser-media-push-' + [guid]::NewGuid().ToString('n'))
+$tempRoot = Join-Path $env:RUNNER_TEMP ('wanguan-browser-media-push-' + [guid]::NewGuid().ToString('n'))
 New-Item -ItemType Directory -Force -Path $evidenceRoot | Out-Null
 New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 $installed = $false

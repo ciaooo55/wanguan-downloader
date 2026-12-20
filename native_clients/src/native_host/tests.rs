@@ -717,15 +717,15 @@ fn ping_reports_the_connected_extension_and_selects_its_update_page() {
     let mut session = in_memory_session().unwrap();
     for (message, browser, version, url) in [
         (
-            json!({"op":"ping","browser":"firefox","version":"7.0.3"}),
+            json!({"op":"ping","browser":"firefox","version":"1.0.3"}),
             "Firefox",
-            "7.0.3",
+            "1.0.3",
             wanguan_client::FIREFOX_ADDON_URL,
         ),
         (
-            json!({"op":"ping","browser":"edge","version":"11.0.2"}),
+            json!({"op":"ping","browser":"edge","version":"1.0.0"}),
             "Edge",
-            "11.0.2",
+            "1.0.0",
             CHROMIUM_RELEASE_URL,
         ),
         (json!({"op":"ping"}), "", "", CHROMIUM_RELEASE_URL),
@@ -1262,7 +1262,7 @@ fn inline_browser_export_checks_bytes_and_never_uses_a_page_supplied_path() {
 #[test]
 fn local_file_offer_requires_an_absolute_existing_file_with_matching_size() {
     let mut session = in_memory_session().unwrap();
-    let source = std::env::temp_dir().join(format!("hls-local-offer-{}", next_handoff_id()));
+    let source = std::env::temp_dir().join(format!("wanguan-local-offer-{}", next_handoff_id()));
     let bytes = b"browser payload";
     std::fs::write(&source, bytes).unwrap();
     let source_payload = source.to_string_lossy().into_owned();
@@ -1935,7 +1935,7 @@ fn parse_offer_and_download_wire_audio_url_and_canonical_resource_key() {
 fn offer_local_file_and_recover_offer_autostart_only_when_not_user_shutdown_and_recheck_under_lock()
 {
     let source = std::env::temp_dir().join(format!(
-        "hls-local-autostart-{}-{}.bin",
+        "wanguan-local-autostart-{}-{}.bin",
         std::process::id(),
         unix_time_ms()
     ));

@@ -28,8 +28,8 @@ pub struct TaskChange {
 
 fn terminal_notice(status: &str) -> Option<&'static str> {
     match TaskStatus::parse(status)? {
-        TaskStatus::Completed => Some("下载完成"),
-        TaskStatus::Failed => Some("下载失败"),
+        TaskStatus::Completed => Some(tr!("下载完成", "Download complete")),
+        TaskStatus::Failed => Some(tr!("下载失败", "Download failed")),
         _ => None,
     }
 }
@@ -147,7 +147,7 @@ impl TaskList {
                     .and_then(|prev| terminal_notice(&prev.status));
                 if previous != Some(label) {
                     let name = crate::task_display_name(task);
-                    notice = Some(format!("{label}：{name}"));
+                    notice = Some(tr_format!("{label}：{name}", "{label}: {name}"));
                 }
             }
             self.tasks.insert(id.clone(), task.clone());

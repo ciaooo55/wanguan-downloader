@@ -691,6 +691,28 @@ fn confirm_window_selectors_populate_queues_and_recent_dirs_offscreen() {
     assert_eq!(confirm.get_recent_dir_index(), 0);
     super::sync_recent_dir_index(&confirm, "E:/课程/丙");
     assert_eq!(confirm.get_recent_dir_index(), -1);
+
+    confirm.set_queue_index(0);
+    let settings = std::sync::Mutex::new(settings);
+    let runtime = std::cell::RefCell::new(PresenterRuntimeSettings::default());
+    let mut reordered = response;
+    if let CorePipeResponse::Settings { queue_profiles, .. } = &mut reordered {
+        queue_profiles[0].priority = 10;
+    }
+    super::handle_settings_response(&reordered, &settings, &runtime, Some(&confirm)).unwrap();
+    assert_eq!(confirm.get_queue_index(), 1);
+    assert_eq!(
+        settings
+            .lock()
+            .unwrap()
+            .queue_id_at(confirm.get_queue_index()),
+        "fast"
+    );
+    if let CorePipeResponse::Settings { queue_profiles, .. } = &mut reordered {
+        queue_profiles.retain(|queue| queue.id != "fast");
+    }
+    super::handle_settings_response(&reordered, &settings, &runtime, Some(&confirm)).unwrap();
+    assert_eq!(confirm.get_queue_index(), 0);
 }
 
 #[test]
@@ -802,6 +824,23 @@ fn quick_download_auto_accept_gates_on_settings_legal_duplicates_and_valid_targe
             queue_id: "default".into(),
         })
     );
+
+    settings.auto_category = true;
+    settings.site_rules = wanguan_client::site_rules::parse_site_rules(
+        r#"[{"host":"*.example.test","download_dir":"X:/Site"}]"#,
+    );
+    let plan = evaluate_quick_download(&offer, &settings, &[], &HashMap::new()).unwrap();
+    assert_eq!(plan.download_dir, "X:/Site");
+    let local = ResourceOffer {
+        local_source_path: Some("export.part".into()),
+        ..offer.clone()
+    };
+    assert_eq!(
+        std::path::PathBuf::from(settings.offer_directory(&local, "archive")),
+        std::path::Path::new(&dir).join("压缩包")
+    );
+    settings.site_rules.clear();
+    settings.auto_category = false;
 
     // Duplicate task falls back to ConfirmWindow.
     let existing = TaskSnapshot {
@@ -1575,13 +1614,13 @@ fn confirm_window_defaults_remember_off_reresolves_category_until_overridden_and
 
     // Initial media filename resolves media category & folder.
     confirm.set_filename("lecture.mp4".into());
-    sync_confirm_filename_category(&confirm, &settings, ResourceKind::File, false);
+    sync_confirm_filename_category(&confirm, &settings, &ResourceOffer::default(), false);
     assert_eq!(confirm.get_category().as_str(), "media");
     assert_eq!(confirm.get_download_dir().as_str(), r"D:\Downloads\Media");
 
     // Changing extension to .zip dynamically switches category & save directory.
     confirm.set_filename("lecture-materials.zip".into());
-    sync_confirm_filename_category(&confirm, &settings, ResourceKind::File, false);
+    sync_confirm_filename_category(&confirm, &settings, &ResourceOffer::default(), false);
     assert_eq!(confirm.get_category().as_str(), "archive");
     assert_eq!(
         confirm.get_download_dir().as_str(),
@@ -1592,7 +1631,7 @@ fn confirm_window_defaults_remember_off_reresolves_category_until_overridden_and
     // without clobbering their chosen folder.
     confirm.set_download_dir(r"F:\CustomProject".into());
     confirm.set_filename("installer.exe".into());
-    sync_confirm_filename_category(&confirm, &settings, ResourceKind::File, true);
+    sync_confirm_filename_category(&confirm, &settings, &ResourceOffer::default(), true);
     assert_eq!(confirm.get_category().as_str(), "program");
     assert_eq!(confirm.get_download_dir().as_str(), r"F:\CustomProject");
 
@@ -2053,7 +2092,7 @@ fn hud_task_action_generation_guard_blocks_stale_pause_reply_and_update_install_
 
     // M9-1: UpdateInstallResult triggers Workbench auto-instantiation and routes into SystemTools.
     let install_failed = CoreEvent::UpdateInstallResult {
-        latest: "10.2.0".into(),
+        latest: "1.1.0".into(),
         status: "failed".into(),
         exit_code: 1,
         message: "安装程序退出码异常".into(),
@@ -2222,11 +2261,30 @@ fn show_next_offer_offloads_ipc_without_blocking_ui_and_preserves_order() {
     assert_eq!(confirm.get_download_dir().as_str(), r"E:\Course");
     assert_eq!(confirm.get_save_preview().as_str(), r"E:\Course\edited.mp4");
 
+    confirm.invoke_command("default_dir".into());
+    assert_eq!(confirm.get_download_dir().as_str(), r"D:\Downloads");
+    confirm.set_transfer(crate::TransferOptions {
+        headers: "bad header".into(),
+        ..Default::default()
+    });
+    confirm.invoke_command("accept".into());
+    assert!(!confirm.get_busy());
+    assert!(confirm.get_details_expanded());
+    assert!(confirm.get_error_text().contains("Name: Value"));
+    confirm.set_transfer(crate::TransferOptions {
+        headers: "X-Test: course".into(),
+        speed_limit: 300,
+        start_at: "21:00".into(),
+        ..Default::default()
+    });
     // 等待时新增和撤回其他请求，只更新计数，保留用户输入和展开状态。
-    confirm.set_details_expanded(true);
     state.pending.lock().unwrap().push_back(second);
     super::show_next_offer(&confirm.as_weak(), &state);
     assert_eq!(confirm.get_remaining().as_str(), "后面还有 1 个");
+    let options = confirm.get_transfer().task_options().unwrap();
+    assert_eq!(options.headers["X-Test"], "course");
+    assert_eq!(options.speed_limit_kib, 300);
+    assert_eq!(options.scheduled_start_at, "21:00");
     assert_eq!(confirm.get_filename().as_str(), "edited.mp4");
     assert!(confirm.get_details_expanded());
     super::resolve_handoff_in_state(&state, "h-second", None);
@@ -2247,6 +2305,7 @@ fn show_next_offer_offloads_ipc_without_blocking_ui_and_preserves_order() {
     let next = outcomes_rx.recv_timeout(Duration::from_secs(5)).unwrap();
     super::apply_offer_present_outcome(&confirm.as_weak(), &state, next);
     assert_eq!(confirm.get_filename().as_str(), "next.mp4");
+    assert!(!confirm.get_has_transfer());
     confirm.set_filename("next.zip".into());
     confirm.invoke_command("filename_edited".into());
     assert_eq!(confirm.get_category().as_str(), "archive");
@@ -2309,7 +2368,14 @@ fn event_loop_forwards_handoff_resolved_to_workbench_closing_editor_without_dupl
         preferred_height: 1080,
         ..Default::default()
     };
-    workbench.open_editor_from_offer(&offer, "live.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &offer,
+        "live.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
 
     let state = super::EventLoopState {
         pending: Arc::new(Mutex::new(VecDeque::from([offer]))),
@@ -2430,6 +2496,10 @@ fn core_resync_respects_workbench_visible_without_popping_progress_hud_over_work
     assert!(
         !progress.window().is_visible(),
         "on_core_resynced must not pop ProgressWindow on top of visible Workbench"
+    );
+    workbench.window.window().set_minimized(true);
+    assert!(
+        !super::runtime_settings_for_workbench(base_runtime, Some(&workbench)).workbench_visible
     );
     workbench.window.hide().unwrap();
 }

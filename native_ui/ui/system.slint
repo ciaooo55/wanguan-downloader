@@ -3,7 +3,7 @@ import { DialogHeader, DialogFooter } from "dialog_components.slint";
 
 export component SystemWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: root.page == "browser" ? "浏览器插件" : root.page == "notices" ? "通知中心" : root.page == "updates" ? "软件更新" : "关于 Wanguan Downloader";
+    title: root.page == "browser" ? @tr("ui" => "浏览器插件") : root.page == "notices" ? @tr("ui" => "通知中心") : root.page == "updates" ? @tr("ui" => "软件更新") : @tr("ui" => "关于 Wanguan Downloader");
     default-font-family: Tokens.type-face;
     default-font-size: Tokens.text-body;
     background: Tokens.dialog;
@@ -36,10 +36,10 @@ export component SystemWindow inherits Window {
         HorizontalLayout {
             spacing: 8px; alignment: start;
             for item in [
-                { page: "browser", label: "浏览器插件", icon: "extension" },
-                { page: "notices", label: "通知", icon: "notices" },
-                { page: "updates", label: "更新", icon: "refresh" },
-                { page: "about", label: "关于", icon: "info" },
+                { page: "browser", label: @tr("ui" => "浏览器插件"), icon: "extension" },
+                { page: "notices", label: @tr("ui" => "通知"), icon: "notices" },
+                { page: "updates", label: @tr("ui" => "更新"), icon: "refresh" },
+                { page: "about", label: @tr("ui" => "关于"), icon: "info" },
             ]: ChoiceButton {
                 label: item.label; icon: item.icon;
                 selected: root.page == item.page;
@@ -66,21 +66,21 @@ export component SystemWindow inherits Window {
                         HorizontalLayout {
                             spacing: 8px;
                             Text { text: root.browser-status; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                            AppButton { label: "刷新接管状态"; icon: "refresh"; subtle: true; y: (parent.height - self.height) / 2; clicked => { root.action("handoffs"); } }
+                            AppButton { label: @tr("ui" => "刷新接管状态"); icon: "refresh"; subtle: true; y: (parent.height - self.height) / 2; clicked => { root.action("handoffs"); } }
                         }
                         Text {
-                            text: "识别网页音视频、HLS、DASH 和播放器；接管下载并保留请求身份。\n安装或重载扩展后，请刷新正在播放的网页。";
+                            text: @tr("ui" => "识别网页音视频、HLS、DASH 和播放器；接管下载并保留请求身份。\n安装或重载扩展后，请刷新正在播放的网页。");
                             color: Tokens.muted; wrap: word-wrap;
                         }
                         HorizontalLayout {
                             spacing: 8px; alignment: start;
-                            AppButton { label: "Chrome / Edge 下载页"; icon: "extension"; primary: true; clicked => { root.action("chromium"); } }
-                            AppButton { label: "Firefox 扩展商店"; icon: "extension"; clicked => { root.action("firefox"); } }
-                            AppButton { label: "临时安装说明"; subtle: true; clicked => { root.action("firefox_guide"); } }
+                            AppButton { label: @tr("ui" => "Chrome / Edge 下载页"); icon: "extension"; primary: true; clicked => { root.action("chromium"); } }
+                            AppButton { label: @tr("ui" => "Firefox 扩展商店"); icon: "extension"; clicked => { root.action("firefox"); } }
+                            AppButton { label: @tr("ui" => "临时安装说明"); subtle: true; clicked => { root.action("firefox_guide"); } }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
                         Text {
-                            text: "Chrome / Edge：在 GitHub 发布页下载 Chromium.zip 结尾的扩展包，解压后在扩展管理页开启开发者模式，加载解压后的文件夹。\nFirefox：优先从扩展商店安装。如果页面暂不可用，可按临时安装说明加载 Firefox.zip，重启浏览器后需重新加载。";
+                            text: @tr("ui" => "Chrome / Edge：在 GitHub 发布页下载 Chromium.zip 结尾的扩展包，解压后在扩展管理页开启开发者模式，加载解压后的文件夹。\nFirefox：优先从扩展商店安装。如果页面暂不可用，可按临时安装说明加载 Firefox.zip，重启浏览器后需重新加载。");
                             color: Tokens.muted; wrap: word-wrap;
                         }
                         if root.content != "": Text {
@@ -111,21 +111,21 @@ export component SystemWindow inherits Window {
                         WorkbenchIcon { name: root.page == "notices" ? "notices" : root.page == "updates" ? "refresh" : "info"; ink: Tokens.faint; width: 24px; height: 24px; x: 12px; y: 12px; }
                     }
                 }
-                Text { text: root.page == "notices" ? "暂无通知" : root.page == "updates" ? "尚未检查更新" : "正在读取版本信息…"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; horizontal-alignment: center; }
-                Text { text: root.page == "notices" ? "任务完成、失败和系统消息会显示在这里" : root.page == "updates" ? "点击「检查更新」查看可用版本" : ""; color: Tokens.faint; font-size: Tokens.text-caption; horizontal-alignment: center; }
+                Text { text: root.page == "notices" ? @tr("ui" => "暂无通知") : root.page == "updates" ? @tr("ui" => "尚未检查更新") : @tr("ui" => "正在读取版本信息…"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; horizontal-alignment: center; }
+                Text { text: root.page == "notices" ? @tr("ui" => "任务完成、失败和系统消息会显示在这里") : root.page == "updates" ? @tr("ui" => "点击「检查更新」查看可用版本") : ""; color: Tokens.faint; font-size: Tokens.text-caption; horizontal-alignment: center; }
             }
         }
         }
         DialogFooter {
             status: root.notice; tone: root.notice-tone;
-            if root.page == "updates": AppButton { label: "检查更新"; icon: "refresh"; enabled: !root.busy; primary: !root.can-download && !root.can-install && !root.can-open-release; clicked => { root.action("check_update"); } }
-            if root.page == "updates" && root.can-open-release: AppButton { label: "打开发布页"; icon: "link"; enabled: !root.busy; primary: !root.can-download && !root.can-install; clicked => { root.action("open_release"); } }
-            if root.page == "updates" && (root.can-download || !root.can-open-release): AppButton { label: "下载并校验"; icon: "running"; enabled: root.can-download && !root.busy; primary: root.can-download && !root.can-install; clicked => { root.action("download_update"); } }
-            if root.page == "updates" && (root.can-install || !root.can-open-release): AppButton { label: "安装更新"; icon: "check"; enabled: root.can-install && !root.busy; primary: root.can-install; clicked => { root.action("install_update"); } }
-            if root.page == "notices": AppButton { label: "清空通知"; icon: "delete"; enabled: root.content != ""; clicked => { root.action("clear_notices"); } }
-            if root.page == "about": AppButton { label: root.showing-legal ? "返回关于" : "查看协议与隐私"; icon: root.showing-legal ? "back" : "security"; clicked => { root.action("legal_docs"); } }
-            if root.page == "about": AppButton { label: "打开日志目录"; icon: "folder"; clicked => { root.action("logs"); } }
-            AppButton { label: "关闭"; clicked => { root.action("close"); } }
+            if root.page == "updates": AppButton { label: @tr("ui" => "检查更新"); icon: "refresh"; enabled: !root.busy; primary: !root.can-download && !root.can-install && !root.can-open-release; clicked => { root.action("check_update"); } }
+            if root.page == "updates" && root.can-open-release: AppButton { label: @tr("ui" => "打开发布页"); icon: "link"; enabled: !root.busy; primary: !root.can-download && !root.can-install; clicked => { root.action("open_release"); } }
+            if root.page == "updates" && (root.can-download || !root.can-open-release): AppButton { label: @tr("ui" => "下载并校验"); icon: "running"; enabled: root.can-download && !root.busy; primary: root.can-download && !root.can-install; clicked => { root.action("download_update"); } }
+            if root.page == "updates" && (root.can-install || !root.can-open-release): AppButton { label: @tr("ui" => "安装更新"); icon: "check"; enabled: root.can-install && !root.busy; primary: root.can-install; clicked => { root.action("install_update"); } }
+            if root.page == "notices": AppButton { label: @tr("ui" => "清空通知"); icon: "delete"; enabled: root.content != ""; clicked => { root.action("clear_notices"); } }
+            if root.page == "about": AppButton { label: root.showing-legal ? @tr("ui" => "返回关于") : @tr("ui" => "查看协议与隐私"); icon: root.showing-legal ? "back" : "security"; clicked => { root.action("legal_docs"); } }
+            if root.page == "about": AppButton { label: @tr("ui" => "打开日志目录"); icon: "folder"; clicked => { root.action("logs"); } }
+            AppButton { label: @tr("ui" => "关闭"); clicked => { root.action("close"); } }
         }
     }
     }
@@ -197,7 +197,7 @@ export component DecisionWindow inherits Window {
                     }
                 }
                 DialogFooter {
-                    AppButton { label: "取消"; enabled: !root.busy; primary: root.danger; clicked => { root.decided(false); } }
+                    AppButton { label: @tr("ui" => "取消"); enabled: !root.busy; primary: root.danger; clicked => { root.decided(false); } }
                     AppButton { label: root.confirm-label; enabled: !root.busy; primary: !root.danger; danger: root.danger; clicked => { root.decided(true); } }
                 }
             }

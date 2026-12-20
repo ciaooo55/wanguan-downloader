@@ -489,7 +489,7 @@ fn response_request_ids_and_tags_follow_the_contract() {
         (
             CorePipeResponse::Capabilities {
                 request_id: 1,
-                product_version: "10.1.0".into(),
+                product_version: "1.0.0".into(),
                 protocol_version: V7_PROTOCOL_VERSION,
                 commands: vec![],
                 settings: vec![],

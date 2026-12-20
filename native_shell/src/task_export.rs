@@ -5,6 +5,10 @@ use std::fs;
 use std::io::Read;
 use std::path::Path;
 
+const TASK_SCHEMA: &str = "wanguan.tasks.v1";
+// Import only. Existing lists must pass the same validation as current exports.
+const LEGACY_IMPORT_SCHEMA: &str = "hls-downloader.tasks.v1";
+
 const MAX_IMPORT_BYTES: u64 = 1024 * 1024;
 const MAX_IMPORT_TASKS: usize = 1_000;
 const MAX_EXPORT_BYTES: usize = 2 * 1024 * 1024;
@@ -191,10 +195,7 @@ pub fn import_tasks(text: &str) -> Result<Vec<TaskSpec>, String> {
     }
     let document: ExportDocument =
         serde_json::from_str(text).map_err(|error| format!("任务 JSON 格式无效: {error}"))?;
-    if !matches!(
-        document.schema.as_str(),
-        "wanguan.tasks.v1" | "hls-downloader.tasks.v1"
-    ) {
+    if !matches!(document.schema.as_str(), TASK_SCHEMA | LEGACY_IMPORT_SCHEMA) {
         return Err("任务 JSON 架构不受支持".into());
     }
     if document.tasks.is_empty() || document.tasks.len() > MAX_IMPORT_TASKS {
@@ -327,7 +328,7 @@ pub(crate) fn export_tasks_with_media(
     }
     let data = match format {
         "json" => serde_json::to_string_pretty(&ExportDocument {
-            schema: "wanguan.tasks.v1".into(),
+            schema: TASK_SCHEMA.into(),
             product_version: env!("CARGO_PKG_VERSION").into(),
             tasks: tasks
                 .into_iter()
@@ -456,7 +457,13 @@ mod tests {
         let (_, data, count) =
             export_tasks(&[later, earlier], &["earlier".into()], "json").unwrap();
         assert_eq!(count, 1);
-        assert!(data.contains("wanguan.tasks.v1"));
+        let mut document: serde_json::Value = serde_json::from_str(&data).unwrap();
+        assert_eq!(document["schema"], "wanguan.tasks.v1");
+        document["schema"] = LEGACY_IMPORT_SCHEMA.into();
+        let imported = import_tasks(&document.to_string()).unwrap();
+        assert_eq!(imported[0].filename, "earlier.bin");
+        document["tasks"][0]["url"] = "file:///secret".into();
+        assert!(import_tasks(&document.to_string()).is_err());
         assert!(data.contains("earlier.bin"));
         assert!(!data.contains("later.bin"));
         assert!(!data.contains("log_tail"));

@@ -2,7 +2,7 @@ use std::fs;
 use std::io::{Read, Seek, SeekFrom, Write};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
-use std::sync::{Mutex, OnceLock, RwLock};
+use std::sync::{Mutex, OnceLock};
 
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 struct HlsDemuxerSupport {
@@ -126,43 +126,26 @@ pub fn concat_files(inputs: &[PathBuf], output: &Path) -> Result<(), String> {
     result
 }
 
-fn configured_ffmpeg() -> &'static RwLock<Option<PathBuf>> {
-    static CONFIGURED: OnceLock<RwLock<Option<PathBuf>>> = OnceLock::new();
-    CONFIGURED.get_or_init(|| RwLock::new(None))
-}
-
-pub fn set_configured_ffmpeg(path: Option<PathBuf>) {
-    *configured_ffmpeg()
-        .write()
-        .unwrap_or_else(|error| error.into_inner()) = path;
-}
-
 pub fn locate_ffmpeg() -> Option<PathBuf> {
-    if let Some(path) = configured_ffmpeg()
-        .read()
-        .unwrap_or_else(|error| error.into_inner())
-        .as_ref()
-        .filter(|path| path.is_file())
+    let dir = std::env::current_exe().ok()?;
+    let bundled = dir.parent()?.join(if cfg!(windows) {
+        "ffmpeg.exe"
+    } else {
+        "ffmpeg"
+    });
+    if bundled.is_file() {
+        return Some(bundled);
+    }
+    // 仅源码测试和调试构建允许使用外部工具，安装版只运行引擎旁的随附组件。
+    #[cfg(any(test, debug_assertions))]
     {
-        return Some(path.clone());
+        std::env::var_os("WANGUAN_FFMPEG")
+            .map(PathBuf::from)
+            .filter(|path| path.is_file())
+            .or_else(|| which("ffmpeg"))
     }
-    if let Ok(path) = std::env::var("WANGUAN_FFMPEG") {
-        let path = PathBuf::from(path);
-        if path.is_file() {
-            return Some(path);
-        }
-    }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            for name in ["ffmpeg.exe", "ffmpeg", "bin/ffmpeg.exe", "bin/ffmpeg"] {
-                let candidate = dir.join(name);
-                if candidate.is_file() {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    which("ffmpeg")
+    #[cfg(not(any(test, debug_assertions)))]
+    None
 }
 
 fn merge_output_args(faststart: bool) -> &'static [&'static str] {
@@ -496,6 +479,7 @@ fn mux_map_args(has_external_audio: bool, subtitle_count: usize) -> Vec<String> 
     args
 }
 
+#[cfg(any(test, debug_assertions))]
 fn which(name: &str) -> Option<PathBuf> {
     let path = std::env::var_os("PATH")?;
     for dir in std::env::split_paths(&path) {

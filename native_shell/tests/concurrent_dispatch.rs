@@ -13,7 +13,7 @@ fn temp_db(tag: &str) -> PathBuf {
         .map(|value| value.as_nanos())
         .unwrap_or_default();
     std::env::temp_dir().join(format!(
-        "hls-v7-concurrent-dispatch-{tag}-{}-{stamp}.db",
+        "wanguan-concurrent-dispatch-{tag}-{}-{stamp}.db",
         std::process::id()
     ))
 }

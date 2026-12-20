@@ -19,25 +19,6 @@ fn remux_ts_to_mp4(input: &Path, output: &Path, control: &Path) -> Result<(), St
 }
 
 #[test]
-fn configured_ffmpeg_can_be_set_and_cleared_without_changing_environment() {
-    let original_env = std::env::var_os("WANGUAN_FFMPEG");
-    let original = configured_ffmpeg().read().unwrap().clone();
-    let root =
-        Path::new(env!("CARGO_MANIFEST_DIR")).join("../target/audit-tests/ffmpeg-configured");
-    std::fs::create_dir_all(&root).unwrap();
-    let path = root.join("ffmpeg.exe");
-    std::fs::write(&path, b"configured helper fixture").unwrap();
-    set_configured_ffmpeg(Some(path.clone()));
-    assert_eq!(locate_ffmpeg(), Some(path.clone()));
-    set_configured_ffmpeg(None);
-    assert!(configured_ffmpeg().read().unwrap().is_none());
-    assert_ne!(locate_ffmpeg(), Some(path));
-    assert_eq!(std::env::var_os("WANGUAN_FFMPEG"), original_env);
-    set_configured_ffmpeg(original);
-    std::fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn mux_offsets_delay_only_the_later_input() {
     for (offset, expected) in [
         (
@@ -125,7 +106,7 @@ fn mux_offset_preserves_relative_stream_start_times_when_ffmpeg_is_available() {
         eprintln!("skipped: no FFmpeg on PATH/WANGUAN_FFMPEG");
         return;
     };
-    let root = std::env::temp_dir().join(format!("hls-mux-offset-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-mux-offset-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let video = root.join("video.mp4");
     let audio = root.join("audio.m4a");
@@ -231,7 +212,7 @@ fn hls_merge_works_with_available_ffmpeg() {
         return;
     };
     let root = std::env::temp_dir().join(format!(
-        "hls-option-compat-{}-{}",
+        "wanguan-option-compat-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -275,7 +256,7 @@ fn ts_remux_produces_mp4_with_the_same_streams_when_ffmpeg_is_available() {
         return;
     };
     let root = std::env::temp_dir().join(format!(
-        "hls-ts-remux-{}-{}",
+        "wanguan-ts-remux-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -378,7 +359,7 @@ fn real_ffmpeg_pause_and_cancel_reap_the_child() {
     let ffmpeg = locate_ffmpeg().expect("configure WANGUAN_FFMPEG to the packaged binary");
     for (action, expected) in [("pause", "paused"), ("cancel", "canceled")] {
         let root = std::env::temp_dir().join(format!(
-            "hls-real-merge-{}-{}-{action}",
+            "wanguan-real-merge-{}-{}-{action}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -455,7 +436,7 @@ fn real_ffmpeg_replaces_output_only_after_success_and_supports_in_place_mux() {
 
     let ffmpeg = locate_ffmpeg().expect("configure WANGUAN_FFMPEG to the packaged binary");
     let root = std::env::temp_dir().join(format!(
-        "hls-real-publish-{}-{}",
+        "wanguan-real-publish-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -519,7 +500,7 @@ fn real_ffmpeg_replaces_output_only_after_success_and_supports_in_place_mux() {
 fn merging_pause_and_cancel_stop_the_running_child() {
     for (action, expected) in [("pause", "paused"), ("cancel", "canceled")] {
         let root = std::env::temp_dir().join(format!(
-            "hls-merge-control-{}-{}-{action}",
+            "wanguan-merge-control-{}-{}-{action}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -566,7 +547,7 @@ fn merging_pause_and_cancel_stop_the_running_child() {
 
 #[test]
 fn concat_reads_the_previous_output_without_growing_its_own_input() {
-    let root = std::env::temp_dir().join(format!("hls-concat-alias-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-concat-alias-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let input = root.join("input.ts");
     let output = root.join("output.ts");
@@ -585,7 +566,7 @@ fn concat_reads_the_previous_output_without_growing_its_own_input() {
 
 #[test]
 fn concat_failure_preserves_existing_output_and_inputs() {
-    let root = std::env::temp_dir().join(format!("hls-concat-failure-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-concat-failure-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let input = root.join("input.ts");
     let output = root.join("output.ts");
@@ -604,7 +585,7 @@ fn concat_failure_preserves_existing_output_and_inputs() {
 
 #[test]
 fn concat_preserves_bytes() {
-    let dir = std::env::temp_dir().join(format!("hls-concat-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-concat-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let a = dir.join("a.ts");
     let b = dir.join("b.ts");
@@ -618,7 +599,7 @@ fn concat_preserves_bytes() {
 
 #[test]
 fn verbose_merge_log_is_bounded_and_retains_the_final_error() {
-    let path = std::env::temp_dir().join(format!("hls-merge-log-{}.txt", std::process::id()));
+    let path = std::env::temp_dir().join(format!("wanguan-merge-log-{}.txt", std::process::id()));
     let mut source = vec![b'x'; 2 * 1024 * 1024];
     source.extend_from_slice(b"final decoder failure\n");
     capture_ffmpeg_log(
@@ -635,7 +616,7 @@ fn verbose_merge_log_is_bounded_and_retains_the_final_error() {
 
 #[test]
 fn mux_without_extra_tracks_copies_video() {
-    let dir = std::env::temp_dir().join(format!("hls-mux-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-mux-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let video = dir.join("video.bin");
     let output = dir.join("out.bin");
@@ -647,7 +628,7 @@ fn mux_without_extra_tracks_copies_video() {
 
 #[test]
 fn mux_without_extra_tracks_preserves_an_aliased_input() {
-    let root = std::env::temp_dir().join(format!("hls-mux-alias-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-mux-alias-{}", std::process::id()));
     fs::create_dir_all(root.join("tracks")).unwrap();
     let video = root.join("video.bin");
     let output = root.join("tracks").join("..").join("video.bin");
@@ -677,7 +658,7 @@ fn mux_av_passes_experimental_strict_flag_for_flac_in_mp4() {
     let Some(ffmpeg) = locate_ffmpeg() else {
         return;
     };
-    let dir = std::env::temp_dir().join(format!("hls-mux-flac-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-mux-flac-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     fs::create_dir_all(&dir).unwrap();
     let video = dir.join("video.mp4");
@@ -758,7 +739,7 @@ fn merge_with_ffmpeg_opts_maps_av_and_drops_data_and_subtitle_streams() {
         return;
     };
     let root = std::env::temp_dir().join(format!(
-        "hls-merge-resilient-map-{}-{}",
+        "wanguan-merge-resilient-map-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -855,7 +836,7 @@ fn merge_with_ffmpeg_opts_does_not_stall_on_open_event_playlist() {
         return;
     };
     let root = std::env::temp_dir().join(format!(
-        "hls-merge-open-event-{}-{}",
+        "wanguan-merge-open-event-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

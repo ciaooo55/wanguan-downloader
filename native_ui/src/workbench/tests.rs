@@ -371,7 +371,10 @@ fn editor_spec_marks_header_validation_failures_as_advanced() {
     assert!(!missing_url.advanced);
 
     editor.set_url("https://cdn.example.test/video.mp4".into());
-    editor.set_headers("MalformedHeaderWithoutColon".into());
+    editor.set_transfer(crate::TransferOptions {
+        headers: "MalformedHeaderWithoutColon".into(),
+        ..Default::default()
+    });
     let bad_header = editor_spec(&editor, &[], None).unwrap_err();
     assert!(bad_header.advanced);
 }
@@ -576,7 +579,7 @@ fn reconnect_refreshes_cached_settings_without_discarding_drafts() {
     };
     let original = settings(1, "D:/Original", "原队列");
     workbench.response(original.clone());
-    workbench.open_settings(&original);
+    workbench.open_settings(&original, SettingsGroup::General);
     workbench
         .settings
         .borrow_mut()
@@ -607,7 +610,8 @@ fn reconnect_refreshes_cached_settings_without_discarding_drafts() {
     workbench.open_editor_with_prefill("new", false);
     let editor = workbench.editor.borrow();
     let editor = editor.as_ref().unwrap();
-    assert_eq!(editor.get_download_dir().as_str(), "E:/Updated");
+    assert_eq!(editor.get_default_dir().as_str(), "E:/Updated");
+    assert!(editor.get_download_dir().is_empty());
     assert_eq!(
         editor.get_queue_names().row_data(0).unwrap().as_str(),
         "更新队列"
@@ -635,7 +639,14 @@ fn offer_keeps_custom_queue_until_settings_arrive() {
         resource_kind: ResourceKind::File,
         ..Default::default()
     };
-    workbench.open_editor_from_offer(&offer, "video.mp4", "D:/Media", "vip", None);
+    workbench.open_editor_from_offer(
+        &offer,
+        "video.mp4",
+        "D:/Media",
+        "vip",
+        None,
+        Default::default(),
+    );
     let editor = workbench.editor.borrow().as_ref().unwrap().clone_strong();
     assert_eq!(
         editor.get_queue_id().as_str(),
@@ -671,7 +682,7 @@ fn settings_actions_cannot_open_services_during_save() {
         "speed_limit_kib": 0, "download_dir": "D:/Media"
     }))
     .unwrap();
-    workbench.open_settings(&settings);
+    workbench.open_settings(&settings, SettingsGroup::Web);
     let window = workbench
         .settings
         .borrow()
@@ -690,7 +701,7 @@ fn settings_actions_cannot_open_services_during_save() {
     );
     workbench.settings_save_id.set(Some(77));
     window.hide().unwrap();
-    workbench.open_settings(&settings);
+    workbench.open_settings(&settings, SettingsGroup::Web);
     assert!(window.window().is_visible());
     assert!(window.get_busy());
     workbench.open_service_settings("credentials", "");
@@ -965,7 +976,14 @@ fn ui_show_new_download_and_clipboard_offer_open_prefilled_editor_with_queue_com
         ..Default::default()
     };
     workbench.action("new:curl");
-    assert!(!workbench.open_editor_from_offer(&offer, "lecture.mp4", "D:/Media", "vip", None));
+    assert!(!workbench.open_editor_from_offer(
+        &offer,
+        "lecture.mp4",
+        "D:/Media",
+        "vip",
+        None,
+        Default::default()
+    ));
     assert!(workbench.editor_handoff.borrow().is_none());
     let draft = workbench.visible_editor().unwrap();
     assert_eq!(draft.get_mode().as_str(), "batch");
@@ -974,7 +992,14 @@ fn ui_show_new_download_and_clipboard_offer_open_prefilled_editor_with_queue_com
         "https://example.test/1.bin\nhttps://example.test/2.bin"
     );
     workbench.editor_action("close");
-    assert!(workbench.open_editor_from_offer(&offer, "lecture.mp4", "D:/Media", "vip", None));
+    assert!(workbench.open_editor_from_offer(
+        &offer,
+        "lecture.mp4",
+        "D:/Media",
+        "vip",
+        None,
+        Default::default()
+    ));
     workbench.open_clipboard_offer(&["https://example.test/b.zip".into()]);
     assert_eq!(
         workbench
@@ -2011,10 +2036,10 @@ fn failed_load_settings_disarms_settings_and_queues_without_ghost_opening_later(
     let (pending_tx, _pending_rx) = mpsc::sync_channel(2);
     *workbench.commands.borrow_mut() = pending_tx;
     workbench.action("settings");
-    let failed_settings_id = workbench
-        .settings_open_id
+    let (failed_settings_id, _) = workbench
+        .settings_open
         .get()
-        .expect("settings_open_id armed after LoadSettings request");
+        .expect("settings_open armed after LoadSettings request");
     workbench.action("queues");
     let failed_queues_id = workbench
         .queues_open_id
@@ -2026,7 +2051,7 @@ fn failed_load_settings_disarms_settings_and_queues_without_ghost_opening_later(
         code: "ui_connection".into(),
         message: "读取设置失败".into(),
     });
-    assert!(workbench.settings_open_id.get().is_none());
+    assert!(workbench.settings_open.get().is_none());
     assert_eq!(workbench.window.get_notice_tone().as_str(), "error");
     assert_eq!(workbench.window.get_notice().as_str(), "读取设置失败");
 
@@ -2067,7 +2092,7 @@ fn failed_load_settings_disarms_settings_and_queues_without_ghost_opening_later(
 
     workbench.clear_notice();
     workbench.action("settings");
-    assert!(workbench.settings_open_id.get().is_none());
+    assert!(workbench.settings_open.get().is_none());
     assert_eq!(workbench.window.get_notice_tone().as_str(), "error");
     assert!(!workbench.window.get_notice().is_empty());
 
@@ -2095,22 +2120,24 @@ fn failed_load_settings_disarms_settings_and_queues_without_ghost_opening_later(
     let (live_tx, live_rx) = mpsc::sync_channel(8);
     *workbench.commands.borrow_mut() = live_tx;
     workbench.action("settings");
-    let open_id = workbench.settings_open_id.get().unwrap();
+    let (open_id, _) = workbench.settings_open.get().unwrap();
     assert!(matches!(
         live_rx.try_recv().unwrap(),
         WorkbenchJob::Request(req) if req.request_id() == Some(open_id)
     ));
-    let open_response: CorePipeResponse = serde_json::from_value(serde_json::json!({
-        "type": "settings",
-        "request_id": open_id,
-        "takeover_enabled": true,
-        "takeover_minimum_bytes": 0,
-        "speed_limit_enabled": false,
-        "speed_limit_kib": 0,
-        "download_dir": "D:/Downloads"
-    }))
-    .unwrap();
-    workbench.response(open_response);
+    let settings_reply = |open_id: u64| -> CorePipeResponse {
+        serde_json::from_value(serde_json::json!({
+            "type": "settings",
+            "request_id": open_id,
+            "takeover_enabled": true,
+            "takeover_minimum_bytes": 0,
+            "speed_limit_enabled": false,
+            "speed_limit_kib": 0,
+            "download_dir": "D:/Downloads"
+        }))
+        .unwrap()
+    };
+    workbench.response(settings_reply(open_id));
     let settings_window = workbench
         .settings
         .borrow()
@@ -2136,7 +2163,30 @@ fn failed_load_settings_disarms_settings_and_queues_without_ghost_opening_later(
     settings_window.invoke_edited("speed_limit_enabled".into(), "false".into());
     assert_eq!(settings_window.get_status().as_str(), "");
 
-    // Site rule add + edit also surfaces the transactional unsaved status.
+    // 网页规则是独立入口，不出现在常规设置分组中。
+    assert!(!settings_window
+        .get_groups()
+        .iter()
+        .any(|label| label == SettingsGroup::Web.label()));
+    workbench.action("tool:web");
+    let (web_id, group) = workbench.settings_open.get().unwrap();
+    assert_eq!(group, SettingsGroup::Web);
+    assert!(
+        matches!(live_rx.try_recv().unwrap(), WorkbenchJob::Request(req) if req.request_id() == Some(web_id))
+    );
+    workbench.response(settings_reply(web_id));
+    assert!(!settings_window.window().is_visible());
+    let settings_window = workbench
+        .settings
+        .borrow()
+        .as_ref()
+        .unwrap()
+        .window
+        .clone_strong();
+    assert_eq!(
+        settings_window.get_selected_group().as_str(),
+        SettingsGroup::Web.label()
+    );
     settings_window.invoke_site_rule_action(0, "add".into());
     assert_eq!(settings_window.get_status_tone().as_str(), "info");
     assert_eq!(
@@ -2348,7 +2398,14 @@ fn handoff_editor_preserves_offer_context_submits_accept_handoff_and_rejects_whe
         ..Default::default()
     };
 
-    workbench.open_editor_from_offer(&offer, "course-42.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &offer,
+        "course-42.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
     assert!(
         matches!(
             cmd_rx.try_recv(),
@@ -2405,7 +2462,15 @@ fn handoff_editor_preserves_offer_context_submits_accept_handoff_and_rejects_whe
         assert_eq!(same_origin_spec.preferred_height, 0);
 
         // Cross-origin URL must NEVER inherit browser credentials/replay context.
+        editor.set_transfer(crate::TransferOptions {
+            headers: "Authorization: Bearer example\nX-Quality: 720p".into(),
+            ..Default::default()
+        });
+        editor.invoke_url_edited(editor.get_url());
+        assert!(editor.get_transfer().headers.contains("Authorization"));
         editor.set_url("https://mirror.other.example/videos/1080p.m3u8".into());
+        editor.invoke_url_edited(editor.get_url());
+        assert_eq!(editor.get_transfer().headers.as_str(), "X-Quality: 720p");
         let cross_origin_spec = editor_spec(
             editor,
             &workbench.editor_variants.borrow(),
@@ -2479,7 +2544,14 @@ fn handoff_editor_preserves_offer_context_submits_accept_handoff_and_rejects_whe
     let mut abandoned = offer.clone();
     abandoned.handoff_id = "handoff-abandoned".into();
     abandoned.audio_url = "https://cdn.example.test/videos/audio.m4s".into();
-    workbench.open_editor_from_offer(&abandoned, "dash.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &abandoned,
+        "dash.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
     assert!(
         matches!(
             cmd_rx.try_recv(),
@@ -2523,7 +2595,14 @@ fn handoff_editor_preserves_offer_context_submits_accept_handoff_and_rejects_whe
     // Switching mode to "batch" and submitting "create" prepends RejectHandoff cleanly.
     let mut superseded = offer;
     superseded.handoff_id = "handoff-superseded".into();
-    workbench.open_editor_from_offer(&superseded, "ep.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &superseded,
+        "ep.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
     {
         let editor = workbench.editor.borrow();
         let editor = editor.as_ref().unwrap();
@@ -2717,7 +2796,7 @@ fn speed_limit_toggle_rolls_back_on_error_queue_save_syncs_and_power_toast_clear
     workbench.apply(&EventEnvelope {
         sequence: 22,
         event: CoreEvent::UpdateInstallResult {
-            latest: "10.2.0".into(),
+            latest: "1.1.0".into(),
             status: "failed".into(),
             exit_code: 1,
             message: "安装失败".into(),
@@ -2783,7 +2862,14 @@ fn handoff_editor_duplicate_retry_reused_task_close_and_rapid_speed_limit_toggle
         filename: "archive.zip".into(),
         ..Default::default()
     };
-    workbench.open_editor_from_offer(&offer, "archive.zip", "D:/Downloads", "default", None);
+    workbench.open_editor_from_offer(
+        &offer,
+        "archive.zip",
+        "D:/Downloads",
+        "default",
+        None,
+        Default::default(),
+    );
     let editor_req_id = workbench.editor_id.get();
     workbench.editor_action("create");
     let _batch1 = editor_rx.try_recv().unwrap();
@@ -2900,7 +2986,14 @@ fn closing_editor_during_inflight_accept_handoff_never_races_reject_and_cleans_u
         filename: "lecture-1.mp4".into(),
         ..Default::default()
     };
-    workbench.open_editor_from_offer(&offer_ok, "lecture-1.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &offer_ok,
+        "lecture-1.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
     assert!(matches!(
         cmd_rx.try_recv(),
         Ok(WorkbenchJob::Request(req)) if matches!(*req, CorePipeRequest::LoadSettings { .. })
@@ -2947,7 +3040,14 @@ fn closing_editor_during_inflight_accept_handoff_never_races_reject_and_cleans_u
         filename: "lecture-2.mp4".into(),
         ..Default::default()
     };
-    workbench.open_editor_from_offer(&offer_fail, "lecture-2.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &offer_fail,
+        "lecture-2.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
     assert!(matches!(
         cmd_rx.try_recv(),
         Ok(WorkbenchJob::Request(req)) if matches!(*req, CorePipeRequest::LoadSettings { .. })
@@ -2997,7 +3097,14 @@ fn closing_editor_during_inflight_accept_handoff_never_races_reject_and_cleans_u
         resource_kind: ResourceKind::Hls,
         ..Default::default()
     };
-    workbench.open_editor_from_offer(&offer_probe, "stream.mp4", "D:/Media", "default", None);
+    workbench.open_editor_from_offer(
+        &offer_probe,
+        "stream.mp4",
+        "D:/Media",
+        "default",
+        None,
+        Default::default(),
+    );
     assert!(matches!(
         cmd_rx.try_recv(),
         Ok(WorkbenchJob::Request(req)) if matches!(*req, CorePipeRequest::LoadSettings { .. })
@@ -3105,7 +3212,10 @@ https://b.test/2.zip"
     assert!(rx.try_recv().is_err());
     assert!(!editor.get_busy());
     editor.set_cookie("".into());
-    editor.set_headers("Authorization: Bearer test".into());
+    editor.set_transfer(crate::TransferOptions {
+        headers: "Authorization: Bearer test".into(),
+        ..Default::default()
+    });
     workbench.editor_action("create");
     assert!(rx.try_recv().is_err());
     editor.set_url(

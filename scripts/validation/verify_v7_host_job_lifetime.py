@@ -57,7 +57,7 @@ def child(root, job_name):
 def verify(resources, report_path):
     kernel = job_api()
     report = {'schema': 1, 'scope': 'Packaged Host/Core job-lifetime regression; no browser or GUI acceptance', 'passed': False}
-    with tempfile.TemporaryDirectory(prefix='hls-host-job-', dir=test_tmp()) as temporary:
+    with tempfile.TemporaryDirectory(prefix='wanguan-host-job-', dir=test_tmp()) as temporary:
         root = Path(temporary).resolve()
         engine = root / 'WanguanEngine.exe'
         host = root / 'WanguanNativeHost.exe'

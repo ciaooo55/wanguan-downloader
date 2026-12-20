@@ -236,7 +236,7 @@ fn passive_negotiation_prefers_epsv_and_only_falls_back_when_unsupported() {
             commands
         });
         let root =
-            std::env::temp_dir().join(format!("hls-ftp-passive-{}-{case}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-ftp-passive-{}-{case}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let output = root.join("payload.downloading");
         let control = root.join("control");
@@ -307,7 +307,7 @@ fn pause_and_cancel_short_circuit_passive_negotiation_and_interrupt_connect() {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
         let root = std::env::temp_dir().join(format!(
-            "hls-ftp-stop-epsv-{}-{word}-{}",
+            "wanguan-ftp-stop-epsv-{}-{word}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -367,7 +367,7 @@ fn pause_and_cancel_short_circuit_passive_negotiation_and_interrupt_connect() {
     }
 
     let root = std::env::temp_dir().join(format!(
-        "hls-ftp-conn-stop-{}-{}",
+        "wanguan-ftp-conn-stop-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -582,7 +582,7 @@ fn resumes_only_the_saved_ftp_resource_version() {
             requests
         });
         let root =
-            std::env::temp_dir().join(format!("hls-ftp-resume-{}-{case}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-ftp-resume-{}-{case}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let output = root.join("payload.downloading");
         let control = root.join("control");
@@ -740,7 +740,7 @@ fn spawn_stalled_ftp_server(
 fn assert_stalled_transfer_interrupts(phase: &'static str, action: &str) {
     let (port, stalled_rx, release_tx, server) = spawn_stalled_ftp_server(phase);
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-ftp-stall-{}-{}-{phase}-{action}",
+        "wanguan-ftp-stall-{}-{}-{phase}-{action}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -870,7 +870,7 @@ fn stalled_control_tls_handshake_observes_pause_and_cancel_promptly() {
 fn stopped_transfer_preserves_output_without_opening_a_connection() {
     let listener = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     listener.set_nonblocking(true).unwrap();
-    let root = std::env::temp_dir().join(format!("hls-ftp-prestop-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-ftp-prestop-{}", std::process::id()));
     std::fs::create_dir_all(&root).unwrap();
     let output = root.join("payload.downloading");
     let control = root.join("control");
@@ -1006,7 +1006,7 @@ fn validates_data_length_before_writing_and_requires_final_success() {
             }
         });
         let root =
-            std::env::temp_dir().join(format!("hls-ftp-length-{}-{case}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-ftp-length-{}-{case}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let output = root.join("payload.downloading");
         let control = root.join("control");
@@ -1242,7 +1242,7 @@ fn spawn_segment_server(
 
 fn segment_root(name: &str) -> (std::path::PathBuf, std::path::PathBuf, std::path::PathBuf) {
     let root = std::env::temp_dir().join(format!(
-        "hls-ftp-segmented-{name}-{}-{}",
+        "wanguan-ftp-segmented-{name}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1420,7 +1420,7 @@ fn refused_or_unreachable_passive_falls_back_to_active_mode() {
             commands
         });
         let root =
-            std::env::temp_dir().join(format!("hls-ftp-active-{}-{case}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-ftp-active-{}-{case}", std::process::id()));
         let _ = std::fs::remove_dir_all(&root);
         std::fs::create_dir_all(&root).unwrap();
         let output = root.join("payload.downloading");
@@ -1635,7 +1635,7 @@ fn ftps_without_schannel_reports_the_platform_instead_of_segmenting() {
         stream.write_all(b"234 go\r\n").unwrap();
     });
     let dir = std::env::temp_dir().join(format!(
-        "hls-ftps-platform-{}-{}",
+        "wanguan-ftps-platform-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

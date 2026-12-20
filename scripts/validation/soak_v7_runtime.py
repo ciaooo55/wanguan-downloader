@@ -162,7 +162,7 @@ def main() -> int:
     if args.idle_seconds < 30 or args.stress_requests < 100:
         raise ValueError("soak test requires at least 30 idle seconds and 100 requests")
 
-    root = Path(tempfile.mkdtemp(prefix="hls-v7-runtime-soak-", dir=test_tmp()))
+    root = Path(tempfile.mkdtemp(prefix="wanguan-runtime-soak-", dir=test_tmp()))
     engine_path = root / "WanguanEngine.exe"
     shutil.copy2(args.engine, engine_path)
     port = free_port()

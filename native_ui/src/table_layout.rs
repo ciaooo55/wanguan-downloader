@@ -13,31 +13,31 @@ pub fn columns(viewport: f32) -> Vec<Column> {
     let mut columns = vec![
         Column {
             id: "name",
-            label: "名称",
+            label: tr!("名称", "Name"),
             width: 0.0,
         },
         Column {
             id: "progress",
-            label: "进度",
+            label: tr!("进度", "Progress"),
             width: if compact { 112.0 } else { 170.0 },
         },
         Column {
             id: "status",
-            label: "状态",
+            label: tr!("状态", "Status"),
             width: if compact { 84.0 } else { 116.0 },
         },
     ];
     if viewport >= 650.0 {
         columns.push(Column {
             id: "speed",
-            label: "速度",
+            label: tr!("速度", "Speed"),
             width: if compact { 84.0 } else { 100.0 },
         });
     }
     if viewport >= 830.0 {
         columns.push(Column {
             id: "size",
-            label: "大小",
+            label: tr!("大小", "Size"),
             width: if compact { 112.0 } else { 150.0 },
         });
     }

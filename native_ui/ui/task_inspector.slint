@@ -33,7 +33,7 @@ export component TaskInspector inherits Rectangle {
         : root.status-code == "queued" ? "task:start"
         : "";
     private property <string> quick-icon: root.quick-action == "task:pause" ? "pause" : root.quick-action == "task:retry" ? "retry" : "play";
-    private property <string> quick-label: root.quick-action == "task:pause" ? "暂停任务" : root.quick-action == "task:retry" ? "重试任务" : root.quick-action == "task:resume" ? "继续任务" : "开始任务";
+    private property <string> quick-label: root.quick-action == "task:pause" ? @tr("ui" => "暂停任务") : root.quick-action == "task:retry" ? @tr("ui" => "重试任务") : root.quick-action == "task:resume" ? @tr("ui" => "继续任务") : @tr("ui" => "开始任务");
     callback run-task(string);
     callback open-folder();
     callback open-details();
@@ -65,17 +65,17 @@ export component TaskInspector inherits Rectangle {
             HorizontalLayout {
                 padding-left: 14px; padding-right: 8px; spacing: 8px;
                 WorkbenchIcon { name: "panel-right"; ink: Tokens.accent; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
-                Text { text: "任务检视"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                Text { text: @tr("ui" => "任务检视"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                 if root.title-text != "" && root.can-quick-action && root.quick-action != "": AppButton { subtle: true;
                     label: root.quick-label; icon: root.quick-icon; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
                     clicked => { root.run-task(root.quick-action); }
                 }
                 if root.title-text != "" && root.can-open-folder: AppButton { subtle: true;
-                    label: "打开位置"; icon: "folder"; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                    label: @tr("ui" => "打开位置"); icon: "folder"; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
                     clicked => { root.open-folder(); }
                 }
                 AppButton { subtle: true;
-                    label: "收起检视"; hint: "收起检视抽屉 (Alt+I)"; icon: "chevron-right"; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
+                    label: @tr("ui" => "收起检视"); hint: @tr("ui" => "收起检视抽屉 (Alt+I)"); icon: "chevron-right"; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
                     clicked => { root.collapse(); }
                 }
             }
@@ -91,8 +91,8 @@ export component TaskInspector inherits Rectangle {
                 alignment: center;
                 WorkbenchIcon { name: "panel-right"; ink: Tokens.faint; width: 32px; height: 32px; }
             }
-            Text { text: "未选中任务"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; horizontal-alignment: center; }
-            Text { text: "选中一个任务，在这里查看进度、分段连接和日志"; color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; horizontal-alignment: center; }
+            Text { text: @tr("ui" => "未选中任务"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; horizontal-alignment: center; }
+            Text { text: @tr("ui" => "选中一个任务，在这里查看进度、分段连接和日志"); color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; horizontal-alignment: center; }
         }
 
         if root.title-text != "": HotScrollView {
@@ -117,7 +117,7 @@ export component TaskInspector inherits Rectangle {
                         spacing: 8px;
                         HorizontalLayout {
                             spacing: 6px;
-                            Text { text: root.progress-known ? floor(root.progress * 100) + "%" : "传输概览"; color: root.tint; font-size: root.progress-known ? Tokens.text-title : Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: root.progress-known ? floor(root.progress * 100) + "%" : @tr("ui" => "传输概览"); color: root.tint; font-size: root.progress-known ? Tokens.text-title : Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                             StatusBadge { label: root.status; status-code: root.status-code; horizontal-stretch: 0; }
                         }
                         HorizontalLayout {
@@ -172,10 +172,10 @@ export component TaskInspector inherits Rectangle {
                     VerticalLayout {
                         padding: 12px;
                         spacing: 8px;
-                        Text { text: "分段连接状态"; color: Tokens.muted; font-size: Tokens.text-caption; font-weight: 600; }
+                        Text { text: @tr("ui" => "分段连接状态"); color: Tokens.muted; font-size: Tokens.text-caption; font-weight: 600; }
                         if root.segments.length > 0: SegmentMapBar { segments: root.segments; }
                         Text {
-                            text: root.connections != "" ? root.connections : "单连接顺序传输";
+                            text: root.connections != "" ? root.connections : @tr("ui" => "单连接顺序传输");
                             color: Tokens.faint;
                             font-size: Tokens.text-caption;
                             wrap: word-wrap;
@@ -193,14 +193,14 @@ export component TaskInspector inherits Rectangle {
                         padding: 12px;
                         spacing: 6px;
                         HorizontalLayout {
-                            Text { text: "实时日志"; color: Tokens.muted; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
+                            Text { text: @tr("ui" => "实时日志"); color: Tokens.muted; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                             AppButton { subtle: true;
-                                label: "详情与日志"; icon: "details";
+                                label: @tr("ui" => "详情与日志"); icon: "details";
                                 clicked => { root.open-details(); }
                             }
                         }
                         Text {
-                            text: root.logs != "" ? root.logs : "暂无任务日志";
+                            text: root.logs != "" ? root.logs : @tr("ui" => "暂无任务日志");
                             color: root.logs != "" ? Tokens.muted : Tokens.faint;
                             font-size: Tokens.text-caption;
                             wrap: char-wrap;

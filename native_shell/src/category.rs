@@ -2,14 +2,8 @@
 
 pub use crate::media_ext::download_category;
 
-pub fn category_label(category: &str) -> &'static str {
-    match category {
-        "media" => "媒体",
-        "program" => "程序",
-        "archive" => "压缩包",
-        _ => "其他",
-    }
-}
+#[cfg(test)]
+pub use wanguan_client::media_ext::category_label;
 
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct CategoryDirs {
@@ -98,21 +92,12 @@ pub fn resolve_category_dir(
     overrides: &CategoryDirs,
 ) -> String {
     let chosen = download_category(filename, url, kind);
-    let configured = overrides.get(chosen).trim();
-    if !configured.is_empty() {
-        return configured.to_string();
-    }
-    if !auto_category {
-        return download_dir.to_string();
-    }
-    let root = if download_dir.trim().is_empty() {
-        std::path::PathBuf::from("downloads")
-    } else {
-        std::path::PathBuf::from(download_dir)
-    };
-    root.join(category_label(chosen))
-        .to_string_lossy()
-        .into_owned()
+    wanguan_client::media_ext::category_directory(
+        download_dir,
+        chosen,
+        overrides.get(chosen),
+        auto_category,
+    )
 }
 
 #[cfg(test)]

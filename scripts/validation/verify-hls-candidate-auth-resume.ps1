@@ -187,7 +187,7 @@ function Invoke-CandidateCase([string]$Mode, [int]$Ordinal, [string]$Engine) {
                 work_dir = $workRoot
                 request_method = 'GET'
                 concurrency = 1
-                headers = [ordered]@{ Authorization = 'Bearer hls-v7-candidate' }
+                headers = [ordered]@{ Authorization = 'Bearer wanguan-candidate' }
                 allow_duplicate = $true
                 queue_id = 'default'
             }

@@ -608,7 +608,7 @@ mod tests {
             .duration_since(UNIX_EPOCH)
             .unwrap()
             .as_nanos();
-        let root = std::env::temp_dir().join(format!("hls-v7-native-host-{nonce}"));
+        let root = std::env::temp_dir().join(format!("wanguan-native-host-{nonce}"));
         fs::create_dir_all(&root).unwrap();
         fs::write(root.join(NATIVE_HOST_EXE), b"fixture").unwrap();
         let engine = root.join("WanguanEngine.exe");

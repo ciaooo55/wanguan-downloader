@@ -104,13 +104,7 @@ pub(super) fn cleanup_released_cast_cache(
                 return Ok(());
             }
         }
-        let keep_subtitles = download_subtitles
-            && publish_subtitle_sidecars(&paths.task_dir(), &published, false).is_err();
-        cleanup_completed_media(&paths, &published, keep_subtitles)?;
-        if !keep_subtitles {
-            cleanup_task_metadata(&paths)?;
-        }
-        Ok(())
+        finish_deferred_cache(&paths, &published, download_subtitles, false)
     })();
     if let Err(error) = result {
         eprintln!("v7 task {task_id} released cast cache cleanup failed: {error}");
@@ -379,6 +373,15 @@ pub(super) fn share_media(
         if !path.is_empty() || request.url != url {
             return Err("投送媒体与浏览器请求不匹配".into());
         }
+        // 浏览器确认的是特定接收端类型，只接受该类型扫描返回的设备 ID。
+        if !device_id.trim().is_empty()
+            && !matches!(
+                (request.push_kind.as_str(), device_id.split_once(':')),
+                ("tvbox", Some(("tvbox", _))) | ("cast", Some(("dlna" | "chromecast", _)))
+            )
+        {
+            return Err("所选设备与浏览器请求的投送方式不匹配".into());
+        }
         Some(request)
     };
     let server = shared_media()?;
@@ -556,17 +559,18 @@ pub(super) fn prepend_configured_tvbox(
     devices: &mut Vec<crate::CastDeviceInfo>,
     configured_endpoint: &str,
 ) {
-    let endpoint = configured_endpoint.trim().trim_end_matches('/').to_string();
-    if endpoint.is_empty()
-        || devices.iter().any(|device| {
-            device.service_type.eq_ignore_ascii_case("tvbox")
-                && device
-                    .control_url
-                    .trim()
-                    .trim_end_matches('/')
-                    .eq_ignore_ascii_case(&endpoint)
-        })
-    {
+    let endpoint = configured_endpoint.trim().trim_end_matches('/');
+    if endpoint.is_empty() {
+        return;
+    }
+    let endpoint = endpoint
+        .strip_suffix("/action")
+        .unwrap_or(endpoint)
+        .to_string();
+    if let Some(index) = devices.iter().position(|device| {
+        device.service_type == "tvbox" && device.control_url.trim_end_matches('/') == endpoint
+    }) {
+        devices[..=index].rotate_right(1);
         return;
     }
     devices.insert(
@@ -592,6 +596,7 @@ pub(super) fn discover_cast(
     } else {
         timeout
     };
+    let mode = mode.trim();
     let normalized_mode = if mode.eq_ignore_ascii_case("tvbox") {
         "tvbox"
     } else if mode.eq_ignore_ascii_case("cast") {
@@ -605,10 +610,23 @@ pub(super) fn discover_cast(
             .lock()
             .and_then(|core| core.store().setting_string("tvbox_endpoint", ""))
         {
-            prepend_configured_tvbox(&mut devices, &endpoint);
+            if !endpoint.trim().is_empty() {
+                prepend_configured_tvbox(&mut devices, &endpoint);
+                crate::cast::remember_devices(devices.clone());
+            }
         }
     }
-    let message = if devices.is_empty() {
+    let english = coordinator.lock()?.uses_english();
+    let message = if english {
+        match (devices.len(), normalized_mode) {
+            (0, "tvbox") => {
+                "No TVBox found. You can set a fallback address in Media settings.".into()
+            }
+            (0, _) => "No TV found. You can still share a LAN playback URL.".into(),
+            (n, "tvbox") => format!("TVBox receivers found: {n}"),
+            (n, _) => format!("Cast devices found: {n}"),
+        }
+    } else if devices.is_empty() {
         if normalized_mode == "tvbox" {
             "没有发现 TVBox 接收端，可填写手工地址".to_string()
         } else {
@@ -626,11 +644,14 @@ pub(super) fn discover_cast(
         )
     };
     let message = if crate::cast::tun_mode_active() {
-        format!("{message}；已识别 TUN 模式并使用物理局域网")
+        if english {
+            format!("{message} (TUN detected, using the physical LAN)")
+        } else {
+            format!("{message}；已识别 TUN 模式并使用物理局域网")
+        }
     } else {
         message
     };
-    crate::cast::remember_devices(devices.clone());
     let mut core = coordinator.lock()?;
     let mut events = core.emit(CoreEvent::CastDevices { devices })?;
     events.extend(core.emit(CoreEvent::Toast {

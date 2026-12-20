@@ -64,9 +64,18 @@ pub(super) fn copy_completed_files(
 ) -> Result<Vec<EventEnvelope>, String> {
     let paths = completed_outputs(coordinator, task_ids)?;
     crate::write_clipboard_files(&paths)?;
-    coordinator.lock()?.emit(CoreEvent::Toast {
+    let mut core = coordinator.lock()?;
+    let english = core.uses_english();
+    core.emit(CoreEvent::Toast {
         level: wanguan_protocol::ToastLevel::Success,
-        message: format!("已复制 {} 个文件，可粘贴到目标文件夹", paths.len()),
+        message: if english {
+            format!(
+                "Copied {} file(s). Paste into the destination folder.",
+                paths.len()
+            )
+        } else {
+            format!("已复制 {} 个文件，可粘贴到目标文件夹", paths.len())
+        },
     })
 }
 
@@ -80,9 +89,15 @@ pub(super) fn drag_completed_file(
     {
         return Ok(Vec::new());
     }
-    coordinator.lock()?.emit(CoreEvent::Toast {
+    let mut core = coordinator.lock()?;
+    let english = core.uses_english();
+    core.emit(CoreEvent::Toast {
         level: wanguan_protocol::ToastLevel::Info,
-        message: format!("可拖到资源管理器 {}", published.display()),
+        message: if english {
+            format!("Drag into File Explorer: {}", published.display())
+        } else {
+            format!("可拖到资源管理器 {}", published.display())
+        },
     })
 }
 
@@ -99,12 +114,14 @@ pub(super) fn set_task_speed(
     spec.speed_limit_kib = kib;
     core.replace_spec(task_id, spec)?;
     crate::net_policy::configure_scoped_limit(&format!("task:{task_id}"), u64::from(kib));
+    let english = core.uses_english();
     core.emit(CoreEvent::Toast {
         level: wanguan_protocol::ToastLevel::Success,
-        message: if kib == 0 {
-            "已取消任务限速".into()
-        } else {
-            format!("任务限速 {kib} KiB/s")
+        message: match (english, kib) {
+            (true, 0) => "Task speed limit removed".into(),
+            (true, _) => format!("Task speed limit: {kib} KiB/s"),
+            (false, 0) => "已取消任务限速".into(),
+            (false, _) => format!("任务限速 {kib} KiB/s"),
         },
     })
 }
@@ -168,15 +185,20 @@ pub(super) fn refresh_task_request(
         core.replace_spec_clearing_error(task_id, spec)?;
         // 手动换链成功后，同名的下一次浏览器下载应进入正常接管流程。
         coordinator.clear_armed_refresh_for_task(task_id);
+        let english = core.uses_english();
+        events.extend(
+            core.emit(CoreEvent::Toast {
+                level: wanguan_protocol::ToastLevel::Success,
+                message: match (english, cookie.trim().is_empty()) {
+                    (true, true) => "Download URL updated",
+                    (true, false) => "Download URL and site credentials updated",
+                    (false, true) => "已更新下载地址",
+                    (false, false) => "已更新下载地址和站点凭据",
+                }
+                .into(),
+            })?,
+        );
     }
-    events.extend(coordinator.lock()?.emit(CoreEvent::Toast {
-        level: wanguan_protocol::ToastLevel::Success,
-        message: if cookie.trim().is_empty() {
-            "已更新下载地址".into()
-        } else {
-            "已更新下载地址和站点凭据".into()
-        },
-    })?);
     if auto_resume {
         events.extend(coordinator.auto_resume_refreshed_task(task_id)?);
     }

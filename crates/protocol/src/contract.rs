@@ -297,6 +297,10 @@ pub struct ConnectionPart {
 
 #[derive(Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskSpec {
+    /// Set only by the local pipe server after verifying the desktop process.
+    /// Never accept this assertion from JSON, the network, or the task database.
+    #[serde(skip)]
+    pub presenter_selected_dir: bool,
     #[serde(default)]
     pub origin_boundary: String,
     /// Create without scheduling a worker; resume is a separate explicit action.
@@ -390,6 +394,7 @@ impl Default for TaskSpec {
             start_paused: false,
             force_file: false,
             origin_boundary: String::new(),
+            presenter_selected_dir: false,
             url: String::new(),
             resource_kind: ResourceKind::File,
             local_source_path: None,
@@ -652,6 +657,9 @@ pub enum CoreCommand {
     ConfirmPowerAction,
     CancelPowerAction,
     ClearCompleted,
+    ClearCompletedTasks {
+        task_ids: Vec<String>,
+    },
     SaveSiteProfile {
         task_id: String,
     },
@@ -725,6 +733,7 @@ impl std::fmt::Debug for CoreCommand {
             Self::ConfirmPowerAction => "ConfirmPowerAction",
             Self::CancelPowerAction => "CancelPowerAction",
             Self::ClearCompleted => "ClearCompleted",
+            Self::ClearCompletedTasks { .. } => "ClearCompletedTasks",
             Self::SaveSiteProfile { .. } => "SaveSiteProfile",
             Self::ImportPaths { .. } => "ImportPaths",
             Self::ExportTasks { .. } => "ExportTasks",

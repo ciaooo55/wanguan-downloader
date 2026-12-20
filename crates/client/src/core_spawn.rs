@@ -291,6 +291,55 @@ pub fn ensure_presenter(root: &Path) -> Result<(), String> {
     Ok(())
 }
 
+#[cfg(windows)]
+pub(crate) fn running_process_image(pid: u32) -> Option<PathBuf> {
+    use std::ffi::OsString;
+    use std::os::windows::ffi::OsStringExt;
+    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
+        PROCESS_QUERY_LIMITED_INFORMATION,
+    };
+    const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
+    if pid == 0 || pid == std::process::id() {
+        return None;
+    }
+    // SAFETY: `OpenProcess` opens a fresh process kernel handle with non-inheritable query/sync
+    // access (`0`), or returns null if `pid` does not exist or is inaccessible.
+    let handle = unsafe {
+        OpenProcess(
+            SYNCHRONIZE_ACCESS | PROCESS_QUERY_LIMITED_INFORMATION,
+            0,
+            pid,
+        )
+    };
+    if handle.is_null() {
+        return None;
+    }
+    // SAFETY: `handle` is non-null and open with `SYNCHRONIZE` access; timeout `0` polls exit
+    // state without blocking.
+    let running = unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT };
+    let path = if running {
+        let mut image = vec![0u16; 32768];
+        let mut length = image.len() as u32;
+        // SAFETY: `handle` has `PROCESS_QUERY_LIMITED_INFORMATION`, `image` has `length` (`32768`)
+        // writable `u16` elements, and on success `length` holds the character count `< 32768`.
+        let got_name =
+            unsafe { QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut length) };
+        if got_name != 0 {
+            let written = (length as usize).min(image.len());
+            Some(PathBuf::from(OsString::from_wide(&image[..written])))
+        } else {
+            None
+        }
+    } else {
+        None
+    };
+    // SAFETY: `handle` is uniquely owned by this function and closed once before returning.
+    unsafe { CloseHandle(handle) };
+    path
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -298,7 +347,7 @@ mod tests {
 
     fn temp_dir() -> PathBuf {
         let dir = std::env::temp_dir().join(format!(
-            "hls-core-spawn-{}-{}",
+            "wanguan-core-spawn-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

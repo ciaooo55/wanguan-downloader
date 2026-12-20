@@ -34,37 +34,37 @@ impl TargetIssue {
     pub fn presentation_for(&self, copy: bool) -> (String, [(&'static str, &'static str); 2]) {
         match self {
             Self::EmptyName => (
-                "请输入文件名。".into(),
+                tr!("请输入文件名。", "Enter a file name.").into(),
                 [("", ""), ("", "")],
             ),
             Self::InvalidName(ch) => (
-                format!("文件名不能包含“{ch}”。已可一键替换为下划线。"),
-                [("修正文件名", "fix_name"), ("", "")],
+                tr_format!("文件名不能包含“{ch}”。已可一键替换为下划线。", "File names cannot contain “{ch}”. Replace it with an underscore."),
+                [(tr!("修正文件名", "Fix name"), "fix_name"), ("", "")],
             ),
-            Self::TrailingDot => ("文件名不能以句点或空格结尾。".into(), [("修正文件名", "fix_name"), ("", "")]),
+            Self::TrailingDot => (tr!("文件名不能以句点或空格结尾。", "File names cannot end with a period or a space.").into(), [(tr!("修正文件名", "Fix name"), "fix_name"), ("", "")]),
             Self::ReservedName => (
-                "该文件名是 Windows 保留名称，无法保存。".into(),
-                [("修正文件名", "fix_name"), ("", "")],
+                tr!("该文件名是 Windows 保留名称，无法保存。", "This file name is reserved by Windows.").into(),
+                [(tr!("修正文件名", "Fix name"), "fix_name"), ("", "")],
             ),
             Self::NameTooLong => (
-                "文件名超过磁盘允许的长度。".into(),
-                [("缩短文件名", "shorten"), ("", "")],
+                tr!("文件名超过磁盘允许的长度。", "The file name is too long for this drive.").into(),
+                [(tr!("缩短文件名", "Shorten name"), "shorten"), ("", "")],
             ),
             Self::TooLong { units } => (
-                format!("完整路径过长（{units} 个 UTF-16 单位），部分播放器和文件管理工具可能无法打开。"),
-                [("缩短文件名", "shorten"), ("仍然保存", if copy { "copy_long_path" } else { "accept_long_path" })],
+                tr_format!("完整路径过长（{units} 个 UTF-16 单位），部分播放器和文件管理工具可能无法打开。", "The full path is long ({units} UTF-16 units). Some players and file managers may not open it."),
+                [(tr!("缩短文件名", "Shorten name"), "shorten"), (tr!("仍然保存", "Save anyway"), if copy { "copy_long_path" } else { "accept_long_path" })],
             ),
             Self::NoPermission => (
-                "没有写入此文件夹的权限。请选择其他位置，或使用默认下载目录。".into(),
-                [("选择其他位置", "browse"), ("使用默认目录", "default_dir")],
+                tr!("没有写入此文件夹的权限。请选择其他位置，或使用默认下载目录。", "You don't have permission to write here. Choose another folder or use the default.").into(),
+                [(tr!("选择其他位置", "Choose folder"), "browse"), (tr!("使用默认目录", "Use default"), "default_dir")],
             ),
             Self::NotADirectory => (
-                "保存位置不是文件夹。".into(),
-                [("选择其他位置", "browse"), ("使用默认目录", "default_dir")],
+                tr!("保存位置不是文件夹。", "The save location is not a folder.").into(),
+                [(tr!("选择其他位置", "Choose folder"), "browse"), (tr!("使用默认目录", "Use default"), "default_dir")],
             ),
             Self::ParentDirectory => (
-                "保存路径不能包含上级目录（..）。".into(),
-                [("选择其他位置", "browse"), ("使用默认目录", "default_dir")],
+                tr!("保存路径不能包含上级目录（..）。", "The save path cannot contain parent folder references (..).").into(),
+                [(tr!("选择其他位置", "Choose folder"), "browse"), (tr!("使用默认目录", "Use default"), "default_dir")],
             ),
         }
     }
@@ -223,8 +223,9 @@ pub struct DiskSpaceStatus {
 pub fn format_disk_space_status(free_bytes: u64, expected_size: u64) -> DiskSpaceStatus {
     if expected_size > 0 && free_bytes < expected_size {
         DiskSpaceStatus {
-            hint: format!(
+            hint: tr_format!(
                 "磁盘剩余空间不足（需 {}，剩余 {}）",
+                "Not enough space ({} needed, {} free)",
                 crate::presenter::format_bytes(expected_size),
                 crate::presenter::format_bytes(free_bytes)
             ),
@@ -232,7 +233,11 @@ pub fn format_disk_space_status(free_bytes: u64, expected_size: u64) -> DiskSpac
         }
     } else {
         DiskSpaceStatus {
-            hint: format!("磁盘可用 {}", crate::presenter::format_bytes(free_bytes)),
+            hint: tr_format!(
+                "磁盘可用 {}",
+                "{} free",
+                crate::presenter::format_bytes(free_bytes)
+            ),
             low_space: false,
         }
     }
@@ -323,15 +328,21 @@ pub fn unique_name(directory: &str, filename: &str, taken: &[String]) -> Result<
         if !taken
             .iter()
             .any(|name| name.eq_ignore_ascii_case(&candidate))
-            && !directory
-                .join(&candidate)
-                .try_exists()
-                .map_err(|error| format!("无法检查保存位置：{error}"))?
+            && !directory.join(&candidate).try_exists().map_err(|error| {
+                tr_format!(
+                    "无法检查保存位置：{error}",
+                    "Could not check the save location: {error}"
+                )
+            })?
         {
             return Ok(candidate);
         }
     }
-    Err("找不到可用的副本文件名。".into())
+    Err(tr!(
+        "找不到可用的副本文件名。",
+        "No available file name for a copy."
+    )
+    .into())
 }
 
 #[cfg(test)]
@@ -384,7 +395,7 @@ mod tests {
 
     #[test]
     fn missing_folder_probes_existing_ancestor() {
-        let base = std::env::temp_dir().join(format!("hls-target-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("wanguan-target-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let missing = base.join("a").join("b");
         assert!(check_target(missing.to_str().unwrap(), "x.mp4", false).is_ok());
@@ -401,7 +412,7 @@ mod tests {
     #[test]
     fn read_only_folder_reports_no_permission() {
         use std::os::unix::fs::PermissionsExt;
-        let base = std::env::temp_dir().join(format!("hls-ro-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("wanguan-ro-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         std::fs::set_permissions(&base, std::fs::Permissions::from_mode(0o555)).unwrap();
         let result = check_target(base.to_str().unwrap(), "x.mp4", false);
@@ -423,7 +434,7 @@ mod tests {
 
     #[test]
     fn copy_name_skips_files_on_disk_and_known_tasks() {
-        let base = std::env::temp_dir().join(format!("hls-copy-name-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("wanguan-copy-name-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         std::fs::write(base.join("v (2).mp4"), b"keep the original").unwrap();
         let taken = vec!["v (3).mp4".into()];
@@ -455,7 +466,7 @@ mod tests {
     #[cfg(windows)]
     #[test]
     fn query_available_space_resolves_existing_and_missing_nested_directories() {
-        let base = std::env::temp_dir().join(format!("hls-space-{}", std::process::id()));
+        let base = std::env::temp_dir().join(format!("wanguan-space-{}", std::process::id()));
         std::fs::create_dir_all(&base).unwrap();
         let direct = query_available_space(base.to_str().unwrap());
         assert!(direct.is_some_and(|bytes| bytes > 0));

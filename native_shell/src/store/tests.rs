@@ -231,7 +231,7 @@ fn settings_use_typed_fallbacks_for_invalid_values() {
 #[test]
 fn first_open_seeds_a_complete_wal_database_and_preserves_existing_files() {
     let root = std::env::temp_dir().join(format!(
-        "hls-seed-{}-{}",
+        "wanguan-seed-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -280,7 +280,7 @@ fn first_open_seeds_a_complete_wal_database_and_preserves_existing_files() {
 #[test]
 fn settings_are_typed_and_persistent() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-settings-reopen-{}-{}",
+        "wanguan-settings-reopen-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -349,7 +349,7 @@ fn schema_failure_rolls_back_tables_and_version() {
 fn open_rejects_unexpected_existing_schema_version() {
     for version in [6, 99] {
         let path = std::env::temp_dir().join(format!(
-            "hls-v7-schema-guard-{}-{}",
+            "wanguan-schema-guard-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -689,7 +689,7 @@ fn event_checkpoint_never_regresses_below_reserved_sequence() {
 #[test]
 fn ephemeral_telemetry_events_do_not_commit_sqlite_writes() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-zero-idle-flush-{}-{}",
+        "wanguan-zero-idle-flush-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)
@@ -792,7 +792,7 @@ fn ephemeral_telemetry_events_do_not_commit_sqlite_writes() {
 fn transient_events_do_not_advance_reserved_sequence_and_next_volatile_progress_reserves_checkpoint(
 ) {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-store-reserved-seq-{}-{}",
+        "wanguan-store-reserved-seq-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -866,7 +866,7 @@ fn transient_events_do_not_advance_reserved_sequence_and_next_volatile_progress_
 fn gc_orphan_credentials_preserves_settings_young_rows_tasks_pending_handoffs_and_sweeps_aged_orphans(
 ) {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-cred-gc-{}-{}",
+        "wanguan-cred-gc-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1105,7 +1105,7 @@ fn gc_orphan_credentials_preserves_settings_young_rows_tasks_pending_handoffs_an
 #[test]
 fn progress_writer_busy_timeout_and_write_settings_preserves_crawl_and_pending_handoff_proxies() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-store-g5-1-{}-{}",
+        "wanguan-store-g5-1-{}-{}",
         std::process::id(),
         SystemTime::now()
             .duration_since(UNIX_EPOCH)

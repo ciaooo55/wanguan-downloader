@@ -12,7 +12,7 @@ const mocks = vi.hoisted(() => {
     realNativeBridge: null as unknown as typeof import('./nativeBridge').NativeBridge,
     inspectHls: vi.fn(),
     browser: {
-      runtime: { id: 'test', getManifest: () => ({ version: '7.0.3' }), getURL: () => 'chrome-extension://test/', onInstalled: event(), onMessage: event() },
+      runtime: { id: 'test', getManifest: () => ({ version: '1.0.3' }), getURL: () => 'chrome-extension://test/', onInstalled: event(), onMessage: event() },
       tabs: { onUpdated: event(), onActivated: event(), onRemoved: event(), get: vi.fn().mockResolvedValue({ url: 'https://site.test/' }), query: vi.fn().mockResolvedValue([]), sendMessage: vi.fn().mockResolvedValue(undefined) },
       contextMenus: { onClicked: event(), removeAll: vi.fn().mockResolvedValue(undefined), create: vi.fn() },
       alarms: { create: vi.fn().mockResolvedValue(undefined), clear: vi.fn().mockResolvedValue(true), onAlarm: event() },

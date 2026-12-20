@@ -201,7 +201,7 @@ fn handoff_admission_retries_return_one_offer_without_reopening_rejection() {
 #[test]
 fn handoff_admission_write_failure_rolls_back_row_event_and_runtime() {
     let root = std::env::temp_dir().join(format!(
-        "hls-admission-{}-{}",
+        "wanguan-admission-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -307,7 +307,7 @@ fn handoff_admission_concurrent_hosts_share_one_committed_offer() {
 #[test]
 fn failed_commit_restores_snapshot_spec_sequence_and_notification() {
     let root = std::env::temp_dir().join(format!(
-        "hls-core-rollback-{}-{}",
+        "wanguan-core-rollback-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -570,7 +570,7 @@ fn spec_updates_refresh_snapshot_and_task_log() {
 #[test]
 fn file_store_restores_tasks_after_core_restart() {
     let path = std::env::temp_dir().join(format!(
-        "hls-v6-core-restart-{}-{}.db",
+        "wanguan-core-restart-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -616,7 +616,7 @@ fn file_store_new_task_after_restart_never_reuses_a_restored_task_id() {
     // 这条不变式没有任何测试钉住：一旦 counter 归零，新任务会拿到 task-1，
     // 与恢复出来的 task-1 撞号——同 id 两条不同任务，静默污染 store。
     let path = std::env::temp_dir().join(format!(
-        "hls-v7-core-restart-idcollision-{}-{}.db",
+        "wanguan-core-restart-idcollision-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -832,7 +832,7 @@ fn media_push_terminal_resolution_rehydrates_missing_runtime_request() {
 #[test]
 fn media_push_terminal_resolution_retry_is_idempotent_after_restart() {
     let path = std::env::temp_dir().join(format!(
-        "hls-v7-media-push-terminal-retry-{}-{}.db",
+        "wanguan-media-push-terminal-retry-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -899,7 +899,7 @@ fn media_push_terminal_resolution_retry_is_idempotent_after_restart() {
 #[test]
 fn file_store_restores_pending_media_push_after_core_restart() {
     let path = std::env::temp_dir().join(format!(
-        "hls-v7-media-push-restart-{}-{}.db",
+        "wanguan-media-push-restart-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -948,7 +948,7 @@ fn file_store_restores_pending_media_push_after_core_restart() {
 #[test]
 fn side_rows_and_checkpoint_commit_and_restore_together() {
     let path = std::env::temp_dir().join(format!(
-        "hls-v7-side-row-transaction-{}-{}.db",
+        "wanguan-side-row-transaction-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1024,7 +1024,7 @@ fn side_rows_and_checkpoint_commit_and_restore_together() {
 #[test]
 fn verification_and_mirror_results_survive_core_restart() {
     let path = std::env::temp_dir().join(format!(
-        "hls-v7-verification-{}-{}.db",
+        "wanguan-verification-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1067,7 +1067,7 @@ fn verification_and_mirror_results_survive_core_restart() {
 
 fn temp_db(name: &str) -> std::path::PathBuf {
     std::env::temp_dir().join(format!(
-        "hls-core-{name}-{}-{}.db",
+        "wanguan-core-{name}-{}-{}.db",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

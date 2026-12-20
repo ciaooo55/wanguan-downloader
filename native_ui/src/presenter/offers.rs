@@ -29,7 +29,7 @@ pub(crate) fn evaluate_quick_download(
     };
     let filename = confirmed_filename(&raw_filename).ok()?.to_owned();
     let category = download_category(&filename, "", offer.resource_kind);
-    let download_dir = settings.directory_for(category);
+    let download_dir = settings.offer_directory(offer, category);
     if find_duplicate_match_with_remux(
         known_tasks,
         known_task_variants,
@@ -42,7 +42,6 @@ pub(crate) fn evaluate_quick_download(
     {
         return None;
     }
-    target_check::check_target(&download_dir, &filename, false).ok()?;
     Some(QuickDownloadPlan {
         handoff_id: offer.handoff_id.clone(),
         filename,
@@ -215,7 +214,7 @@ fn sync_remaining(item: &ConfirmWindow, state: &EventLoopState) {
         .map(|items| items.len().saturating_sub(1))
         .unwrap_or_default();
     item.set_remaining(if remaining > 0 {
-        format!("后面还有 {remaining} 个").into()
+        tr_format!("后面还有 {remaining} 个", "{remaining} more").into()
     } else {
         "".into()
     });
@@ -239,6 +238,7 @@ pub(crate) fn show_next_offer(window: &slint::Weak<ConfirmWindow>, state: &Event
         }
         state.disk_space_probe.cancel_in_flight();
         item.set_continuing_queue(false);
+        item.set_transfer(Default::default());
         let _ = item.hide();
         return;
     };
@@ -309,7 +309,10 @@ pub(crate) fn show_next_offer(window: &slint::Weak<ConfirmWindow>, state: &Event
             let weak = item.as_weak();
             let offer_state = state.clone();
             thread::spawn(move || {
-                let result = CoreIpcClient::connect().and_then(|mut client| {
+                let result = (|| {
+                    target_check::check_target(&plan.download_dir, &plan.filename, false)
+                        .map_err(|issue| issue.presentation_for(false).0)?;
+                    let mut client = CoreIpcClient::connect()?;
                     let events = client.command(CoreCommand::AcceptHandoff {
                         handoff_id: plan.handoff_id.clone(),
                         filename: plan.filename.clone(),
@@ -334,7 +337,7 @@ pub(crate) fn show_next_offer(window: &slint::Weak<ConfirmWindow>, state: &Event
                         return Err("duplicate task detected".into());
                     }
                     core_feedback::command_result(events)
-                });
+                })();
                 match result {
                     Ok(()) => {
                         if !plan.download_dir.is_empty() {
@@ -501,7 +504,7 @@ pub(crate) fn present_claimed_offer(
         offer.filename.clone()
     };
     let category = download_category(&filename, "", offer.resource_kind);
-    let download_dir = settings_snapshot.directory_for(category);
+    let download_dir = settings_snapshot.offer_directory(offer, category);
     let (duplicate_text, duplicate_task_id) = confirm_duplicate_notice(
         state,
         offer,
@@ -543,16 +546,17 @@ pub(crate) fn present_claimed_offer(
     item.set_resource_meta(format_resource_meta(offer, &filename).into());
     item.set_request_context(
         if offer.credential_ref.is_some() || offer.replay_context_ref.is_some() {
-            "已安全继承网页凭据".into()
+            tr!("已安全继承网页凭据", "Using credentials from this page").into()
         } else if !offer.source_page_url.trim().is_empty() {
-            "来自浏览器页面".into()
+            tr!("来自浏览器页面", "From browser").into()
         } else {
-            "直接下载链接".into()
+            tr!("直接下载链接", "Direct download link").into()
         },
     );
     item.set_request_details(format_request_details(offer).into());
     item.set_duplicate_text(duplicate_text.into());
     item.set_duplicate_task_id(duplicate_task_id.into());
+    item.set_transfer(Default::default());
     item.set_details_expanded(false);
     item.invoke_reset_scroll();
     item.set_remember_directory(false);

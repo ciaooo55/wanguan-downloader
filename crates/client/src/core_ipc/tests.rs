@@ -1213,7 +1213,7 @@ fn snapshot_state_with_browser_reports_connection_flag_from_task_pages() {
             },
             CorePipeRequest::Capabilities { request_id } => CorePipeResponse::Capabilities {
                 request_id,
-                product_version: "10.1.0".into(),
+                product_version: "1.0.0".into(),
                 protocol_version: V7_PROTOCOL_VERSION,
                 commands: vec!["list_tasks_paged".into(), "event_batch_resync".into()],
                 settings: Vec::new(),

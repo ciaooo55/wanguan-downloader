@@ -208,8 +208,9 @@ impl PlayerSubtitles {
         let output = self.output.lock().unwrap_or_else(|e| e.into_inner());
         if output.revision == input.revision {
             let notice = if input.pause.owned && output.prefetch {
-                format!(
+                tr_format!(
                     "等待字幕 · 已准备 {:.1} 秒",
+                    "Waiting for subtitles · {:.1}s ready",
                     output.ready_ahead((position - output.offset).max(0.0))
                 )
             } else {
@@ -345,10 +346,14 @@ fn request(client: &mut CachedCoreIpcClient, value: Value) -> Result<Value, Stri
         CorePipeResponse::Subtitle { result, .. } if result["ok"] == true => Ok(result),
         CorePipeResponse::Subtitle { result, .. } => Err(result["error"]
             .as_str()
-            .unwrap_or("字幕服务操作失败")
+            .unwrap_or(tr!("字幕服务操作失败", "Subtitle service request failed"))
             .into()),
         CorePipeResponse::Error { message, .. } => Err(message),
-        _ => Err("字幕服务返回了无效响应".into()),
+        _ => Err(tr!(
+            "字幕服务返回了无效响应",
+            "Invalid subtitle service response"
+        )
+        .into()),
     }
 }
 
@@ -399,7 +404,7 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                         let preferences = &config["preferences"];
                         if preferences["enabled"] != true || config["has_key"] != true {
                             return Err(
-                                "请在设置 → 媒体 → 字幕翻译服务设置中启用翻译并配置 API Key".into(),
+                                tr!("请在设置 → 媒体 → 字幕翻译服务设置中启用翻译并配置 API Key", "Enable translation and enter an API key in Settings → Media → Subtitle translation.").into(),
                             );
                         }
                         let prefetch = preferences["prefetch"].as_bool().unwrap_or(false);
@@ -414,7 +419,8 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                         )?;
                         *output.lock().unwrap_or_else(|e| e.into_inner()) = Captions {
                             revision,
-                            notice: "字幕翻译连接中…".into(),
+                            notice: tr!("字幕翻译连接中…", "Connecting to subtitle translation…")
+                                .into(),
                             cues: Vec::new(),
                             offset,
                             show_source: preferences["showSource"].as_bool().unwrap_or(true),
@@ -443,7 +449,10 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                     return Err(poll["error"]
                         .as_str()
                         .filter(|v| !v.is_empty())
-                        .unwrap_or("字幕会话已结束，请重新开启")
+                        .unwrap_or(tr!(
+                            "字幕会话已结束，请重新开启",
+                            "Subtitle session ended. Start it again."
+                        ))
                         .into());
                 }
                 session.sequence = poll["latest_sequence"].as_u64().unwrap_or(session.sequence);
@@ -458,7 +467,11 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                     .pending
                     .is_some_and(|at| at.elapsed() > Duration::from_secs(25))
                 {
-                    return Err("字幕翻译超时，请检查服务后重新开启".into());
+                    return Err(tr!(
+                        "字幕翻译超时，请检查服务后重新开启",
+                        "Subtitle translation timed out. Check the service and try again."
+                    )
+                    .into());
                 }
                 let ahead = if session.prefetch {
                     (8.0 * playback.speed).clamp(12.0, 16.0)
@@ -505,9 +518,9 @@ fn run(input: Arc<Mutex<Input>>, output: Arc<Mutex<Captions>>, wake: mpsc::Recei
                 )?;
                 let pcm = STANDARD
                     .decode(prepared["audio"].as_str().unwrap_or(""))
-                    .map_err(|_| "字幕音频编码无效")?;
+                    .map_err(|_| tr!("字幕音频编码无效", "Invalid audio encoding for subtitles"))?;
                 if pcm.is_empty() || pcm.len() % 2 != 0 || pcm.len() > 128_000 {
-                    return Err("字幕音频大小无效".into());
+                    return Err(tr!("字幕音频大小无效", "Invalid audio size for subtitles").into());
                 }
                 // UI changes are sampled again after the potentially slow decoder.
                 // Late PCM may never be submitted to a replacement timeline.

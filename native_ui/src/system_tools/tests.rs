@@ -31,7 +31,7 @@ impl TempTestDir {
     fn new(label: &str) -> Self {
         static NEXT_DIR: AtomicU64 = AtomicU64::new(1);
         let path = std::env::temp_dir().join(format!(
-            "hls-system-tools-{label}-{}-{}",
+            "wanguan-system-tools-{label}-{}-{}",
             std::process::id(),
             NEXT_DIR.fetch_add(1, Ordering::Relaxed)
         ));
@@ -270,11 +270,11 @@ fn check_updates_menu_sends_once_and_reopens_pending_check() {
     tools.event(&EventEnvelope {
         sequence: 1,
         event: CoreEvent::UpdateCurrent {
-            current: "11.0.5".into(),
+            current: "1.0.3".into(),
         },
     });
     assert!(!tools.busy.get());
-    assert!(tools.current_content().contains("11.0.5"));
+    assert!(tools.current_content().contains("1.0.3"));
     tools.close();
 }
 
@@ -327,13 +327,13 @@ fn disconnected_browser_drops_cached_version_even_when_page_was_closed() {
         sequence: 1,
         event: CoreEvent::BrowserStatus {
             connected: true,
-            version: "11.0.4".into(),
+            version: "1.0.2".into(),
             browser: "Firefox".into(),
             message: "插件已连接".into(),
         },
     });
     tools.show("browser");
-    assert!(tools.browser_status_text().contains("11.0.4"));
+    assert!(tools.browser_status_text().contains("1.0.2"));
     tools.main.set_browser_status("浏览器未连接".into());
     tools.sync_browser_connection(false);
     assert_eq!(
@@ -400,17 +400,17 @@ fn unsigned_build_disables_in_app_download_and_opens_github_release_page() {
     .unwrap();
     tools.signing_configured.set(false);
 
-    let release_url = "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v10.2.0";
+    let release_url = "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v1.1.0";
     tools.show("updates");
     tools.close();
     tools.event(&EventEnvelope {
         sequence: 11,
         event: CoreEvent::UpdateAvailable {
-            current: "10.1.0".into(),
-            latest: "10.2.0".into(),
+            current: "1.0.0".into(),
+            latest: "1.1.0".into(),
             notes: "Bug fixes".into(),
             release_url: release_url.into(),
-            installer_name: "Wanguan-10.2.0-Windows-x64.exe".into(),
+            installer_name: "Wanguan-1.1.0-Windows-x64.exe".into(),
             installer_size: 154_453_055,
             sha256_verified: true,
         },
@@ -422,7 +422,7 @@ fn unsigned_build_disables_in_app_download_and_opens_github_release_page() {
     assert!(!tools.window_visible());
     tools.show("updates");
     let window = tools.window.borrow().as_ref().unwrap().clone_strong();
-    assert!(window.get_content().contains("10.2.0"));
+    assert!(window.get_content().contains("1.1.0"));
     assert!(!window.get_can_download());
     assert!(window.get_can_open_release());
     assert!(tools.update.borrow().contains("未嵌入代码签名证书"));
@@ -444,10 +444,10 @@ fn unsigned_build_disables_in_app_download_and_opens_github_release_page() {
 fn release_url_validation_accepts_only_https_github_urls() {
     assert_eq!(
         sanitize_github_release_url(
-            "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v10.2.0"
+            "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v1.1.0"
         )
         .as_deref(),
-        Some("https://github.com/ciaooo55/wanguan-downloader/releases/tag/v10.2.0")
+        Some("https://github.com/ciaooo55/wanguan-downloader/releases/tag/v1.1.0")
     );
     assert_eq!(
         sanitize_github_release_url(
@@ -506,15 +506,15 @@ fn signed_build_preserves_download_install_flow_and_recovers_on_winverifytrust_e
     .unwrap();
     tools.signing_configured.set(true);
 
-    let release_url = "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v10.2.0";
+    let release_url = "https://github.com/ciaooo55/wanguan-downloader/releases/tag/v1.1.0";
     tools.event(&EventEnvelope {
         sequence: 30,
         event: CoreEvent::UpdateAvailable {
-            current: "10.1.0".into(),
-            latest: "10.2.0".into(),
+            current: "1.0.0".into(),
+            latest: "1.1.0".into(),
             notes: "Signed release".into(),
             release_url: release_url.into(),
-            installer_name: "Wanguan-10.2.0-Windows-x64.exe".into(),
+            installer_name: "Wanguan-1.1.0-Windows-x64.exe".into(),
             installer_size: 120_000_000,
             sha256_verified: true,
         },
@@ -554,11 +554,11 @@ fn signed_build_preserves_download_install_flow_and_recovers_on_winverifytrust_e
     tools.event(&EventEnvelope {
         sequence: 31,
         event: CoreEvent::UpdateReady {
-            latest: "10.2.0".into(),
-            installer_path: r"C:\Temp\Wanguan-10.2.0-Windows-x64.exe".into(),
+            latest: "1.1.0".into(),
+            installer_path: r"C:\Temp\Wanguan-1.1.0-Windows-x64.exe".into(),
             sha256: "a".repeat(64),
             product_name: "Wanguan Downloader".into(),
-            product_version: "10.2.0".into(),
+            product_version: "1.1.0".into(),
             upgrade_code: "{F6C05927-DE89-47AA-8F8D-121ACD1F0799}".into(),
         },
     });
@@ -648,11 +648,11 @@ fn update_available_falls_back_to_default_github_releases_when_release_url_is_mi
     tools.event(&EventEnvelope {
         sequence: 50,
         event: CoreEvent::UpdateAvailable {
-            current: "10.1.0".into(),
-            latest: "10.2.0".into(),
+            current: "1.0.0".into(),
+            latest: "1.1.0".into(),
             notes: "Unsigned release notes".into(),
             release_url: String::new(),
-            installer_name: "Wanguan-10.2.0-Windows-x64.exe".into(),
+            installer_name: "Wanguan-1.1.0-Windows-x64.exe".into(),
             installer_size: 120_000_000,
             sha256_verified: true,
         },
@@ -678,11 +678,11 @@ fn update_available_falls_back_to_default_github_releases_when_release_url_is_mi
     tools.event(&EventEnvelope {
         sequence: 51,
         event: CoreEvent::UpdateAvailable {
-            current: "10.1.0".into(),
-            latest: "10.2.1".into(),
+            current: "1.0.0".into(),
+            latest: "1.1.1".into(),
             notes: "Portable only".into(),
             release_url: "https://evil.example/not-github".into(),
-            installer_name: "Wanguan-10.2.1-Portable.zip".into(),
+            installer_name: "Wanguan-1.1.1-Portable.zip".into(),
             installer_size: 90_000_000,
             sha256_verified: false,
         },

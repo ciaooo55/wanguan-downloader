@@ -266,7 +266,7 @@ def main():
         if any(not source.is_file() for source in sources.values()):
             parser.error('An isolated component is missing')
         previous = Path.cwd()
-        with tempfile.TemporaryDirectory(prefix='hls-free-parity-', dir=test_tmp()) as temporary:
+        with tempfile.TemporaryDirectory(prefix='wanguan-free-parity-', dir=test_tmp()) as temporary:
             directory = Path(temporary)
             args.resources, args.work = directory/'resources', directory/'work'
             args.resources.mkdir()

@@ -4,7 +4,7 @@ import { classifyEngineConnectionState, engineStatusCopy, errorText, EXTENSION_P
 describe('extension product language', () => {
   it('uses user-facing product names and an explicit version', () => {
     expect(EXTENSION_PRODUCT_LABEL).toBe('浏览器插件')
-    expect(extensionVersionLabel('7.0.0')).toBe('版本 7.0.0')
+    expect(extensionVersionLabel('1.0.0')).toBe('版本 1.0.0')
   })
 
   it('distinguishes online, user_shutdown, host_missing, and core_unreachable states cleanly', () => {

@@ -16,8 +16,20 @@ pub fn ordered_profiles(profiles: &[QueueProfile]) -> Vec<QueueProfile> {
     items
 }
 
+pub fn queue_display_name(profile: &QueueProfile) -> &str {
+    if profile.id == DEFAULT_QUEUE_ID && profile.name == "默认队列" && crate::language::is_english()
+    {
+        "Default queue"
+    } else {
+        &profile.name
+    }
+}
+
 pub fn queue_option_names(profiles: &[QueueProfile]) -> Vec<SharedString> {
-    profiles.iter().map(|p| p.name.clone().into()).collect()
+    profiles
+        .iter()
+        .map(|p| queue_display_name(p).into())
+        .collect()
 }
 
 pub fn queue_index_for_id(profiles: &[QueueProfile], queue_id: &str) -> i32 {
@@ -42,15 +54,21 @@ pub fn queue_id_at(profiles: &[QueueProfile], index: i32) -> String {
 
 pub fn parse_active_days(text: &str) -> Result<[bool; 7], String> {
     if text.trim().is_empty() {
-        return Err("至少选择一天".into());
+        return Err(tr!("至少选择一天", "Select at least one day.").into());
     }
     let days = text
         .split(',')
         .map(|s| s.trim().parse::<u8>().ok().filter(|n| (1..=7).contains(n)))
         .collect::<Option<std::collections::BTreeSet<_>>>()
-        .ok_or_else(|| "星期应为 1 至 7，以逗号分隔".to_string())?;
+        .ok_or_else(|| {
+            tr!(
+                "星期应为 1 至 7，以逗号分隔",
+                "Enter days from 1 to 7, separated by commas."
+            )
+            .to_string()
+        })?;
     if days.is_empty() {
-        return Err("至少选择一天".into());
+        return Err(tr!("至少选择一天", "Select at least one day.").into());
     }
     let mut flags = [false; 7];
     for day in days {
@@ -99,7 +117,7 @@ impl QueueEditor {
     pub fn select(&mut self, index: usize) -> Result<(), String> {
         self.flush()?;
         if index >= self.profiles.len() {
-            return Err("队列不存在".into());
+            return Err(tr!("队列不存在", "Queue not found").into());
         }
         self.selected = index;
         self.render();
@@ -115,7 +133,7 @@ impl QueueEditor {
         match action {
             "add" => {
                 if self.profiles.len() >= 32 {
-                    return Err("最多 32 个队列".into());
+                    return Err(tr!("最多 32 个队列", "You can create up to 32 queues.").into());
                 }
                 let nonce = std::time::SystemTime::now()
                     .duration_since(std::time::UNIX_EPOCH)
@@ -124,15 +142,14 @@ impl QueueEditor {
                 let next_slot = self.profiles.len() + 1;
                 let number = (1..=next_slot)
                     .find(|n| {
-                        !self
-                            .profiles
-                            .iter()
-                            .any(|profile| profile.name == format!("新队列 {n}"))
+                        !self.profiles.iter().any(|profile| {
+                            profile.name == tr_format!("新队列 {n}", "New queue {n}")
+                        })
                     })
                     .unwrap_or(next_slot);
                 self.profiles.push(QueueProfile {
                     id: format!("queue-{nonce:x}"),
-                    name: format!("新队列 {number}"),
+                    name: tr_format!("新队列 {number}", "New queue {number}"),
                     ..Default::default()
                 });
                 self.selected = self.profiles.len() - 1;
@@ -182,7 +199,7 @@ impl QueueEditor {
             .iter()
             .any(|p| !names.insert(p.name.to_lowercase()))
         {
-            return Err("队列名称不能重复".into());
+            return Err(tr!("队列名称不能重复", "A queue with this name already exists.").into());
         }
         Ok((
             self.profiles.clone(),
@@ -212,34 +229,57 @@ impl QueueEditor {
         let w = &self.window;
         let name = w.get_queue_name().trim().to_owned();
         if name.is_empty() || name.chars().count() > 40 {
-            return Err("队列名称应为 1 至 40 个字符".into());
+            return Err(tr!(
+                "队列名称应为 1 至 40 个字符",
+                "Enter a queue name between 1 and 40 characters."
+            )
+            .into());
         }
         let priority = w
             .get_priority()
             .parse::<i32>()
             .ok()
             .filter(|n| (-100..=100).contains(n))
-            .ok_or("优先级应为 -100 至 100")?;
+            .ok_or(tr!(
+                "优先级应为 -100 至 100",
+                "Priority must be between -100 and 100."
+            ))?;
         let max_active = w
             .get_max_active()
             .parse::<u32>()
             .ok()
             .filter(|n| (1..=64).contains(n))
-            .ok_or("最大活动任务应为 1 至 64")?;
+            .ok_or(tr!(
+                "最大活动任务应为 1 至 64",
+                "Active tasks must be between 1 and 64."
+            ))?;
         let speed_limit_kib = w
             .get_speed_limit()
             .parse::<u64>()
             .ok()
             .filter(|n| *n <= 1_048_576)
-            .ok_or("限速应为 0 至 1048576 KiB/s")?;
+            .ok_or(tr!(
+                "限速应为 0 至 1048576 KiB/s",
+                "Speed limit must be between 0 and 1048576 KiB/s."
+            ))?;
         for time in [w.get_start_time(), w.get_stop_time()] {
             if !crate::settings_editor::valid_clock(&time) {
-                return Err("请输入有效的 HH:mm 时间".into());
+                return Err(tr!(
+                    "请输入有效的 HH:mm 时间",
+                    "Enter a valid time in HH:mm format."
+                )
+                .into());
             }
         }
         let day_flags = parse_active_days(&w.get_active_days())?;
         let profile = &mut self.profiles[self.selected];
-        profile.name = name;
+        // Compare with the displayed label so changing UI language never renames a saved queue.
+        if w.get_profiles()
+            .row_data(self.selected)
+            .is_none_or(|label| label.as_str() != name)
+        {
+            profile.name = name;
+        }
         profile.priority = priority;
         profile.max_active = max_active;
         profile.speed_limit_kib = speed_limit_kib;
@@ -260,14 +300,11 @@ impl QueueEditor {
     fn render(&self) {
         let w = &self.window;
         let p = &self.profiles[self.selected];
-        w.set_profiles(ModelRc::new(VecModel::from(
-            self.profiles
-                .iter()
-                .map(|p| p.name.clone().into())
-                .collect::<Vec<_>>(),
-        )));
+        w.set_profiles(ModelRc::new(VecModel::from(queue_option_names(
+            &self.profiles,
+        ))));
         w.set_selected(self.selected as i32);
-        w.set_queue_name(p.name.clone().into());
+        w.set_queue_name(queue_display_name(p).into());
         w.set_priority(p.priority.to_string().into());
         w.set_max_active(p.max_active.to_string().into());
         w.set_speed_limit(p.speed_limit_kib.to_string().into());

@@ -21,7 +21,7 @@ fn parses_sftp_and_rejects_host_key_change() {
     assert!(parse_sftp_url("sftp://lee@nas.local/video/").is_err());
     assert!(parse_sftp_url("sftp://-oProxyCommand=notepad@nas.local/a.bin").is_err());
     assert!(parse_sftp_url("sftp://lee@-oleak.example/a.bin").is_err());
-    let dir = std::env::temp_dir().join(format!("hls-sftp-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-sftp-{}", std::process::id()));
     std::env::set_var("WANGUAN_DATA_DIR", &dir);
     tofu_record("nas.local", 2222, "abc").unwrap();
     let error = tofu_record("nas.local", 2222, "xyz").unwrap_err();
@@ -108,7 +108,7 @@ fn resume_requires_matching_identity() {
 
 #[test]
 fn stat_overrun_fails_before_extra_bytes_reach_disk() {
-    let root = std::env::temp_dir().join(format!("hls-sftp-stat-limit-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-stat-limit-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("remote.bin"), b"abc").unwrap();
     let target = parse_sftp_url("sftp://user@nas.local/remote.bin").unwrap();
@@ -131,7 +131,7 @@ fn stat_overrun_fails_before_extra_bytes_reach_disk() {
 
 #[test]
 fn concurrent_first_use_pins_only_one_key_and_rejects_a_corrupt_store() {
-    let dir = std::env::temp_dir().join(format!("hls-sftp-tofu-lock-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-sftp-tofu-lock-{}", std::process::id()));
     let pins = dir.join("known_hosts");
     let barrier = std::sync::Barrier::new(2);
     let attempt = |key: &str| {
@@ -152,7 +152,7 @@ fn concurrent_first_use_pins_only_one_key_and_rejects_a_corrupt_store() {
 #[test]
 fn keyscan_pins_fingerprint_and_openssh_file() {
     let _guard = env_lock();
-    let dir = std::env::temp_dir().join(format!("hls-sftp-scan-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-sftp-scan-{}", std::process::id()));
     std::env::set_var("WANGUAN_DATA_DIR", &dir);
     std::env::set_var(
         "WANGUAN_SFTP_KEYSCAN",
@@ -181,7 +181,7 @@ fn keyscan_pins_fingerprint_and_openssh_file() {
 #[test]
 fn fixture_copy_does_not_spawn_scp() {
     let _guard = env_lock();
-    let root = std::env::temp_dir().join(format!("hls-sftp-fix-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-fix-{}", std::process::id()));
     let src_dir = root.join("video");
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(src_dir.join("a.mp4"), b"sftp-bytes").unwrap();
@@ -201,7 +201,7 @@ fn fixture_copy_does_not_spawn_scp() {
 #[test]
 fn fixture_seeks_when_resume_identity_matches() {
     let _guard = env_lock();
-    let root = std::env::temp_dir().join(format!("hls-sftp-resume-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-resume-{}", std::process::id()));
     let src_dir = root.join("pub");
     fs::create_dir_all(&src_dir).unwrap();
     let payload = (0u8..80).collect::<Vec<_>>();
@@ -238,7 +238,7 @@ fn fixture_seeks_when_resume_identity_matches() {
 #[test]
 fn fixture_restarts_when_remote_mtime_changes() {
     let _guard = env_lock();
-    let root = std::env::temp_dir().join(format!("hls-sftp-id-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-id-{}", std::process::id()));
     let src_dir = root.join("pub");
     fs::create_dir_all(&src_dir).unwrap();
     fs::write(src_dir.join("a.bin"), b"abcdefghij").unwrap();
@@ -270,7 +270,7 @@ fn fixture_restarts_when_remote_mtime_changes() {
 
 #[test]
 fn changed_account_restarts_instead_of_appending_another_users_file() {
-    let root = std::env::temp_dir().join(format!("hls-sftp-account-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-account-{}", std::process::id()));
     fs::create_dir_all(root.join("pub")).unwrap();
     fs::write(root.join("pub/a.bin"), b"CCCCDDDD").unwrap();
     let session = FixtureSession { root: root.clone() };
@@ -302,7 +302,7 @@ fn changed_account_restarts_instead_of_appending_another_users_file() {
 #[test]
 fn authenticated_proxies_carry_live_ssh_and_sftp() {
     let _guard = env_lock();
-    let root = std::env::temp_dir().join(format!("hls-sftp-proxy-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-proxy-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     fs::write(root.join("source.bin"), b"tunneled").unwrap();
     let previous = std::env::var_os("WANGUAN_DATA_DIR");
@@ -386,7 +386,7 @@ fn openssh_subsystem_uses_the_same_stat_and_resume_path() {
 #[test]
 fn live_password_stat_seek_and_tofu() {
     let _guard = env_lock();
-    let root = std::env::temp_dir().join(format!("hls-sftp-live-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-sftp-live-{}", std::process::id()));
     let src_dir = root.join("pub");
     fs::create_dir_all(&src_dir).unwrap();
     let payload = (0u8..90).collect::<Vec<_>>();
@@ -446,7 +446,7 @@ fn live_password_stat_seek_and_tofu() {
 // first-match-wins rule are pinned here without touching the real environment.
 #[test]
 fn openssh_resolution_prefers_the_exe_and_the_first_match() {
-    let root = std::env::temp_dir().join(format!("hls-which-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-which-{}", std::process::id()));
     let first = root.join("first");
     let second = root.join("second");
     fs::create_dir_all(&first).unwrap();
@@ -474,7 +474,7 @@ fn openssh_resolution_prefers_the_exe_and_the_first_match() {
 #[test]
 fn keyscan_matches_existing_pinned_algorithm_across_reordered_keys() {
     let _guard = env_lock();
-    let dir = std::env::temp_dir().join(format!("hls-sftp-multikey-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-sftp-multikey-{}", std::process::id()));
     let _ = fs::remove_dir_all(&dir);
     std::env::set_var("WANGUAN_DATA_DIR", &dir);
     let rsa_line = "nas.local ssh-rsa AAAAB3NzaC1yc2EAAAADAQABAAABAQFixtureRsaKey";
@@ -516,7 +516,7 @@ fn exact_size_resume_returns_immediately_without_reopening_or_truncating() {
     }
 
     let root = std::env::temp_dir().join(format!(
-        "hls-sftp-exact-resume-{}-{}",
+        "wanguan-sftp-exact-resume-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -629,7 +629,7 @@ fn periodic_and_read_error_checkpoints_persist_resume_state() {
     }
 
     let root = std::env::temp_dir().join(format!(
-        "hls-sftp-err-ckpt-{}-{}",
+        "wanguan-sftp-err-ckpt-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -724,7 +724,7 @@ fn parse_sftp_url_supports_case_insensitive_scheme_ipv6_and_strict_host_whitespa
 
     // Downloads reject authority whitespace so it can never bypass `net_policy`.
     let root = std::env::temp_dir().join(format!(
-        "hls-sftp-ws-guard-{}-{}",
+        "wanguan-sftp-ws-guard-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

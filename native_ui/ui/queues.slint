@@ -4,7 +4,7 @@ import { NavigationItem } from "workbench_components.slint";
 
 export component QueueWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: "下载队列"; background: Tokens.canvas;
+    title: @tr("ui" => "下载队列"); background: Tokens.canvas;
     default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
     preferred-width: 780px; preferred-height: 580px; min-width: 640px;
     // 最小高度保证左侧队列列表至少显示约三项，列表不会被按钮挤成一行。
@@ -56,13 +56,13 @@ export component QueueWindow inherits Window {
                         }
                     }
                 }
-                AppButton { label: "新建队列"; icon: "new"; enabled: !root.busy; clicked => { root.action("add"); } }
+                AppButton { label: @tr("ui" => "新建队列"); icon: "new"; enabled: !root.busy; clicked => { root.action("add"); } }
                 HorizontalLayout {
                     spacing: 8px;
-                    AppButton { label: "上移队列"; icon: "arrow-up"; icon-only: true; enabled: !root.busy && root.selected > 0; clicked => { root.action("up"); } }
-                    AppButton { label: "下移队列"; icon: "arrow-down"; icon-only: true; enabled: !root.busy && root.selected < root.profiles.length - 1; clicked => { root.action("down"); } }
+                    AppButton { label: @tr("ui" => "上移队列"); icon: "arrow-up"; icon-only: true; enabled: !root.busy && root.selected > 0; clicked => { root.action("up"); } }
+                    AppButton { label: @tr("ui" => "下移队列"); icon: "arrow-down"; icon-only: true; enabled: !root.busy && root.selected < root.profiles.length - 1; clicked => { root.action("down"); } }
                 }
-                AppButton { label: "删除队列"; icon: "delete"; danger: true; enabled: !root.busy && root.can-remove; clicked => { root.action("remove"); } }
+                AppButton { label: @tr("ui" => "删除队列"); icon: "delete"; danger: true; enabled: !root.busy && root.can-remove; clicked => { root.action("remove"); } }
                 }
             }
             Rectangle { width: 1px; background: Tokens.line; }
@@ -75,52 +75,54 @@ export component QueueWindow inherits Window {
                     Panel {
                         VerticalLayout {
                             padding: 16px; spacing: 12px;
-                            Text { text: "队列设置"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; }
+                            Text { text: @tr("ui" => "队列设置"); color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; }
                             // 标签与输入框成组（6px），组与组之间 12px，与左右并排字段一致。
-                            VerticalLayout { spacing: 6px; FieldLabel { label: "队列名称"; } LineEdit { enabled: !root.busy; text <=> root.queue-name; height: Tokens.control-height; accessible-label: "队列名称"; } }
-                            HotCheckBox { enabled: !root.busy; text: "启用队列"; checked <=> root.queue-enabled; }
+                            VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "队列名称"); } LineEdit { enabled: !root.busy; text <=> root.queue-name; height: Tokens.control-height; accessible-label: @tr("ui" => "队列名称"); } }
+                            HotCheckBox { enabled: !root.busy; text: @tr("ui" => "启用队列"); checked <=> root.queue-enabled; }
                             HorizontalLayout {
                                 spacing: 12px;
-                                VerticalLayout { spacing: 6px; FieldLabel { label: "优先级 -100 至 100"; } LineEdit { enabled: !root.busy; text <=> root.priority; height: Tokens.control-height; } }
-                                VerticalLayout { spacing: 6px; FieldLabel { label: "活动任务 1 至 64"; } LineEdit { enabled: !root.busy; text <=> root.max-active; height: Tokens.control-height; } }
+                                VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "优先级 -100 至 100"); } LineEdit { enabled: !root.busy; text <=> root.priority; height: Tokens.control-height; } }
+                                VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "活动任务 1 至 64"); } LineEdit { enabled: !root.busy; text <=> root.max-active; height: Tokens.control-height; } }
                             }
-                            VerticalLayout { spacing: 6px; FieldLabel { label: "队列总限速 KiB/s（0 不限制）"; } LineEdit { enabled: !root.busy; text <=> root.speed-limit; height: Tokens.control-height; } }
+                            VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "队列总限速 KiB/s（0 不限制）"); } LineEdit { enabled: !root.busy; text <=> root.speed-limit; height: Tokens.control-height; } }
                         }
                     }
                     Panel {
                         VerticalLayout {
                             padding: 16px; spacing: 12px;
-                            Text { text: "时间与完成动作"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; }
-                            HotCheckBox { enabled: !root.busy; text: "启用时间表"; checked <=> root.schedule-enabled; }
+                            Text { text: @tr("ui" => "时间与完成动作"); color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; }
+                            HotCheckBox { enabled: !root.busy; text: @tr("ui" => "启用时间表"); checked <=> root.schedule-enabled; }
                             HorizontalLayout {
                                 spacing: 12px;
-                                VerticalLayout { spacing: 6px; FieldLabel { label: "开始 HH:mm"; } LineEdit { text <=> root.start-time; height: Tokens.control-height; enabled: !root.busy && root.schedule-enabled; } }
-                                VerticalLayout { spacing: 6px; FieldLabel { label: "停止 HH:mm"; } LineEdit { text <=> root.stop-time; height: Tokens.control-height; enabled: !root.busy && root.schedule-enabled; } }
+                                VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "开始 HH:mm"); } LineEdit { text <=> root.start-time; height: Tokens.control-height; enabled: !root.busy && root.schedule-enabled; } }
+                                VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "停止 HH:mm"); } LineEdit { text <=> root.stop-time; height: Tokens.control-height; enabled: !root.busy && root.schedule-enabled; } }
                             }
                             VerticalLayout {
                                 spacing: 6px;
-                                FieldLabel { label: "生效星期"; }
+                                FieldLabel { label: @tr("ui" => "生效星期"); }
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    for day[index] in ["一", "二", "三", "四", "五", "六", "日"]: AppButton { horizontal-stretch: 1;
+                                    for day[index] in [@tr("ui" => "一"), @tr("ui" => "二"), @tr("ui" => "三"), @tr("ui" => "四"), @tr("ui" => "五"), @tr("ui" => "六"), @tr("ui" => "日")]: AppButton { horizontal-stretch: 1;
                                         label: day;
-                                        hint: "周" + day;
+                                        hint: @tr("ui" => "周{}", day);
                                         checked: index < root.active-day-flags.length && root.active-day-flags[index];
                                         enabled: !root.busy;
                                         clicked => { root.toggle-day(index + 1); }
                                     }
                                 }
                             }
-                            VerticalLayout { spacing: 6px; FieldLabel { label: "队列全部完成后"; } HotComboBox {
+                            VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "队列全部完成后"); } HotComboBox {
                                 enabled: !root.busy;
-                                model: ["无操作", "关机", "睡眠", "休眠"];
+                                model: [@tr("ui" => "无操作"), @tr("ui" => "关机"), @tr("ui" => "睡眠"), @tr("ui" => "休眠")];
                                 property <string> bound: root.completion-action;
                                 current-index: root.completion-action == "休眠" ? 3 : root.completion-action == "睡眠" ? 2 : root.completion-action == "关机" ? 1 : 0;
                                 changed bound => { self.current-index = root.completion-action == "休眠" ? 3 : root.completion-action == "睡眠" ? 2 : root.completion-action == "关机" ? 1 : 0; }
-                                selected(value) => { root.completion-action = value; }
+                                selected(value) => {
+                                    root.completion-action = self.current-index == 3 ? "休眠" : self.current-index == 2 ? "睡眠" : self.current-index == 1 ? "关机" : "无操作";
+                                }
                                 height: Tokens.control-height;
                             } }
-                            Text { text: "仅在队列中的任务全部成功后触发，执行前可取消。"; color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; }
+                            Text { text: @tr("ui" => "仅在队列中的任务全部成功后触发，执行前可取消。"); color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; }
                         }
                     }
                 }
@@ -128,9 +130,9 @@ export component QueueWindow inherits Window {
         }
         DialogFooter {
             status: root.status; tone: root.status-tone;
-            AppButton { label: "取消"; enabled: !root.busy; clicked => { root.action("close"); } }
-            if root.can-assign: AppButton { label: "保存并移动所选任务"; enabled: !root.busy; clicked => { root.action("assign"); } }
-            AppButton { label: root.busy ? "保存中…" : "保存队列"; icon: "save"; primary: true; enabled: !root.busy; clicked => { root.action("save"); } }
+            AppButton { label: @tr("ui" => "取消"); enabled: !root.busy; clicked => { root.action("close"); } }
+            if root.can-assign: AppButton { label: @tr("ui" => "保存并移动所选任务"); enabled: !root.busy; clicked => { root.action("assign"); } }
+            AppButton { label: root.busy ? @tr("ui" => "保存中…") : @tr("ui" => "保存队列"); icon: "save"; primary: true; enabled: !root.busy; clicked => { root.action("save"); } }
         }
     }
     }

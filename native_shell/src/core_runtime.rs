@@ -242,7 +242,8 @@ impl CoreRuntime {
             | CoreCommand::ExportTasks { .. }
             | CoreCommand::ControlCast { .. }
             | CoreCommand::PresentHandoff { .. }
-            | CoreCommand::ClearCompleted => {}
+            | CoreCommand::ClearCompleted
+            | CoreCommand::ClearCompletedTasks { .. } => {}
         }
         self.command_events.take().expect("command batch active")
     }

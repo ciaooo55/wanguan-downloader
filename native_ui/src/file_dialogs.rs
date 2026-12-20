@@ -12,10 +12,10 @@ pub fn files(owner: Option<i64>, purpose: FileDialog) -> Result<Vec<String>, Str
     let mut path = vec![0u16; 65_536];
     let save = purpose == FileDialog::ExportTasks;
     let filter: Vec<u16> = match purpose {
-        FileDialog::ImportTasks => "可导入的文件\0*.url;*.urls;*.txt;*.json;*.metalink;*.meta4;*.m3u;*.m3u8;*.mpd;*.htm;*.html\0所有文件\0*.*\0\0",
-        FileDialog::ExportTasks => "任务列表 (*.json)\0*.json\0CSV 表格 (*.csv)\0*.csv\0文本链接 (*.txt;*.urls)\0*.txt;*.urls\0\0",
-        FileDialog::RequestBody => "所有文件\0*.*\0\0",
-        FileDialog::OpenFile => "支持的文件\0*.url;*.txt;*.json;*.metalink;*.meta4;*.mp4;*.mkv;*.m3u8;*.zip\0所有文件\0*.*\0\0",
+        FileDialog::ImportTasks => tr!("可导入的文件\0*.url;*.urls;*.txt;*.json;*.metalink;*.meta4;*.m3u;*.m3u8;*.mpd;*.htm;*.html\0所有文件\0*.*\0\0", "Importable files\0*.url;*.urls;*.txt;*.json;*.metalink;*.meta4;*.m3u;*.m3u8;*.mpd;*.htm;*.html\0All files\0*.*\0\0"),
+        FileDialog::ExportTasks => tr!("任务列表 (*.json)\0*.json\0CSV 表格 (*.csv)\0*.csv\0文本链接 (*.txt;*.urls)\0*.txt;*.urls\0\0", "Task list (*.json)\0*.json\0CSV (*.csv)\0*.csv\0Text links (*.txt;*.urls)\0*.txt;*.urls\0\0"),
+        FileDialog::RequestBody => tr!("所有文件\0*.*\0\0", "All files\0*.*\0\0"),
+        FileDialog::OpenFile => tr!("支持的文件\0*.url;*.txt;*.json;*.metalink;*.meta4;*.mp4;*.mkv;*.m3u8;*.zip\0所有文件\0*.*\0\0", "Supported files\0*.url;*.txt;*.json;*.metalink;*.meta4;*.mp4;*.mkv;*.m3u8;*.zip\0All files\0*.*\0\0"),
     }.encode_utf16().collect();
     let extension: Vec<u16> = "json\0".encode_utf16().collect();
     // SAFETY: `OPENFILENAMEW` is a `#[repr(C)]` struct of plain integers and pointers;
@@ -59,7 +59,10 @@ pub fn files(owner: Option<i64>, purpose: FileDialog) -> Result<Vec<String>, Str
         return if error == 0 {
             Ok(Vec::new())
         } else {
-            Err(format!("文件选择器失败：{error:#x}"))
+            Err(tr_format!(
+                "文件选择器失败：{error:#x}",
+                "File dialog failed: {error:#x}"
+            ))
         };
     }
     let parts: Vec<String> = path
@@ -83,7 +86,11 @@ pub fn files(owner: Option<i64>, purpose: FileDialog) -> Result<Vec<String>, Str
 
 #[cfg(not(windows))]
 pub fn files(_owner: Option<i64>, _purpose: FileDialog) -> Result<Vec<String>, String> {
-    Err("文件选择器需要 Windows".into())
+    Err(tr!(
+        "文件选择器需要 Windows",
+        "The file picker requires Windows."
+    )
+    .into())
 }
 
 #[cfg(any(windows, test))]
@@ -282,15 +289,23 @@ mod modern_folder_dialog {
         // SAFETY: `dialog.0` is a live `IFileOpenDialog` instance and `options` is a valid out-pointer.
         let hr = unsafe { (vtbl.get_options)(dialog.0, &mut options) };
         if hr < 0 {
-            return Some(Err(format!("无法配置文件夹选择器：{hr:#x}")));
+            return Some(Err(tr_format!(
+                "无法配置文件夹选择器：{hr:#x}",
+                "Could not configure the folder picker: {hr:#x}"
+            )));
         }
         let desired = options | FOS_PICKFOLDERS | FOS_FORCEFILESYSTEM | FOS_PATHMUSTEXIST;
         // SAFETY: `dialog.0` is a live `IFileOpenDialog` instance and `desired` holds valid `FILEOPENDIALOGOPTIONS` flags.
         let hr = unsafe { (vtbl.set_options)(dialog.0, desired) };
         if hr < 0 {
-            return Some(Err(format!("无法启用文件夹选择模式：{hr:#x}")));
+            return Some(Err(tr_format!(
+                "无法启用文件夹选择模式：{hr:#x}",
+                "Could not enable folder selection: {hr:#x}"
+            )));
         }
-        let title: Vec<u16> = "选择下载保存位置\0".encode_utf16().collect();
+        let title: Vec<u16> = tr!("选择下载保存位置\0", "Choose a download folder\0")
+            .encode_utf16()
+            .collect();
         // SAFETY: `dialog.0` is valid and `title` is a NUL-terminated UTF-16 buffer outliving the call.
         let _ = unsafe { (vtbl.set_title)(dialog.0, title.as_ptr()) };
         if std::path::Path::new(initial).is_dir() {
@@ -321,14 +336,20 @@ mod modern_folder_dialog {
             return Some(Ok(None));
         }
         if shown < 0 {
-            return Some(Err(format!("文件夹选择器失败：{shown:#x}")));
+            return Some(Err(tr_format!(
+                "文件夹选择器失败：{shown:#x}",
+                "Folder picker failed: {shown:#x}"
+            )));
         }
 
         let mut item_raw: *mut IShellItemRaw = std::ptr::null_mut();
         // SAFETY: `Show` succeeded (`S_OK`), `dialog.0` is valid, and `item_raw` is a valid out-pointer.
         let hr = unsafe { (vtbl.get_result)(dialog.0, &mut item_raw) };
         if hr < 0 || item_raw.is_null() {
-            return Some(Err(format!("无法读取选中的文件夹：{hr:#x}")));
+            return Some(Err(tr_format!(
+                "无法读取选中的文件夹：{hr:#x}",
+                "Could not read the selected folder: {hr:#x}"
+            )));
         }
         let item = ShellItemGuard(item_raw);
         // SAFETY: `get_result` succeeded with a non-null `IShellItem` pointer whose vtable matches `IShellItemVtbl`.
@@ -337,13 +358,21 @@ mod modern_folder_dialog {
         // SAFETY: `item.0` is a live `IShellItem` and `wide_path` receives a `CoTaskMem`-allocated UTF-16 string on success.
         let hr = unsafe { (item_vtbl.get_display_name)(item.0, SIGDN_FILESYSPATH, &mut wide_path) };
         if hr < 0 || wide_path.is_null() {
-            return Some(Err("选中的项目不是本地文件夹".into()));
+            return Some(Err(tr!(
+                "选中的项目不是本地文件夹",
+                "Select a local folder."
+            )
+            .into()));
         }
         let _path_guard = CoTaskMemGuard(wide_path);
         // SAFETY: `wide_path` is a non-null, `CoTaskMem`-aligned, NUL-terminated UTF-16 string kept alive by `_path_guard`.
         match unsafe { wide_nul_to_string(wide_path) } {
             Some(path) if !path.is_empty() => Some(Ok(Some(path))),
-            _ => Some(Err("选中的项目不是本地文件夹".into())),
+            _ => Some(Err(tr!(
+                "选中的项目不是本地文件夹",
+                "Select a local folder."
+            )
+            .into())),
         }
     }
 }
@@ -363,7 +392,9 @@ fn folder_legacy(owner: Option<i64>, changed_mode: bool) -> Result<Option<String
         }
     }
     let mut display = vec![0u16; 32_768];
-    let title: Vec<u16> = "选择下载保存位置\0".encode_utf16().collect();
+    let title: Vec<u16> = tr!("选择下载保存位置\0", "Choose a download folder\0")
+        .encode_utf16()
+        .collect();
     let info = BROWSEINFOW {
         hwndOwner: owner.map_or(std::ptr::null_mut(), |handle| handle as _),
         pidlRoot: std::ptr::null_mut(),
@@ -393,7 +424,7 @@ fn folder_legacy(owner: Option<i64>, changed_mode: bool) -> Result<Option<String
         )
     };
     if ok == 0 {
-        return Err("选中的项目不是本地文件夹".into());
+        return Err(tr!("选中的项目不是本地文件夹", "Select a local folder.").into());
     }
     let length = display
         .iter()
@@ -415,8 +446,12 @@ pub fn folder(owner: Option<i64>, initial: &str) -> Result<Option<String>, Strin
             (COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) as u32,
         )
     };
-    let mode = com_apartment_disposition(initialized)
-        .map_err(|hr| format!("无法初始化文件夹选择器：{hr:#x}"))?;
+    let mode = com_apartment_disposition(initialized).map_err(|hr| {
+        tr_format!(
+            "无法初始化文件夹选择器：{hr:#x}",
+            "Could not initialize the folder picker: {hr:#x}"
+        )
+    })?;
     struct Apartment;
     impl Drop for Apartment {
         fn drop(&mut self) {
@@ -454,14 +489,22 @@ fn reactivate_owner_chain(dialog: Option<i64>) {
 
 #[cfg(not(windows))]
 pub fn folder(_owner: Option<i64>, _initial: &str) -> Result<Option<String>, String> {
-    Err("文件夹选择器需要 Windows".into())
+    Err(tr!(
+        "文件夹选择器需要 Windows",
+        "The folder picker requires Windows."
+    )
+    .into())
 }
 
 pub fn open(target: &str) -> Result<(), String> {
     #[cfg(windows)]
     {
         if !safe_open_target(target) {
-            return Err("只能打开网页链接或现有文件夹".into());
+            return Err(tr!(
+                "只能打开网页链接或现有文件夹",
+                "Only web links and existing folders can be opened."
+            )
+            .into());
         }
         let target: Vec<u16> = target.encode_utf16().chain(Some(0)).collect();
         let operation: Vec<u16> = "open\0".encode_utf16().collect();
@@ -478,7 +521,11 @@ pub fn open(target: &str) -> Result<(), String> {
             )
         };
         if result as isize <= 32 {
-            Err(format!("无法打开目标：{}", result as isize))
+            Err(tr_format!(
+                "无法打开目标：{}",
+                "Could not open the destination: {}",
+                result as isize
+            ))
         } else {
             Ok(())
         }
@@ -486,7 +533,11 @@ pub fn open(target: &str) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = target;
-        Err("系统打开操作需要 Windows".into())
+        Err(tr!(
+            "系统打开操作需要 Windows",
+            "Opening items with the system requires Windows."
+        )
+        .into())
     }
 }
 
@@ -517,13 +568,13 @@ fn safe_open_target(target: &str) -> bool {
 
 pub fn write_clipboard_text(text: &str) -> Result<(), String> {
     if text.is_empty() {
-        return Err("没有可复制的文本".into());
+        return Err(tr!("没有可复制的文本", "No text to copy").into());
     }
     if text.contains('\0') {
-        return Err("文本包含无效字符".into());
+        return Err(tr!("文本包含无效字符", "The text contains invalid characters.").into());
     }
     if text.len() > 2 * 1024 * 1024 {
-        return Err("复制内容过长".into());
+        return Err(tr!("复制内容过长", "Too much text to copy").into());
     }
     #[cfg(windows)]
     {
@@ -607,20 +658,20 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
             active
         };
         if owner.is_null() {
-            return Err("无法创建剪贴板窗口".into());
+            return Err(tr!("无法创建剪贴板窗口", "Could not create a clipboard window.").into());
         }
 
         // SAFETY: `bytes` is non-zero (`wide` has at least the NUL unit) and bounded (`<= 4 MiB + 2`).
         let handle = unsafe { GlobalAlloc(GMEM_MOVEABLE, bytes) };
         if handle.is_null() {
-            return Err("无法分配剪贴板内存".into());
+            return Err(tr!("无法分配剪贴板内存", "Could not allocate clipboard memory.").into());
         }
         let mut mem_guard = GlobalMemGuard(handle);
 
         // SAFETY: `handle` is a newly allocated moveable global block not yet handed to the OS.
         let pointer = unsafe { GlobalLock(handle) } as *mut u16;
         if pointer.is_null() {
-            return Err("无法锁定剪贴板内存".into());
+            return Err(tr!("无法锁定剪贴板内存", "Could not lock clipboard memory.").into());
         }
         // SAFETY: `GlobalAlloc` reserved `wide.len() * size_of::<u16>()` bytes, `GlobalLock` returns
         // memory aligned at least to 8 bytes (valid for `u16`), and `wide` does not overlap `pointer`.
@@ -631,7 +682,11 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
 
         // SAFETY: `owner` is a non-null window handle owned by the calling thread.
         if unsafe { OpenClipboard(owner) } == 0 {
-            return Err("剪贴板正被其他程序使用，请稍后重试".into());
+            return Err(tr!(
+                "剪贴板正被其他程序使用，请稍后重试",
+                "The clipboard is in use. Try again shortly."
+            )
+            .into());
         }
         let _clipboard_guard = ClipboardGuard;
 
@@ -656,13 +711,21 @@ pub fn write_clipboard_text(text: &str) -> Result<(), String> {
             }
             Ok(())
         } else {
-            Err("无法复制文本到剪贴板".into())
+            Err(tr!(
+                "无法复制文本到剪贴板",
+                "Could not copy text to the clipboard."
+            )
+            .into())
         }
     }
     #[cfg(not(windows))]
     {
         let _ = text;
-        Err("当前系统不支持写入剪贴板".into())
+        Err(tr!(
+            "当前系统不支持写入剪贴板",
+            "This system cannot write to the clipboard."
+        )
+        .into())
     }
 }
 
@@ -670,9 +733,12 @@ pub fn write_export(path: &std::path::Path, data: &str) -> std::io::Result<()> {
     use std::io::Write;
     // Publish from the same directory so a short write or sync failure leaves
     // the user's previous export intact. create_new never overwrites a sibling.
-    let name = path
-        .file_name()
-        .ok_or_else(|| std::io::Error::other("导出路径缺少文件名"))?;
+    let name = path.file_name().ok_or_else(|| {
+        std::io::Error::other(tr!(
+            "导出路径缺少文件名",
+            "The export path needs a file name."
+        ))
+    })?;
     let mut temporary = name.to_os_string();
     temporary.push(format!(".{}.pending", std::process::id()));
     let temporary = path.with_file_name(temporary);

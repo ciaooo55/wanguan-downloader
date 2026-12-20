@@ -229,31 +229,6 @@ pub(crate) fn proxy_url_allowed(url: &str) -> bool {
     })
 }
 
-fn validate_helper_executable(path: &str, names: &[&str]) -> Result<(), String> {
-    let path = path.trim();
-    if path.is_empty() {
-        return Ok(());
-    }
-    reject_path_escape(path)?;
-    if path
-        .chars()
-        .any(|ch| ch.is_control() || matches!(ch, '&' | '|' | ';' | '<' | '>'))
-    {
-        return Err("外部工具路径无效".into());
-    }
-    let name = Path::new(path)
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("");
-    if !names
-        .iter()
-        .any(|allowed| name.eq_ignore_ascii_case(allowed))
-    {
-        return Err("外部工具路径必须指向 ffmpeg 可执行文件".into());
-    }
-    Ok(())
-}
-
 pub fn build_job(
     task_id: &str,
     spec: &TaskSpec,
@@ -407,19 +382,6 @@ pub struct CoreCoordinator {
     worker_wait_started: Arc<Mutex<Option<mpsc::Sender<()>>>>,
 }
 
-fn sync_configured_ffmpeg(store: &crate::CoreStore) {
-    let path = store
-        .setting_string("ffmpeg_path", "")
-        .ok()
-        .map(|value| value.trim().to_string())
-        .filter(|value| {
-            !value.is_empty()
-                && validate_helper_executable(value, &["ffmpeg", "ffmpeg.exe"]).is_ok()
-        })
-        .map(PathBuf::from);
-    crate::media::set_configured_ffmpeg(path);
-}
-
 fn lock_core(
     shared: &Mutex<PersistentCore>,
 ) -> Result<std::sync::MutexGuard<'_, PersistentCore>, String> {
@@ -429,7 +391,6 @@ fn lock_core(
             let mut core = error.into_inner();
             core.recover_runtime()
                 .map_err(|error| format!("restore poisoned Core: {error}"))?;
-            sync_configured_ffmpeg(core.store());
             shared.clear_poison();
             crate::record_runtime_log(
                 "core_state_recovered",
@@ -442,7 +403,6 @@ fn lock_core(
 
 impl CoreCoordinator {
     pub fn new(core: PersistentCore) -> Self {
-        sync_configured_ffmpeg(core.store());
         let settings_version = core.store().settings_version();
         Self {
             core: Arc::new(Mutex::new(core)),
@@ -913,9 +873,15 @@ impl CoreCoordinator {
             self.store_credential(&site_ref, &blob, "site_rule")?;
         }
         self.set_setting("site_rules", serde_json::json!(encoded))?;
-        self.lock()?.emit(CoreEvent::Toast {
+        let mut core = self.lock()?;
+        let english = core.uses_english();
+        core.emit(CoreEvent::Toast {
             level: wanguan_protocol::ToastLevel::Success,
-            message: format!("已保存 {host} 的站点规则"),
+            message: if english {
+                format!("Site rule saved for {host}")
+            } else {
+                format!("已保存 {host} 的站点规则")
+            },
         })
     }
 
@@ -1043,22 +1009,18 @@ impl CoreCoordinator {
                 },
             };
         }
+        if let CoreCommand::ClearCompletedTasks { task_ids } = command {
+            return self.clear_completed_tasks(task_ids);
+        }
         if let CoreCommand::ClearCompleted = command {
-            let ids: Vec<_> = self
+            let ids = self
                 .lock()?
                 .tasks()
                 .into_iter()
                 .filter(|task| matches!(task.status.as_str(), "completed" | "done"))
                 .map(|task| task.task_id)
                 .collect();
-            let mut events = Vec::new();
-            let result = ids.iter().try_for_each(|id| {
-                self.remove_task(id, TaskRemoval::CompletedOnly)
-                    .map(|removed| events.extend(removed))
-            });
-            // 批量删除只扫描一次凭据，即使中途失败也回收已删任务的凭据。
-            self.collect_orphan_credentials();
-            return result.map(|()| events);
+            return self.clear_completed_tasks(ids);
         }
         if let CoreCommand::SaveSiteProfile { task_id } = command {
             return self.save_site_profile(&task_id);
@@ -1253,12 +1215,41 @@ impl CoreCoordinator {
             self.require_legal()?;
             // 显式另存副本保护原文件。全局允许重复只控制判重，仍遵循同名文件策略。
             spec.preserve_existing_output |= spec.allow_duplicate;
+            let selected = std::mem::take(&mut spec.presenter_selected_dir);
             let explicit = ExplicitTaskSpecOverrides::from_raw(&spec);
             let (spec, explicit_proxy) =
-                self.apply_defaults_to_spec_with_explicit_proxy(spec, false)?;
-            return self.create_prepared_task_with_explicit(spec, &explicit, &explicit_proxy);
+                self.apply_defaults_to_spec_with_explicit_proxy(spec, selected)?;
+            return self.create_prepared_task_with_explicit(
+                spec,
+                &explicit,
+                &explicit_proxy,
+                selected,
+            );
         }
         self.dispatch_inner(command)
+    }
+
+    fn clear_completed_tasks(&self, ids: Vec<String>) -> Result<Vec<EventEnvelope>, String> {
+        let mut events = Vec::new();
+        let mut failures = 0;
+        let mut first_error = None;
+        for id in ids {
+            // 逐项复查任务状态。文件占用只影响对应的记录。
+            match self.remove_task(&id, TaskRemoval::CompletedOnly) {
+                Ok(removed) => events.extend(removed),
+                Err(error) => {
+                    failures += 1;
+                    first_error.get_or_insert(error);
+                }
+            }
+        }
+        if !events.is_empty() {
+            self.collect_orphan_credentials();
+        }
+        if let Some(error) = first_error {
+            return Err(format!("有 {failures} 条已完成记录未清除：{error}"));
+        }
+        Ok(events)
     }
 
     fn collect_orphan_credentials(&self) {

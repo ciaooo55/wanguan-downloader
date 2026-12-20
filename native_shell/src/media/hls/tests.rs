@@ -108,7 +108,7 @@ use std::time::{Duration, Instant};
 #[cfg(windows)]
 #[test]
 fn media_checkpoints_replace_in_deep_unicode_directories() {
-    let root = std::env::temp_dir().join(format!("hls-long-media-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-hls-long-media-{}", std::process::id()));
     let mut directory = root.clone();
     for _ in 0..6 {
         directory.push(format!("deep-{}", "测".repeat(35)));
@@ -180,7 +180,7 @@ fn playlist_requires_header_before_segment_or_document_content() {
 
 #[test]
 fn init_map_failure_never_becomes_a_reusable_cache_entry() {
-    let root = std::env::temp_dir().join(format!("hls-init-cache-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-hls-init-cache-{}", std::process::id()));
     let segments = root.join("segments");
     fs::create_dir_all(&segments).unwrap();
     let control = root.join("control");
@@ -297,7 +297,8 @@ fn segment_streams_before_eof_and_preserves_old_file_when_stopped() {
         for action in ["pause", "cancel"] {
             let listener = TcpListener::bind("127.0.0.1:0").unwrap();
             let address = listener.local_addr().unwrap();
-            let root = std::env::temp_dir().join(format!("hls-stream-stop-{}", address.port()));
+            let root =
+                std::env::temp_dir().join(format!("wanguan-hls-stream-stop-{}", address.port()));
             fs::create_dir_all(&root).unwrap();
             let output = root.join("segment.ts");
             let staged = root.join(".segment.ts.part");
@@ -405,7 +406,7 @@ fn hls_segment_transfer_benchmark() {
     use std::net::TcpListener;
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
-    let root = std::env::temp_dir().join(format!("hls-segment-bench-{}", address.port()));
+    let root = std::env::temp_dir().join(format!("wanguan-hls-segment-bench-{}", address.port()));
     fs::create_dir_all(&root).unwrap();
     let control = root.join("control");
     fs::write(&control, "run").unwrap();
@@ -485,7 +486,7 @@ fn segment_retries_only_recoverable_requests() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let address = listener.local_addr().unwrap();
     let root = std::env::temp_dir().join(format!(
-        "hls-segment-retry-{}-{}",
+        "wanguan-hls-segment-retry-{}-{}",
         std::process::id(),
         address.port()
     ));
@@ -649,7 +650,7 @@ fn segment_retries_only_recoverable_requests() {
 #[test]
 fn optional_ts_remux_falls_back_to_the_concatenated_stream() {
     let root = std::env::temp_dir().join(format!(
-        "hls-remux-fallback-{}-{}",
+        "wanguan-hls-remux-fallback-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -691,7 +692,7 @@ fn optional_ts_remux_falls_back_to_the_concatenated_stream() {
 #[test]
 fn separate_vod_audio_opens_preview_before_track_completion_and_resumes_both_tracks() {
     let root = std::env::temp_dir().join(format!(
-        "hls-interleaved-{}-{}",
+        "wanguan-hls-interleaved-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -770,7 +771,7 @@ fn separate_vod_audio_opens_preview_before_track_completion_and_resumes_both_tra
 #[test]
 fn buffered_preview_waits_for_contiguous_segments_and_external_audio() {
     let root = std::env::temp_dir().join(format!(
-        "hls-preview-prefix-{}-{}",
+        "wanguan-hls-preview-prefix-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -833,7 +834,7 @@ fn selected_external_audio_failure_fails_vod_and_live_hls_downloads() {
         files.insert("/video.ts".into(), b"VIDEO".to_vec());
         let origin = super::super::harness::serve_files(files);
         let dir = std::env::temp_dir().join(format!(
-            "hls-selected-audio-failure-{}-{}-{live}",
+            "wanguan-hls-selected-audio-failure-{}-{}-{live}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -871,8 +872,10 @@ fn dropping_live_audio_interrupts_its_request_without_canceling_the_parent() {
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let port = listener.local_addr().unwrap().port();
-    let root =
-        std::env::temp_dir().join(format!("hls-live-audio-stop-{}-{port}", std::process::id()));
+    let root = std::env::temp_dir().join(format!(
+        "wanguan-hls-live-audio-stop-{}-{port}",
+        std::process::id()
+    ));
     fs::create_dir_all(&root).unwrap();
     let parent_control = root.join("control");
     fs::write(&parent_control, "run").unwrap();
@@ -938,7 +941,7 @@ fn dropping_live_audio_interrupts_its_request_without_canceling_the_parent() {
 #[test]
 fn live_audio_recorder_finish_reports_thread_panic() {
     let dir = std::env::temp_dir().join(format!(
-        "hls-live-audio-panic-{}-{}",
+        "wanguan-hls-live-audio-panic-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -965,7 +968,7 @@ fn live_audio_recorder_finish_reports_thread_panic() {
 fn download_rejects_master_playlists_in_media_positions() {
     for (case, expected_requests) in [("self", 2), ("nested", 2), ("audio", 4), ("reload", 2)] {
         let root = std::env::temp_dir().join(format!(
-            "hls-master-position-{case}-{}-{}",
+            "wanguan-hls-master-position-{case}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1024,7 +1027,7 @@ fn download_rejects_master_playlists_in_media_positions() {
 #[test]
 fn live_audio_master_cannot_start_another_audio_recorder() {
     let root = std::env::temp_dir().join(format!(
-        "hls-audio-recursion-{}-{}",
+        "wanguan-hls-audio-recursion-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1264,7 +1267,7 @@ fn sample_aes_is_rejected() {
 
 #[test]
 fn vod_ts_rejects_bad_segments_and_preserves_unrelated_checkpoints() {
-    let dir = std::env::temp_dir().join(format!("hls-vod-ts-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-vod-ts-{}", std::process::id()));
     fs::create_dir_all(&dir).unwrap();
     let control = dir.join("control");
     fs::write(&control, "run").unwrap();
@@ -1342,7 +1345,7 @@ fn vod_playlist_concatenates_ts_segments() {
             let _ = stream.write_all(body);
         }
     });
-    let dir = std::env::temp_dir().join(format!("hls-vod-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-vod-{}", std::process::id()));
     let control = dir.join("control");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&control, "run").unwrap();
@@ -1419,7 +1422,7 @@ fn authenticated_vod_pause_resume_reuses_completed_segments() {
             let authorized = request.lines().any(|line| {
                 line.split_once(':').is_some_and(|(name, value)| {
                     name.eq_ignore_ascii_case("authorization")
-                        && value.trim() == "Bearer hls-v7-test"
+                        && value.trim() == "Bearer wanguan-test"
                 })
             });
             if let Ok(mut log) = server_requests.lock() {
@@ -1456,7 +1459,7 @@ fn authenticated_vod_pause_resume_reuses_completed_segments() {
     });
 
     let dir = std::env::temp_dir().join(format!(
-        "hls-auth-vod-resume-{}-{}",
+        "wanguan-hls-auth-vod-resume-{}-{}",
         std::process::id(),
         port
     ));
@@ -1469,7 +1472,7 @@ fn authenticated_vod_pause_resume_reuses_completed_segments() {
     assert_eq!(status, 401, "the fixture must reject missing credentials");
 
     let mut headers = HashMap::new();
-    headers.insert("Authorization".into(), "Bearer hls-v7-test".into());
+    headers.insert("Authorization".into(), "Bearer wanguan-test".into());
     let first_headers = headers.clone();
     let first_dir = dir.clone();
     let first_control = control.clone();
@@ -1598,7 +1601,7 @@ fn authenticated_master_auto_detects_live_and_restores_atomic_timeline() {
             let authorized = request.lines().any(|line| {
                 line.split_once(':').is_some_and(|(name, value)| {
                     name.eq_ignore_ascii_case("authorization")
-                        && value.trim() == "Bearer hls-v7-test"
+                        && value.trim() == "Bearer wanguan-test"
                 })
             });
             if let Ok(mut log) = server_requests.lock() {
@@ -1648,7 +1651,7 @@ fn authenticated_master_auto_detects_live_and_restores_atomic_timeline() {
     });
 
     let dir = std::env::temp_dir().join(format!(
-        "hls-auth-live-resume-{}-{}",
+        "wanguan-hls-auth-live-resume-{}-{}",
         std::process::id(),
         port
     ));
@@ -1661,7 +1664,7 @@ fn authenticated_master_auto_detects_live_and_restores_atomic_timeline() {
     assert_eq!(status, 401, "the fixture must reject missing credentials");
 
     let mut headers = HashMap::new();
-    headers.insert("Authorization".into(), "Bearer hls-v7-test".into());
+    headers.insert("Authorization".into(), "Bearer wanguan-test".into());
     let first_headers = headers.clone();
     let first_dir = dir.clone();
     let first_control = control.clone();
@@ -1760,7 +1763,7 @@ fn authenticated_master_auto_detects_live_and_restores_atomic_timeline() {
 #[test]
 fn segment_group_commit_vouches_only_for_synced_batches() {
     let root = std::env::temp_dir().join(format!(
-        "hls-group-commit-{}-{}",
+        "wanguan-hls-group-commit-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1798,7 +1801,7 @@ fn segment_group_commit_vouches_only_for_synced_batches() {
 #[test]
 fn redownloaded_slot_loses_its_old_checkpoint_record() {
     let root = std::env::temp_dir().join(format!(
-        "hls-forget-slot-{}-{}",
+        "wanguan-hls-forget-slot-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1817,7 +1820,7 @@ fn redownloaded_slot_loses_its_old_checkpoint_record() {
 
 #[test]
 fn vod_identity_skips_matching_and_rejects_mismatch() {
-    let dir = std::env::temp_dir().join(format!("hls-vod-id-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-vod-id-{}", std::process::id()));
     let seg_dir = dir.join("segments");
     std::fs::create_dir_all(&seg_dir).unwrap();
     std::fs::write(seg_dir.join("000000.ts"), b"AAA").unwrap();
@@ -1940,7 +1943,7 @@ fn vod_resume_never_reuses_a_segment_with_no_checkpoint_record() {
     // and slot numbers are reused across playlists.  Reusing such a file
     // silent-splices stale or truncated bytes into the output, so the
     // checkpoint must fail closed.
-    let dir = std::env::temp_dir().join(format!("hls-vod-norecord-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-vod-norecord-{}", std::process::id()));
     let seg_dir = dir.join("segments");
     std::fs::create_dir_all(&seg_dir).unwrap();
     std::fs::write(seg_dir.join("000000.ts"), b"AAA").unwrap();
@@ -2002,7 +2005,7 @@ fn cue_out_span_is_marked_and_filtered() {
 
 #[test]
 fn live_subtitles_merge_sidecar_cues() {
-    let dir = std::env::temp_dir().join(format!("hls-live-sub-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-live-sub-{}", std::process::id()));
     let cache = dir.join("live-subtitles").join("en");
     std::fs::create_dir_all(&cache).unwrap();
     std::fs::write(
@@ -2060,7 +2063,7 @@ fn live_subtitle_webvtt_url_is_captured_once() {
             let _ = stream.write_all(body);
         }
     });
-    let dir = std::env::temp_dir().join(format!("hls-live-vtt-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-live-vtt-{}", std::process::id()));
     let control = dir.join("control");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(&control, "run").unwrap();
@@ -2166,7 +2169,7 @@ fn segment_identity_includes_sequence_part_range_and_stable_url() {
 
 #[test]
 fn live_state_v2_is_atomic_and_invalid_state_is_discarded() {
-    let dir = std::env::temp_dir().join(format!("hls-live-state-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-hls-live-state-{}", std::process::id()));
     let seg_dir = dir.join("segments");
     std::fs::create_dir_all(&seg_dir).unwrap();
     let segment_path = seg_dir.join("000000.ts");
@@ -2336,7 +2339,8 @@ fn live_subtitle_key_disambiguates_same_language_tracks_and_capture_skips_gap_wi
         }
     });
     let base = format!("http://{addr}");
-    let root = std::env::temp_dir().join(format!("hls-live-sub-gap-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("wanguan-hls-live-sub-gap-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let control = root.join("control");
@@ -2502,7 +2506,7 @@ fn ll_hls_blocking_reload_uses_unfiltered_ad_tail_and_propagates_controls() {
     );
 
     let root = std::env::temp_dir().join(format!(
-        "hls-reload-control-{}-{}",
+        "wanguan-hls-reload-control-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2581,7 +2585,7 @@ fn ll_hls_blocking_reload_uses_unfiltered_ad_tail_and_propagates_controls() {
 #[test]
 fn live_hls_finish_publishes_recorded_segments_and_handles_empty_or_silent_audio() {
     let root = std::env::temp_dir().join(format!(
-        "hls-live-finish-{}-{}",
+        "wanguan-hls-live-finish-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2661,7 +2665,7 @@ fn live_hls_finish_publishes_recorded_segments_and_handles_empty_or_silent_audio
 #[test]
 fn vod_cancel_overrides_paused_worker_error() {
     let root = std::env::temp_dir().join(format!(
-        "hls-vod-cancel-prio-{}-{}",
+        "wanguan-hls-vod-cancel-prio-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2754,7 +2758,7 @@ fn aes_key_caches_by_uri_retries_transient_only_and_skips_completed_vod_segments
     });
 
     let root = std::env::temp_dir().join(format!(
-        "hls-key-cache-resume-{}-{}",
+        "wanguan-hls-key-cache-resume-{}-{}",
         std::process::id(),
         addr.port()
     ));
@@ -2831,7 +2835,7 @@ fn aes_key_caches_by_uri_retries_transient_only_and_skips_completed_vod_segments
 #[test]
 fn hls_key_and_segment_retry_backoff_propagate_finish_control() {
     let root = std::env::temp_dir().join(format!(
-        "hls-finish-backoff-{}-{}",
+        "wanguan-hls-finish-backoff-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2924,7 +2928,7 @@ fn hls_key_and_segment_retry_backoff_propagate_finish_control() {
 #[test]
 fn stopped_live_hls_writes_endlist_to_final_playlist_while_keeping_pause_open() {
     let root = std::env::temp_dir().join(format!(
-        "hls-g3-1-endlist-{}-{}",
+        "wanguan-hls-g3-1-endlist-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3059,7 +3063,7 @@ fn live_audio_recorder_finish_aborts_blocking_ll_hls_reload_and_honors_parent_co
     });
 
     let root = std::env::temp_dir().join(format!(
-        "hls-g3-2-audio-finish-{}-{}",
+        "wanguan-hls-g3-2-audio-finish-{}-{}",
         std::process::id(),
         addr.port()
     ));
@@ -3188,7 +3192,7 @@ fn ll_hls_ad_policy_and_timeline_insert_preserve_discontinuity_across_parts() {
 
     // 2. LiveTimeline::insert preserves existing.discontinuity when full segment replaces parts.
     let root = std::env::temp_dir().join(format!(
-        "hls-g3-3-discont-{}-{}",
+        "wanguan-hls-g3-3-discont-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3245,7 +3249,7 @@ fn ll_hls_ad_policy_and_timeline_insert_preserve_discontinuity_across_parts() {
 #[test]
 fn live_hls_sequence_reset_appends_monotonically_without_overwriting_and_persists_epoch() {
     let root = std::env::temp_dir().join(format!(
-        "hls-g3-4-seq-reset-{}-{}",
+        "wanguan-hls-g3-4-seq-reset-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3330,7 +3334,7 @@ fn live_hls_sequence_reset_appends_monotonically_without_overwriting_and_persist
 #[test]
 fn live_audio_recorder_finish_waits_beyond_200ms_for_canceled_worker_join() {
     let root = std::env::temp_dir().join(format!(
-        "hls-live-audio-join-{}-{}",
+        "wanguan-hls-live-audio-join-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3474,7 +3478,7 @@ fn live_hls_reload_retries_transient_resets_and_aborts_fast_on_fatal_errors_or_c
     use std::net::TcpListener;
 
     let root = std::env::temp_dir().join(format!(
-        "hls-reload-retry-{}-{}",
+        "wanguan-hls-reload-retry-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -3771,7 +3775,7 @@ fn variant_without_declared_audio_or_subtitles_group_preserves_embedded_audio_an
                 .to_vec()
         };
         let root = std::env::temp_dir().join(format!(
-            "hls-cr-p1-1-{}-{}",
+            "wanguan-hls-cr-p1-1-{}-{}",
             if is_live { "live" } else { "vod" },
             std::process::id()
         ));
@@ -4016,7 +4020,8 @@ fn hls_vod_and_live_subtitles_apply_ext_x_map_headers_switches_and_33bit_wraparo
         }
     });
 
-    let root = std::env::temp_dir().join(format!("hls-sub-map-wrap-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("wanguan-hls-sub-map-wrap-{}", std::process::id()));
     let _ = fs::remove_dir_all(&root);
     fs::create_dir_all(&root).unwrap();
     let control = root.join("control");
@@ -4127,7 +4132,7 @@ fn live_subtitle_clock_survives_a_sliding_window_and_session_reload() {
             Some(response.as_bytes().to_vec())
         }));
         let root = std::env::temp_dir().join(format!(
-            "hls-live-sub-clock-{}-{}",
+            "wanguan-hls-live-sub-clock-{}-{}",
             std::process::id(),
             origin.base.rsplit(':').next().unwrap()
         ));
@@ -4198,7 +4203,7 @@ fn live_subtitle_old_gaps_do_not_rearm_consumed_discontinuities() {
         Some(response.as_bytes().to_vec())
     }));
     let root = std::env::temp_dir().join(format!(
-        "hls-live-sub-old-gap-{}-{}",
+        "wanguan-hls-live-sub-old-gap-{}-{}",
         std::process::id(),
         origin.base.rsplit(':').next().unwrap()
     ));
@@ -4315,7 +4320,7 @@ fn live_subtitle_preserves_pending_discontinuity_when_first_segment_after_bounda
     });
 
     let root = std::env::temp_dir().join(format!(
-        "hls-sub-discont-retry-{}-{}",
+        "wanguan-hls-sub-discont-retry-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -4486,7 +4491,7 @@ fn program_date_time_is_carried_forward_by_segment_durations() {
 #[test]
 fn live_sub_session_load_saved_restores_persisted_tracks_without_master_playlist() {
     let root = std::env::temp_dir().join(format!(
-        "hls-live-subs-load-saved-{}-{}",
+        "wanguan-hls-live-subs-load-saved-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -4529,7 +4534,7 @@ fn live_sub_session_load_saved_restores_persisted_tracks_without_master_playlist
 #[test]
 fn finish_before_playlist_on_resumed_live_hls_preserves_saved_subtitles_and_audio_playlist() {
     let root = std::env::temp_dir().join(format!(
-        "hls-live-finish-before-playlist-saved-{}-{}",
+        "wanguan-hls-live-finish-before-playlist-saved-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)

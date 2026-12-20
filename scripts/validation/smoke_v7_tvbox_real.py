@@ -165,7 +165,7 @@ def main() -> int:
         raise FileNotFoundError("engine or media fixture is missing")
 
     started = time.perf_counter()
-    root = Path(tempfile.mkdtemp(prefix="hls-v7-tvbox-real-", dir=test_tmp()))
+    root = Path(tempfile.mkdtemp(prefix="wanguan-tvbox-real-", dir=test_tmp()))
     engine_path = root / "WanguanEngine.exe"
     shutil.copy2(args.engine, engine_path)
     core_port = free_port()

@@ -44,7 +44,7 @@ def run(args):
         result["checks"].append({"name": name, **details})
         print(json.dumps(result["checks"][-1]), flush=True)
 
-    with tempfile.TemporaryDirectory(prefix="hls-task-import-", dir=test_tmp()) as temporary:
+    with tempfile.TemporaryDirectory(prefix="wanguan-task-import-", dir=test_tmp()) as temporary:
         root = Path(temporary)
 
         @contextlib.contextmanager

@@ -2,6 +2,7 @@
 mod windows_identity;
 
 fn main() {
+    println!("cargo:rerun-if-changed=lang");
     // The Windows build-script main thread has a small default stack. Slint's
     // compiler traverses the shared icon and layout trees recursively.
     std::thread::Builder::new()
@@ -9,7 +10,9 @@ fn main() {
         .spawn(|| {
             slint_build::compile_with_config(
                 "ui/hot.slint",
-                slint_build::CompilerConfiguration::new().with_style("cupertino".into()),
+                slint_build::CompilerConfiguration::new()
+                    .with_style("cupertino".into())
+                    .with_bundled_translations("lang"),
             )
             .expect("compile v7 hot presenter UI");
         })

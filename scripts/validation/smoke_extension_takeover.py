@@ -597,7 +597,7 @@ def run(
         raise RuntimeError(f"Chromium 扩展未构建：{extension}")
     temp_root = Path(__file__).resolve().parents[2] / ".tool-cache" / "test-tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
-    with tempfile.TemporaryDirectory(prefix="hls-takeover-smoke-", dir=temp_root) as temporary:
+    with tempfile.TemporaryDirectory(prefix="wanguan-takeover-smoke-", dir=temp_root) as temporary:
         root = Path(temporary)
         host, host_log = _build_fake_host(root, go)
         manifest = root / "native-host.json"

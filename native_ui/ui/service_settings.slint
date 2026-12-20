@@ -3,7 +3,7 @@ import { DialogHeader, DialogFooter } from "dialog_components.slint";
 
 export component ServiceSettingsWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: root.mode == "subtitle" ? "字幕翻译设置" : "站点凭据";
+    title: root.mode == "subtitle" ? @tr("ui" => "字幕翻译设置") : @tr("ui" => "站点凭据");
     default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
     background: Tokens.dialog;
     preferred-width: 650px; preferred-height: 620px; min-width: 440px; min-height: 360px;
@@ -32,10 +32,10 @@ export component ServiceSettingsWindow inherits Window {
     in-out property <bool> clear-credential;
     in-out property <bool> default-cookie;
     callback action(string);
-    // 语言下拉显示中文名称，内部仍按语言代码保存（与 Core、浏览器插件一致）。
+    // 语言名称随界面语言变化，实际保存语言代码（与 Core、浏览器插件一致）。
     private property <[string]> language-codes: ["auto", "zh", "en", "ja", "ko", "fr", "de", "es", "ru", "pt", "it", "ar", "id", "vi", "th"];
-    private property <[string]> language-names: ["自动检测", "中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语", "葡萄牙语", "意大利语", "阿拉伯语", "印尼语", "越南语", "泰语"];
-    private property <[string]> target-names: ["中文", "英语", "日语", "韩语", "法语", "德语", "西班牙语", "俄语", "葡萄牙语", "意大利语", "阿拉伯语", "印尼语", "越南语", "泰语"];
+    private property <[string]> language-names: [@tr("ui" => "自动检测"), @tr("ui" => "中文"), @tr("ui" => "英语"), @tr("ui" => "日语"), @tr("ui" => "韩语"), @tr("ui" => "法语"), @tr("ui" => "德语"), @tr("ui" => "西班牙语"), @tr("ui" => "俄语"), @tr("ui" => "葡萄牙语"), @tr("ui" => "意大利语"), @tr("ui" => "阿拉伯语"), @tr("ui" => "印尼语"), @tr("ui" => "越南语"), @tr("ui" => "泰语")];
+    private property <[string]> target-names: [@tr("ui" => "中文"), @tr("ui" => "英语"), @tr("ui" => "日语"), @tr("ui" => "韩语"), @tr("ui" => "法语"), @tr("ui" => "德语"), @tr("ui" => "西班牙语"), @tr("ui" => "俄语"), @tr("ui" => "葡萄牙语"), @tr("ui" => "意大利语"), @tr("ui" => "阿拉伯语"), @tr("ui" => "印尼语"), @tr("ui" => "越南语"), @tr("ui" => "泰语")];
     pure function language-index(code: string) -> int {
         return code == "zh" ? 1 : code == "en" ? 2 : code == "ja" ? 3 : code == "ko" ? 4 : code == "fr" ? 5 : code == "de" ? 6 : code == "es" ? 7 : code == "ru" ? 8 : code == "pt" ? 9 : code == "it" ? 10 : code == "ar" ? 11 : code == "id" ? 12 : code == "vi" ? 13 : code == "th" ? 14 : 0;
     }
@@ -65,9 +65,9 @@ export component ServiceSettingsWindow inherits Window {
                 }
                 if root.mode == "subtitle": VerticalLayout {
                     spacing: 14px; alignment: start;
-                    VerticalLayout { spacing: 6px; FieldLabel { label: "服务提供方"; } HotComboBox {
+                    VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "服务提供方"); } HotComboBox {
                         // 显示产品名称，内部仍保存服务标识；Rust 重新读取配置时同步选中项。
-                        height: Tokens.control-height; model: ["阿里云百炼", "QwenCloud"]; enabled: root.loaded && !root.busy;
+                        height: Tokens.control-height; model: [@tr("ui" => "阿里云百炼"), "QwenCloud"]; enabled: root.loaded && !root.busy;
                         property <string> bound: root.provider;
                         current-index: root.provider == "qwencloud" ? 1 : 0;
                         changed bound => { self.current-index = root.provider == "qwencloud" ? 1 : 0; }
@@ -75,9 +75,9 @@ export component ServiceSettingsWindow inherits Window {
                     } }
                     if root.provider == "dashscope": HorizontalLayout {
                         spacing: 12px;
-                        VerticalLayout { spacing: 6px; FieldLabel { label: "百炼业务空间 ID"; } LineEdit { height: Tokens.control-height; text <=> root.workspace; enabled: root.loaded && !root.busy; accessible-label: "百炼业务空间 ID"; } }
-                        VerticalLayout { spacing: 6px; FieldLabel { label: "服务区域"; } HotComboBox {
-                            height: Tokens.control-height; model: ["华北 2（北京）", "新加坡"]; enabled: root.loaded && !root.busy;
+                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "百炼业务空间 ID"); } LineEdit { height: Tokens.control-height; text <=> root.workspace; enabled: root.loaded && !root.busy; accessible-label: @tr("ui" => "百炼业务空间 ID"); } }
+                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "服务区域"); } HotComboBox {
+                            height: Tokens.control-height; model: [@tr("ui" => "华北 2（北京）"), @tr("ui" => "新加坡")]; enabled: root.loaded && !root.busy;
                             property <string> bound: root.region;
                             current-index: root.region == "ap-southeast-1" ? 1 : 0;
                             changed bound => { self.current-index = root.region == "ap-southeast-1" ? 1 : 0; }
@@ -86,15 +86,15 @@ export component ServiceSettingsWindow inherits Window {
                     }
                     VerticalLayout {
                         spacing: 6px;
-                        FieldLabel { label: "API Key（留空保留已存密钥）"; }
+                        FieldLabel { label: @tr("ui" => "API Key（留空保留已存密钥）"); }
                         LineEdit { height: Tokens.control-height; text <=> root.api-key; input-type: password; enabled: root.loaded && !root.busy; accessible-label: "API Key"; }
-                        HotCheckBox { text: "清除已存 API Key"; checked <=> root.clear-key; enabled: root.loaded && !root.busy; }
+                        HotCheckBox { text: @tr("ui" => "清除已存 API Key"); checked <=> root.clear-key; enabled: root.loaded && !root.busy; }
                     }
                     Rectangle { height: 9px; Rectangle { y: 4px; height: 1px; background: Tokens.line; } }
-                    HotCheckBox { enabled: root.loaded && !root.busy; text: "启用在线字幕翻译"; checked <=> root.translation-enabled; }
+                    HotCheckBox { enabled: root.loaded && !root.busy; text: @tr("ui" => "启用在线字幕翻译"); checked <=> root.translation-enabled; }
                     HorizontalLayout {
                         spacing: 12px;
-                        VerticalLayout { spacing: 6px; FieldLabel { label: "源语言"; } HotComboBox {
+                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "源语言"); } HotComboBox {
                             enabled: root.loaded && !root.busy;
                             height: Tokens.control-height; model: root.language-names; min-width: 104px;
                             property <string> bound: root.source;
@@ -102,7 +102,7 @@ export component ServiceSettingsWindow inherits Window {
                             changed bound => { self.current-index = root.language-index(root.source); }
                             selected(value) => { root.source = root.language-codes[self.current-index]; }
                         } }
-                        VerticalLayout { spacing: 6px; FieldLabel { label: "目标语言"; } HotComboBox {
+                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "目标语言"); } HotComboBox {
                             enabled: root.loaded && !root.busy;
                             // 目标语言不含“自动检测”：列表从语言表第 2 项开始。
                             height: Tokens.control-height; model: root.target-names; min-width: 104px;
@@ -111,35 +111,35 @@ export component ServiceSettingsWindow inherits Window {
                             changed bound => { self.current-index = max(0, root.language-index(root.target) - 1); }
                             selected(value) => { root.target = root.language-codes[self.current-index + 1]; }
                         } }
-                        VerticalLayout { spacing: 6px; FieldLabel { label: "字幕偏移（秒）"; } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.offset; min-width: 88px; placeholder-text: "-30 至 30"; accessible-label: "字幕偏移（秒，-30 至 30）"; } }
+                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "字幕偏移（秒）"); } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.offset; min-width: 88px; placeholder-text: @tr("ui" => "-30 至 30"); accessible-label: @tr("ui" => "字幕偏移（秒，-30 至 30）"); } }
                     }
                     VerticalLayout {
                         spacing: 2px;
-                        HotCheckBox { enabled: root.loaded && !root.busy; text: "同时显示原文"; checked <=> root.show-source; }
-                        HotCheckBox { enabled: root.loaded && !root.busy; text: "预取可独立读取的音轨"; checked <=> root.prefetch; }
+                        HotCheckBox { enabled: root.loaded && !root.busy; text: @tr("ui" => "同时显示原文"); checked <=> root.show-source; }
+                        HotCheckBox { enabled: root.loaded && !root.busy; text: @tr("ui" => "预取可独立读取的音轨"); checked <=> root.prefetch; }
                     }
                 }
                 if root.mode == "credentials": VerticalLayout {
                     spacing: 14px; alignment: start;
-                    HotCheckBox { enabled: root.loaded && !root.busy; text: "设置手动默认 Cookie"; checked <=> root.default-cookie; }
-                    if !root.default-cookie: VerticalLayout { spacing: 6px; FieldLabel { label: "站点域名（例如 media.example.com）"; } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.host; accessible-label: "站点域名"; } }
-                    if !root.default-cookie: VerticalLayout { spacing: 6px; FieldLabel { label: "Authorization（留空不设置此头）"; } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.authorization; input-type: password; accessible-label: "Authorization"; } }
-                    if !root.default-cookie: VerticalLayout { spacing: 6px; FieldLabel { label: "其他身份请求头（JSON 对象，留空不设置）"; } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.identity-headers; input-type: password; placeholder-text: "{\"X-Playback-Token\":\"…\"}"; accessible-label: "其他身份请求头"; } }
+                    HotCheckBox { enabled: root.loaded && !root.busy; text: @tr("ui" => "设置手动默认 Cookie"); checked <=> root.default-cookie; }
+                    if !root.default-cookie: VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "站点域名（例如 media.example.com）"); } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.host; accessible-label: @tr("ui" => "站点域名"); } }
+                    if !root.default-cookie: VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "Authorization（留空不设置此头）"); } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.authorization; input-type: password; accessible-label: "Authorization"; } }
+                    if !root.default-cookie: VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "其他身份请求头（JSON 对象，留空不设置）"); } LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.identity-headers; input-type: password; placeholder-text: "{\"X-Playback-Token\":\"…\"}"; accessible-label: @tr("ui" => "其他身份请求头"); } }
                     VerticalLayout {
                         spacing: 6px;
                         FieldLabel { label: "Cookie"; }
                         LineEdit { enabled: root.loaded && !root.busy; height: Tokens.control-height; text <=> root.cookie; input-type: password; accessible-label: "Cookie"; }
-                        HotCheckBox { enabled: root.loaded && !root.busy; text: "清除该站点或默认 Cookie 凭据"; checked <=> root.clear-credential; }
+                        HotCheckBox { enabled: root.loaded && !root.busy; text: @tr("ui" => "清除该站点或默认 Cookie 凭据"); checked <=> root.clear-credential; }
                     }
-                    Text { text: "请先在网络设置中保存该域名的站点规则。默认 Cookie 只用于已允许的站点。\n浏览器实际请求身份优先；已存凭据不会在界面、导出或配置中回显。"; color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; }
+                    Text { text: @tr("ui" => "请先在「网页下载规则」中保存该站点。默认 Cookie 只用于已允许的站点。\n浏览器实际请求身份优先；已存凭据不会在界面、导出或配置中回显。"); color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; }
                 }
             }
         }
         DialogFooter {
             status: root.status; tone: root.status-tone;
-            if root.mode == "subtitle": AppButton { label: "重新读取"; icon: "refresh"; enabled: !root.busy; clicked => { root.action("reload"); } }
-            AppButton { label: "关闭"; clicked => { root.action("close"); } }
-            AppButton { label: root.busy ? "保存中…" : "保存"; icon: "save"; primary: true; enabled: root.loaded && !root.busy; clicked => { root.action("save"); } }
+            if root.mode == "subtitle": AppButton { label: @tr("ui" => "重新读取"); icon: "refresh"; enabled: !root.busy; clicked => { root.action("reload"); } }
+            AppButton { label: @tr("ui" => "关闭"); clicked => { root.action("close"); } }
+            AppButton { label: root.busy ? @tr("ui" => "保存中…") : @tr("ui" => "保存"); icon: "save"; primary: true; enabled: root.loaded && !root.busy; clicked => { root.action("save"); } }
         }
     }
     }

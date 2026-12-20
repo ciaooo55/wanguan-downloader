@@ -151,7 +151,7 @@ def main() -> int:
         raise FileNotFoundError(args.engine)
     if args.storage_only:
         stage_root = args.stage_root or test_tmp()
-        with tempfile.TemporaryDirectory(prefix='hls-v7-storage-', dir=stage_root) as temporary:
+        with tempfile.TemporaryDirectory(prefix='wanguan-storage-', dir=stage_root) as temporary:
             output = Path(temporary)/'fixture.bin'
             started = time.perf_counter()
             with output.open('wb', buffering=0) as stream:
@@ -172,7 +172,7 @@ def main() -> int:
 
     temp_root = args.stage_root.resolve() if args.stage_root else Path(__file__).resolve().parents[2] / ".tool-cache" / "test-tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="hls-v7-transfer-performance-", dir=temp_root))
+    root = Path(tempfile.mkdtemp(prefix="wanguan-transfer-performance-", dir=temp_root))
     engine_path = root / "WanguanEngine.exe"
     shutil.copy2(args.engine, engine_path)
     state = FixtureState()

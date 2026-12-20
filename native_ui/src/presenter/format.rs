@@ -70,7 +70,7 @@ pub(crate) fn resource_kind_label(kind: ResourceKind) -> &'static str {
     match kind {
         ResourceKind::Hls => "HLS",
         ResourceKind::Dash => "DASH",
-        ResourceKind::Live => "直播",
+        ResourceKind::Live => tr!("直播", "Live"),
         ResourceKind::Ftp => "FTP",
         ResourceKind::Sftp => "SFTP",
         ResourceKind::File => "HTTP",
@@ -104,12 +104,14 @@ pub(crate) fn concise_variant_hint(variant_id: &str) -> Option<String> {
 }
 
 pub(crate) fn format_resource_meta(offer: &ResourceOffer, filename: &str) -> String {
-    let extension =
-        file_extension(filename).map_or_else(|| "未知后缀".into(), |ext| format!(".{ext}"));
+    let extension = file_extension(filename).map_or_else(
+        || tr!("未知后缀", "Unknown type").into(),
+        |ext| format!(".{ext}"),
+    );
     let size = if offer.size > 0 {
         format_bytes(offer.size)
     } else {
-        "大小未知".into()
+        tr!("大小未知", "Size unknown").into()
     };
     let mut parts = vec![
         resource_kind_label(offer.resource_kind).to_string(),
@@ -124,7 +126,7 @@ pub(crate) fn format_resource_meta(offer: &ResourceOffer, filename: &str) -> Str
     }
     if offer.preferred_height == 0 && offer.preferred_bandwidth == 0 {
         if let Some(hint) = concise_variant_hint(&offer.preferred_variant_id) {
-            parts.push(format!("轨道 {hint}"));
+            parts.push(tr_format!("轨道 {hint}", "Track {hint}"));
         }
     }
     parts.join(" · ")
@@ -132,25 +134,31 @@ pub(crate) fn format_resource_meta(offer: &ResourceOffer, filename: &str) -> Str
 
 pub(crate) fn format_request_details(offer: &ResourceOffer) -> String {
     let method = offer.request_method.trim().to_ascii_uppercase();
-    let mut parts = vec![format!(
+    let mut parts = vec![tr_format!(
         "请求方式：{}",
+        "Method: {}",
         if method.is_empty() { "GET" } else { &method }
     )];
     let mime = offer.mime_type.trim();
     if !mime.is_empty() {
-        parts.push(format!("内容类型：{mime}"));
+        parts.push(tr_format!("内容类型：{mime}", "Content type: {mime}"));
     }
     if offer.preferred_height > 0 {
-        parts.push(format!("清晰度：{}p", offer.preferred_height));
+        parts.push(tr_format!(
+            "清晰度：{}p",
+            "Resolution: {}p",
+            offer.preferred_height
+        ));
     }
     if offer.preferred_bandwidth > 0 {
-        parts.push(format!(
+        parts.push(tr_format!(
             "码率：{}",
+            "Bitrate: {}",
             format_bitrate(offer.preferred_bandwidth)
         ));
     }
     if let Some(hint) = concise_variant_hint(&offer.preferred_variant_id) {
-        parts.push(format!("轨道：{hint}"));
+        parts.push(tr_format!("轨道：{hint}", "Track: {hint}"));
     }
     parts.join(" · ")
 }
@@ -178,6 +186,24 @@ pub(crate) fn task_display_name(task: &TaskSnapshot) -> &str {
 
 pub(crate) fn task_status_label(status: &str) -> &str {
     match wanguan_client::TaskStatus::parse(status) {
+        Some(kind) if crate::language::is_english() => {
+            use wanguan_client::TaskStatus::*;
+            match kind {
+                Queued => "Queued",
+                Parsing => "Parsing",
+                Downloading => "Downloading",
+                Recording => "Recording",
+                Merging => "Merging",
+                Remuxing => "Remuxing",
+                Processing => "Processing",
+                Finalizing => "Finalizing",
+                Checking => "Verifying",
+                Paused => "Paused",
+                Completed => "Completed",
+                Failed => "Failed",
+                Canceled => "Canceled",
+            }
+        }
         Some(kind) => kind.label(),
         None => status,
     }
@@ -259,13 +285,16 @@ pub(crate) fn build_segment_blocks(task: &TaskSnapshot) -> Vec<SegmentBlock> {
 
 pub(crate) fn format_connection_summary(task: &TaskSnapshot) -> String {
     if task.total_ranges > 0 {
-        return format!(
+        return tr_format!(
             "{} 个活动连接 · 已完成 {}/{} 分段",
-            task.active_workers, task.completed_ranges, task.total_ranges
+            "Connections: {} · Segments: {}/{}",
+            task.active_workers,
+            task.completed_ranges,
+            task.total_ranges
         );
     }
     if task.active_workers > 0 {
-        return format!("{} 个活动连接", task.active_workers);
+        return tr_format!("{} 个活动连接", "Connections: {}", task.active_workers);
     }
     task.connection_hint.trim().to_owned()
 }
@@ -280,10 +309,10 @@ pub(crate) fn build_connection_rows(task: &TaskSnapshot) -> Vec<ConnectionRow> {
             written: format_bytes(part.done).into(),
             state: part.state.as_str().into(),
             label: match part.state.as_str() {
-                "done" => "已完成",
-                "active" => "传输中",
-                "queued" => "待分配",
-                "retrying" => "重试中",
+                "done" => tr!("已完成", "Done"),
+                "active" => tr!("传输中", "Active"),
+                "queued" => tr!("待分配", "Queued"),
+                "retrying" => tr!("重试中", "Retrying"),
                 other => other,
             }
             .into(),
@@ -329,7 +358,7 @@ pub(crate) fn format_transfer(task: &TaskSnapshot, speed_bytes_per_sec: u64) -> 
         format_bytes(task.downloaded_bytes),
         task.total_bytes
             .map(format_bytes)
-            .unwrap_or_else(|| "未知".into()),
+            .unwrap_or_else(|| tr!("未知", "Unknown").into()),
         format_speed(speed_bytes_per_sec)
     )
 }
@@ -394,19 +423,32 @@ impl PowerAction {
 }
 
 /// `(code, label)` pairs for the settings window's choice field.
-pub(crate) const POWER_ACTION_CHOICES: [(&str, &str); 4] = [
-    (PowerAction::ALL[0].code(), PowerAction::ALL[0].label()),
-    (PowerAction::ALL[1].code(), PowerAction::ALL[1].label()),
-    (PowerAction::ALL[2].code(), PowerAction::ALL[2].label()),
-    (PowerAction::ALL[3].code(), PowerAction::ALL[3].label()),
-];
+pub(crate) fn power_action_choices() -> &'static [(&'static str, &'static str)] {
+    const ENGLISH: [(&str, &str); 4] = [
+        (PowerAction::None.code(), "Do nothing"),
+        (PowerAction::Shutdown.code(), "Shut down"),
+        (PowerAction::Sleep.code(), "Sleep"),
+        (PowerAction::Hibernate.code(), "Hibernate"),
+    ];
+    const CHINESE: [(&str, &str); 4] = [
+        (PowerAction::ALL[0].code(), PowerAction::ALL[0].label()),
+        (PowerAction::ALL[1].code(), PowerAction::ALL[1].label()),
+        (PowerAction::ALL[2].code(), PowerAction::ALL[2].label()),
+        (PowerAction::ALL[3].code(), PowerAction::ALL[3].label()),
+    ];
+    if crate::language::is_english() {
+        &ENGLISH
+    } else {
+        &CHINESE
+    }
+}
 
 /// Label for a pending power action announced by Core.
 pub(crate) fn power_label(action: &str) -> &'static str {
-    match PowerAction::parse(action) {
-        Some(action) if action != PowerAction::None => action.label(),
-        _ => "系统操作",
-    }
+    power_action_choices()
+        .iter()
+        .find(|(code, _)| *code != "none" && *code == action.trim())
+        .map_or(tr!("系统操作", "System action"), |(_, label)| *label)
 }
 
 /// Approximate display width: CJK / full-width characters count 2, everything else 1.

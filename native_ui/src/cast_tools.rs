@@ -294,7 +294,16 @@ impl CastTools {
             self.devices
                 .borrow()
                 .iter()
-                .map(|d| format!("{} · {}", d.label, d.service_type).into())
+                .map(|d| {
+                    if d.service_type == "tvbox" && crate::language::is_english() {
+                        if let Some(address) = d.label.strip_prefix("局域网设备 · ") {
+                            return format!("LAN device · {address}").into();
+                        }
+                        return format!("TVBox · {}", d.control_url.trim_start_matches("http://"))
+                            .into();
+                    }
+                    d.label.clone().into()
+                })
                 .collect::<Vec<_>>(),
         )));
         window.set_selected_device(st.selected_device);
@@ -338,7 +347,13 @@ impl CastTools {
     fn send(&self, request: CorePipeRequest, kind: Pending) -> bool {
         let id = request.request_id().unwrap_or(0);
         if self.jobs.try_send(request).is_err() {
-            self.set_notice("error", "操作队列已满，请稍后重试");
+            self.set_notice(
+                "error",
+                tr!(
+                    "操作队列已满，请稍后重试",
+                    "Too many requests. Try again shortly."
+                ),
+            );
             return false;
         }
         self.pending.borrow_mut().insert(id, kind);
@@ -405,16 +420,11 @@ impl CastTools {
             st.page = "source".into();
             st.notice.clear();
         });
-        if !was_discovering || mode_changed {
-            self.clear_devices();
-        }
         self.show_window();
-        if was_discovering {
-            if mode_changed || task.is_some() {
-                self.rescan_after_discover.set(true);
-            }
-        } else if task.is_some() {
+        if !was_discovering {
             self.scan();
+        } else if mode_changed {
+            self.rescan_after_discover.set(true);
         }
     }
 
@@ -454,7 +464,11 @@ impl CastTools {
         match action {
             "close" if !busy => {
                 if self.current_push.borrow().is_some() {
-                    self.resolve("canceled", "已取消设备选择", "");
+                    self.resolve(
+                        "canceled",
+                        tr!("已取消设备选择", "Device selection canceled"),
+                        "",
+                    );
                 } else {
                     if let Some(window) = self.window.borrow().as_ref() {
                         let _ = window.hide();
@@ -462,7 +476,11 @@ impl CastTools {
                     self.next_push();
                 }
             }
-            "cancel_push" if !busy => self.resolve("canceled", "已取消设备选择", ""),
+            "cancel_push" if !busy => self.resolve(
+                "canceled",
+                tr!("已取消设备选择", "Device selection canceled"),
+                "",
+            ),
             "scan" => self.scan(),
             // 切换接收设备类型后直接搜索，TVBox 这类已配置好的接收端不用再手动点一次。
             "mode" => self.scan(),
@@ -494,12 +512,10 @@ impl CastTools {
         let device = if publish {
             String::new()
         } else {
-            let Some(device) = self
-                .devices
-                .borrow()
-                .get(st_snapshot.selected_device.max(0) as usize)
-                .cloned()
-            else {
+            let Ok(index) = usize::try_from(st_snapshot.selected_device) else {
+                return;
+            };
+            let Some(device) = self.devices.borrow().get(index).cloned() else {
                 return;
             };
             device.id
@@ -526,7 +542,13 @@ impl CastTools {
                 (String::new(), st_snapshot.url.trim().to_owned())
             };
             if path.is_empty() && url.is_empty() {
-                self.set_notice("warning", "请选择媒体文件或输入媒体链接");
+                self.set_notice(
+                    "warning",
+                    tr!(
+                        "请选择媒体文件或输入媒体链接",
+                        "Choose a media file or enter a media URL."
+                    ),
+                );
                 return;
             }
             CoreCommand::ShareMedia {
@@ -542,9 +564,12 @@ impl CastTools {
                 st.busy = true;
                 st.notice_tone = "info".into();
                 st.notice = if publish {
-                    "正在发布局域网播放地址…"
+                    tr!(
+                        "正在发布局域网播放地址…",
+                        "Publishing a local playback URL…"
+                    )
                 } else {
-                    "正在连接接收端…"
+                    tr!("正在连接接收端…", "Connecting to receiver…")
                 }
                 .into();
             });
@@ -731,8 +756,13 @@ impl CastTools {
                 let generation_changed =
                     self.session.replace(*session_generation) != *session_generation;
                 self.update_state(|st| {
+                    let device = match device.as_str() {
+                        "局域网" => tr!("局域网", "Local network"),
+                        "局域网播放地址" => tr!("局域网播放地址", "LAN playback URL"),
+                        other => other,
+                    };
                     if generation_changed {
-                        st.session_label = device.clone();
+                        st.session_label = device.to_owned();
                         st.session_url.clear();
                     }
                     st.active = *active;
@@ -743,12 +773,27 @@ impl CastTools {
                         st.session_label = format!("{title} · {device}");
                     }
                     st.session_status = match status.as_str() {
-                        "STOPPED" if !st.active => "投屏已停止",
-                        "PUBLISHED" => "播放地址已发布",
-                        "PLAYING" => "正在播放",
-                        "PAUSED" | "PAUSED_PLAYBACK" => "已暂停",
-                        "BUFFERING" | "TRANSITIONING" => "缓冲中",
-                        "STOPPED" | "IDLE" => "已停止",
+                        "正在投屏" => tr!("正在投屏", "Casting"),
+                        "已暂停投屏" => tr!("已暂停投屏", "Casting paused"),
+                        "继续投屏" => tr!("继续投屏", "Casting resumed"),
+                        "已后退 10 秒" => tr!("已后退 10 秒", "Rewound 10 seconds"),
+                        "已快进 10 秒" => tr!("已快进 10 秒", "Skipped ahead 10 seconds"),
+                        "已调整播放位置" | "已跳转" => {
+                            tr!("已调整播放位置", "Playback position updated")
+                        }
+                        "已推送到 TVBox" => tr!("已推送到 TVBox", "Sent to TVBox"),
+                        "已发出局域网投屏通知" => {
+                            tr!("已发出局域网投屏通知", "Cast announcement sent")
+                        }
+                        "已在局域网发布播放地址" | "已发布局域网播放地址" => {
+                            tr!("已发布局域网播放地址", "LAN playback URL published")
+                        }
+                        "STOPPED" if !st.active => tr!("投屏已停止", "Casting stopped"),
+                        "PUBLISHED" => tr!("播放地址已发布", "Playback URL published"),
+                        "PLAYING" => tr!("正在播放", "Playing"),
+                        "PAUSED" | "PAUSED_PLAYBACK" => tr!("已暂停", "Paused"),
+                        "BUFFERING" | "TRANSITIONING" => tr!("缓冲中", "Buffering"),
+                        "STOPPED" | "IDLE" => tr!("已停止", "Stopped"),
                         other => other,
                     }
                     .into();
@@ -824,7 +869,7 @@ impl CastTools {
             let message = if matches!(response, CorePipeResponse::Error { code, .. } if code == "cast_connection")
                 && matches!(kind, Pending::Connect { .. })
             {
-                format!("未能确认投送结果：{error}。请先核对当前会话和接收端，勿重复投送。")
+                tr_format!("未能确认投送结果：{error}。请先核对当前会话和接收端，勿重复投送。", "Could not confirm playback: {error}. Check the current session and device before trying again.")
             } else {
                 error
             };
@@ -898,9 +943,12 @@ impl CastTools {
             }
             Pending::Connect { push, device } => {
                 let message = if device.is_empty() {
-                    "已发布局域网播放地址，请在接收端打开"
+                    tr!(
+                        "已发布局域网播放地址，请在接收端打开",
+                        "Local playback URL published. Open it on the receiver."
+                    )
                 } else {
-                    "已提交到接收端"
+                    tr!("已提交到接收端", "Sent to receiver")
                 };
                 self.update_state(|st| {
                     st.busy = false;
@@ -960,7 +1008,7 @@ impl CastTools {
                             });
                         }
                     } else {
-                        self.finish_push(&id, "missing", Some("未找到这次浏览器推送的保存记录，请核对接收端状态后关闭窗口；不会自动重复投送。"));
+                        self.finish_push(&id, "missing", Some(tr!("未找到这次浏览器推送的保存记录，请核对接收端状态后关闭窗口；不会自动重复投送。", "The browser request could not be found. Check the receiver before closing this window. The request will not be sent again automatically.")));
                     }
                 }
             }
@@ -1119,6 +1167,10 @@ mod tests {
                 events: vec![],
             });
         };
+        assert!(matches!(rx.try_recv().unwrap(), CorePipeRequest::Command {
+            command: CoreCommand::DiscoverCastDevices { mode }, ..
+        } if mode == "cast"));
+        reply();
         cast.offer(MediaPushRequest {
             id: "browser".into(),
             push_kind: "cast".into(),

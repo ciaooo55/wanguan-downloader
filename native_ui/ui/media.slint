@@ -10,7 +10,7 @@ export struct MediaView {
 export component MediaSeek inherits FocusScope {
     in property <float> value;
     in property <float> maximum;
-    in property <string> label: "播放进度";
+    in property <string> label: @tr("ui" => "播放进度");
     in property <float> step: 5;
     // true：播放器暗色舞台配色；false：普通窗口（投屏）用主题 Tokens。
     in property <bool> cinema: true;
@@ -169,16 +169,16 @@ export component MediaSurface inherits Rectangle {
                         rise: 4px;
                     HorizontalLayout {
                         spacing: 6px;
-                        MediaButton { label: root.state.paused ? "播放 · 空格" : "暂停 · 空格"; icon: root.state.paused ? "play" : "pause"; primary: true; clicked => { root.action(root.state.paused ? "resume" : "pause"); } }
-                        MediaButton { label: "后退 10 秒 · ←"; icon: "back"; clicked => { root.action("seek_back"); } }
-                        MediaButton { label: "前进 10 秒 · →"; icon: "forward"; clicked => { root.action("seek_fwd"); } }
-                        Text { text: root.state.buffering ? root.state.time + " · 缓冲中…" : root.state.time; color: Tokens.cinema-muted; font-size: Tokens.text-caption; min-width: 0px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
-                        MediaButton { label: root.state.muted ? "取消静音 · M" : "静音 · M"; icon: root.state.muted ? "muted" : "volume"; clicked => { root.action("mute"); } }
-                        MediaSeek { label: "音量"; step: 5; maximum: 100; value: root.state.volume; width: 72px; horizontal-stretch: 0; seek(value) => { root.volume(value); } }
+                        MediaButton { label: root.state.paused ? @tr("ui" => "播放 · 空格") : @tr("ui" => "暂停 · 空格"); icon: root.state.paused ? "play" : "pause"; primary: true; clicked => { root.action(root.state.paused ? "resume" : "pause"); } }
+                        MediaButton { label: @tr("ui" => "后退 10 秒 · ←"); icon: "back"; clicked => { root.action("seek_back"); } }
+                        MediaButton { label: @tr("ui" => "前进 10 秒 · →"); icon: "forward"; clicked => { root.action("seek_fwd"); } }
+                        Text { text: root.state.buffering ? root.state.time + @tr("ui" => " · 缓冲中…") : root.state.time; color: Tokens.cinema-muted; font-size: Tokens.text-caption; min-width: 0px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
+                        MediaButton { label: root.state.muted ? @tr("ui" => "取消静音 · M") : @tr("ui" => "静音 · M"); icon: root.state.muted ? "muted" : "volume"; clicked => { root.action("mute"); } }
+                        MediaSeek { label: @tr("ui" => "音量"); step: 5; maximum: 100; value: root.state.volume; width: 72px; horizontal-stretch: 0; seek(value) => { root.volume(value); } }
                         // 倍速与音轨/字幕各一个入口：倍速按钮直接显示当前倍速，齿轮只管音轨和字幕。
-                        MediaButton { label: "播放速度"; text: "" + root.state.speed + "×"; clicked => { keys.focus(); root.track-kind = "speed"; root.track-options = true; } }
-                        MediaButton { label: "音轨与字幕"; icon: "settings"; clicked => { keys.focus(); root.track-kind = root.track-kind == "speed" ? "audio" : root.track-kind; root.track-options = true; } }
-                        MediaButton { label: root.fullscreen ? "退出全屏 · F / Esc" : "全屏 · F"; icon: root.fullscreen ? "restore" : "fullscreen"; clicked => { root.action("fullscreen"); } }
+                        MediaButton { label: @tr("ui" => "播放速度"); text: "" + root.state.speed + "×"; clicked => { keys.focus(); root.track-kind = "speed"; root.track-options = true; } }
+                        MediaButton { label: @tr("ui" => "音轨与字幕"); icon: "settings"; clicked => { keys.focus(); root.track-kind = root.track-kind == "speed" ? "audio" : root.track-kind; root.track-options = true; } }
+                        MediaButton { label: root.fullscreen ? @tr("ui" => "退出全屏 · F / Esc") : @tr("ui" => "全屏 · F"); icon: root.fullscreen ? "restore" : "fullscreen"; clicked => { root.action("fullscreen"); } }
                     }
                     }
                     if root.track-options: FadePanel {
@@ -188,17 +188,17 @@ export component MediaSurface inherits Rectangle {
                         spacing: 6px;
                         HorizontalLayout {
                             spacing: 8px;
-                            if root.track-kind != "speed": MediaButton { label: "选择音轨"; text: "音轨"; active: root.track-kind == "audio"; clicked => { root.track-kind = "audio"; } }
-                            if root.track-kind != "speed": MediaButton { label: "选择字幕"; text: "字幕"; active: root.track-kind == "subtitle"; clicked => { root.track-kind = "subtitle"; } }
-                            if root.track-kind == "speed": Text { text: "播放速度"; color: Tokens.cinema-ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
+                            if root.track-kind != "speed": MediaButton { label: @tr("ui" => "选择音轨"); text: @tr("ui" => "音轨"); active: root.track-kind == "audio"; clicked => { root.track-kind = "audio"; } }
+                            if root.track-kind != "speed": MediaButton { label: @tr("ui" => "选择字幕"); text: @tr("ui" => "字幕"); active: root.track-kind == "subtitle"; clicked => { root.track-kind = "subtitle"; } }
+                            if root.track-kind == "speed": Text { text: @tr("ui" => "播放速度"); color: Tokens.cinema-ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
                             Rectangle { horizontal-stretch: 1; }
                             if root.track-kind != "speed": MediaButton {
-                                label: root.state.translating ? "停止字幕翻译" : root.translation-failed ? "重试字幕翻译" : "开启字幕翻译";
-                                text: root.translation-failed ? "重试翻译" : "";
+                                label: root.state.translating ? @tr("ui" => "停止字幕翻译") : root.translation-failed ? @tr("ui" => "重试字幕翻译") : @tr("ui" => "开启字幕翻译");
+                                text: root.translation-failed ? @tr("ui" => "重试翻译") : "";
                                 icon: "subtitle"; active: root.state.translating;
                                 clicked => { root.action("translate"); }
                             }
-                            MediaButton { label: "返回播放控制"; icon: "close"; clicked => { root.track-options = false; keys.focus(); } }
+                            MediaButton { label: @tr("ui" => "返回播放控制"); icon: "close"; clicked => { root.track-options = false; keys.focus(); } }
                         }
                         Rectangle {
                             min-height: 50px; vertical-stretch: 1; background: Tokens.cinema-subbar; border-radius: Tokens.control-radius;
@@ -219,7 +219,7 @@ export component MediaSurface inherits Rectangle {
                                             else { root.action("speed:" + (index == 0 ? "0.25" : index == 1 ? "0.5" : index == 2 ? "0.75" : index == 3 ? "1" : index == 4 ? "1.25" : index == 5 ? "1.5" : index == 6 ? "2" : "4")); }
                                         }
                                     }
-                                    if root.track-kind == "audio" && root.state.audio.length == 0: Text { text: "当前媒体没有可用音轨"; color: Tokens.cinema-muted; font-size: Tokens.text-caption; }
+                                    if root.track-kind == "audio" && root.state.audio.length == 0: Text { text: @tr("ui" => "当前媒体没有可用音轨"); color: Tokens.cinema-muted; font-size: Tokens.text-caption; }
                                 }
                             }
                         }
@@ -239,7 +239,7 @@ export component MediaSurface inherits Rectangle {
 
 export component MediaPreviewWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: "播放预览"; no-frame: true; always-on-top: true;
+    title: @tr("ui" => "播放预览"); no-frame: true; always-on-top: true;
     width: 240px; height: 160px;
     background: Tokens.cinema-bar;
     default-font-family: Tokens.type-face;
@@ -258,7 +258,7 @@ export component MediaPreviewWindow inherits Window {
 // 标题栏用系统原生的（窗口标题就是文件名），关闭即停止播放；画面内不再重复一条标题栏和关闭按钮。
 export component PlayerWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: root.state.title != "" ? root.state.title : "Wanguan Downloader 播放器";
+    title: root.state.title != "" ? root.state.title : @tr("ui" => "Wanguan Downloader 播放器");
     background: Tokens.cinema-bar;
     default-font-family: Tokens.type-face;
     default-font-size: Tokens.text-caption;

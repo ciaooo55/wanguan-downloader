@@ -83,7 +83,7 @@ fn browser_connection_expires_and_is_not_restored_from_persisted_sequence() {
     let mut runtime = super::CoreRuntime::new();
     assert!(!runtime.browser_connected());
     runtime.handle(crate::CoreCommand::BrowserHello {
-        version: "7.0.3".into(),
+        version: "1.0.3".into(),
         browser: "Firefox".into(),
     });
     assert!(runtime.browser_connected());
@@ -103,7 +103,7 @@ fn browser_connection_expires_and_is_not_restored_from_persisted_sequence() {
     runtime.emit(disconnect);
     assert!(runtime.expired_browser_status().is_none());
     runtime.handle(CoreCommand::BrowserHello {
-        version: "11.0.5".into(),
+        version: "1.0.3".into(),
         browser: "Edge".into(),
     });
     assert!(runtime.browser_connected());
@@ -351,7 +351,8 @@ fn task_lifecycle_is_shared_with_ui() {
 
 #[test]
 fn progress_uses_work_directory_and_keeps_worker_count_separate_from_painted_parts() {
-    let root = std::env::temp_dir().join(format!("hls-v7-runtime-progress-{}", std::process::id()));
+    let root =
+        std::env::temp_dir().join(format!("wanguan-runtime-progress-{}", std::process::id()));
     let spec = TaskSpec {
         download_dir: root.join("downloads").to_string_lossy().into_owned(),
         work_dir: root.join("staging").to_string_lossy().into_owned(),

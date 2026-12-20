@@ -998,51 +998,9 @@ fn wait_for_product_shutdown(args: &HelperArgs) -> Result<(), String> {
 
 #[cfg(windows)]
 fn process_running_in_install_root(pid: u32, install_root: &Path) -> bool {
-    use std::os::windows::ffi::OsStringExt;
-    use windows_sys::Win32::Foundation::{CloseHandle, WAIT_TIMEOUT};
-    use windows_sys::Win32::System::Threading::{
-        OpenProcess, QueryFullProcessImageNameW, WaitForSingleObject,
-        PROCESS_QUERY_LIMITED_INFORMATION,
-    };
-    const SYNCHRONIZE_ACCESS: u32 = 0x0010_0000;
-    if pid == 0 || pid == std::process::id() || install_root.as_os_str().is_empty() {
-        return false;
-    }
-    // SAFETY: `OpenProcess` opens a fresh process kernel handle with non-inheritable query/sync
-    // access (`0`), or returns null if `pid` does not exist or is inaccessible.
-    let handle = unsafe {
-        OpenProcess(
-            SYNCHRONIZE_ACCESS | PROCESS_QUERY_LIMITED_INFORMATION,
-            0,
-            pid,
-        )
-    };
-    if handle.is_null() {
-        return false;
-    }
-    // SAFETY: `handle` is non-null and open with `SYNCHRONIZE` access; timeout `0` polls exit
-    // state without blocking.
-    let running = unsafe { WaitForSingleObject(handle, 0) == WAIT_TIMEOUT };
-    let belongs = if running {
-        let mut image = vec![0u16; 32768];
-        let mut length = image.len() as u32;
-        // SAFETY: `handle` has `PROCESS_QUERY_LIMITED_INFORMATION`, `image` has `length` (`32768`)
-        // writable `u16` elements, and on success `length` holds the character count `< 32768`.
-        let got_name =
-            unsafe { QueryFullProcessImageNameW(handle, 0, image.as_mut_ptr(), &mut length) };
-        if got_name != 0 {
-            let written = (length as usize).min(image.len());
-            let path = PathBuf::from(OsString::from_wide(&image[..written]));
-            path_is_under_install_root(&path, install_root)
-        } else {
-            false
-        }
-    } else {
-        false
-    };
-    // SAFETY: `handle` is uniquely owned by this function and closed once before returning.
-    unsafe { CloseHandle(handle) };
-    belongs
+    !install_root.as_os_str().is_empty()
+        && crate::core_spawn::running_process_image(pid)
+            .is_some_and(|path| path_is_under_install_root(&path, install_root))
 }
 
 pub fn path_is_under_install_root(exe_path: &Path, install_root: &Path) -> bool {

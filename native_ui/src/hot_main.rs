@@ -4,6 +4,9 @@
 )]
 #![cfg_attr(not(test), warn(clippy::undocumented_unsafe_blocks))]
 
+#[macro_use]
+mod language;
+
 #[allow(clippy::unwrap_used)]
 mod slint_generated {
     slint::include_modules!();
@@ -50,14 +53,6 @@ use wanguan_client::{
     is_already_running_error, os_reduce_motion, spawn_core, CoreCommand, CoreEvent, CoreIpcClient,
     CorePipeRequest, CorePipeResponse, EventEnvelope, ResourceKind, ResourceOffer, TaskSnapshot,
 };
-
-// User-visible titles; native window operations use the actual component HWND.
-mod window_titles {
-    pub const CONFIRM: &str = "确认下载";
-    pub const COMPLETE: &str = "下载完成";
-}
-
-use window_titles::{COMPLETE, CONFIRM};
 
 const PROGRESS_HUD_WIDTH: f32 = 380.0;
 const PROGRESS_HUD_COMPACT_HEIGHT: f32 = 140.0;
@@ -137,9 +132,16 @@ fn report_startup_error(error: &str) {
     unsafe {
         use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, MB_ICONERROR, MB_OK};
         let title: Vec<u16> = "Wanguan Downloader\0".encode_utf16().collect();
-        let mut message = format!("无法打开 Wanguan Downloader。\n\n{error}");
+        let mut message = tr_format!(
+            "无法打开 Wanguan Downloader。\n\n{error}",
+            "Could not open Wanguan Downloader.\n\n{error}"
+        );
         if logged {
-            message.push_str(&format!("\n\n启动日志：{}", log.display()));
+            message.push_str(&tr_format!(
+                "\n\n启动日志：{}",
+                "\n\nStartup log: {}",
+                log.display()
+            ));
         }
         let message: Vec<u16> = message.encode_utf16().chain(Some(0)).collect();
         MessageBoxW(
@@ -186,7 +188,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
         });
-        confirm.set_window_title(CONFIRM.into());
+        language::apply(language::english_for(None));
+        confirm.set_window_title(tr!("确认下载", "Confirm download").into());
         confirm.hide()?;
         attach_parent_console();
         let mut stdout = std::io::stdout();
@@ -265,8 +268,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     correct_native_click_position(confirm.window());
     correct_native_click_position(progress.window());
     correct_native_click_position(complete.window());
-    confirm.set_window_title(CONFIRM.into());
-    complete.set_window_title(COMPLETE.into());
+
     confirm.hide()?;
     progress.hide()?;
     complete.hide()?;
@@ -321,7 +323,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             let _ = confirm.upgrade_in_event_loop(move |ui| {
                                 ui.invoke_open_workbench(true, "".into());
                                 ui.invoke_notice(
-                                    format!("下载已提交，但保存分类目录失败：{error}").into(),
+                                    tr_format!("下载已提交，但保存分类目录失败：{error}", "Download submitted, but the category folder could not be saved: {error}").into(),
                                 );
                             });
                         }
@@ -668,19 +670,18 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                 }
             }
             while let Ok(response) = settings_responses.try_recv() {
-                let next =
-                    handle_settings_response(&response, &presenter_settings, &runtime_settings);
+                let confirm = confirm.upgrade();
+                let next = handle_settings_response(
+                    &response,
+                    &presenter_settings,
+                    &runtime_settings,
+                    confirm.as_ref().filter(|item| item.window().is_visible()),
+                );
                 if let Some(next) = next {
                     if let (Some(confirm), Some(progress), Some(complete)) =
-                        (confirm.upgrade(), progress.upgrade(), complete.upgrade())
+                        (confirm, progress.upgrade(), complete.upgrade())
                     {
                         apply_runtime_settings(&confirm, &progress, &complete, next);
-                        if confirm.window().is_visible() {
-                            if let Ok(settings) = presenter_settings.lock() {
-                                let current_dir = confirm.get_download_dir().to_string();
-                                sync_confirm_selectors(&confirm, &settings, &current_dir, None);
-                            }
-                        }
                         if !next.show_progress {
                             let _ = progress.hide();
                         }
@@ -805,11 +806,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                 item.set_filename(head.into());
                                 item.set_filename_tail(tail.into());
                                 if item.get_details().is_empty() {
-                                    item.set_details("全部下载任务已完成".into());
+                                    item.set_details(
+                                        tr!("全部下载任务已完成", "All downloads completed").into(),
+                                    );
                                 }
                                 item.set_power_hint(
-                                    format!(
+                                    tr_format!(
                                         "{} 将在 {} 秒后执行",
+                                        "{} in {} seconds",
                                         power_label(&action),
                                         delay_seconds
                                     )
@@ -902,13 +906,23 @@ fn connect_or_start_core() -> Result<CoreIpcClient, String> {
     if let Ok(client) = CoreIpcClient::connect_existing(Duration::from_millis(25)) {
         return Ok(client);
     }
-    let root = install_root().ok_or_else(|| "找不到应用安装目录".to_string())?;
+    let root = install_root().ok_or_else(|| {
+        tr!(
+            "找不到应用安装目录",
+            "Could not locate the installation folder"
+        )
+        .to_string()
+    })?;
     wanguan_client::clear_user_shutdown();
     spawn_core(&root)?;
     // One connection deadline includes all pipe retries. Repeating connect()
     // would multiply its two-second timeout and hide startup errors for minutes.
-    CoreIpcClient::connect_existing(Duration::from_secs(10))
-        .map_err(|error| format!("下载引擎启动失败：{error}"))
+    CoreIpcClient::connect_existing(Duration::from_secs(10)).map_err(|error| {
+        tr_format!(
+            "下载引擎启动失败：{error}",
+            "Could not start the download engine: {error}"
+        )
+    })
 }
 
 /// 快速确认和高级编辑共用设置线程，串行读改写整张目录表，避免覆盖另一项选择。
@@ -926,7 +940,10 @@ fn remember_category_directory(
     // blank the other three categories in the stored map.
     let CorePipeResponse::Settings { .. } = &response else {
         return Err(core_feedback::response_error(&response)
-            .unwrap_or("下载引擎返回了无效的设置响应")
+            .unwrap_or(tr!(
+                "下载引擎返回了无效的设置响应",
+                "The download engine returned invalid settings"
+            ))
             .to_owned());
     };
     let mut fresh = PresenterSettings::from_response(Some(&response));

@@ -140,8 +140,9 @@ impl Workbench {
         let speeds = crate::speed_stats::summarize(active_speed, &task.speed_history);
         self.window.set_inspector_speed_stats(
             if speeds.peak > 0 {
-                format!(
+                tr_format!(
                     "峰值 {} · 平均 {}",
+                    "Peak {} · Avg {}",
                     crate::format_speed(speeds.peak),
                     crate::format_speed(speeds.average)
                 )
@@ -205,31 +206,107 @@ impl Workbench {
             .iter()
             .any(|task| task_action_allowed(task, "refresh_browser"));
         let entries = [
-            ("开始 / 继续", "start", "play", "transfer"),
-            ("暂停", "pause", "pause", "transfer"),
-            ("结束录制并保存", "task:finish", "stop", "transfer"),
-            ("重新下载", "task:retry", "retry", "transfer"),
-            ("取消", "cancel", "close", "transfer"),
-            ("播放", "task:play", "play-circle", "media"),
-            ("投屏", "task:cast", "cast", "media"),
-            ("打开文件", "task:open", "file", "file"),
-            ("打开所在位置", "task:open_folder", "folder", "file"),
-            ("复制文件", "task:copy_file", "copy", "file"),
-            ("复制下载链接", "task:copy_url", "link", "file"),
             (
-                "刷新下载地址（浏览器辅助）",
+                tr!("开始 / 继续", "Start / Resume"),
+                "start",
+                "play",
+                "transfer",
+            ),
+            (tr!("暂停", "Pause"), "pause", "pause", "transfer"),
+            (
+                tr!("结束录制并保存", "Stop and save recording"),
+                "task:finish",
+                "stop",
+                "transfer",
+            ),
+            (
+                tr!("重新下载", "Download again"),
+                "task:retry",
+                "retry",
+                "transfer",
+            ),
+            (tr!("取消", "Cancel"), "cancel", "close", "transfer"),
+            (tr!("播放", "Play"), "task:play", "play-circle", "media"),
+            (
+                tr!("投屏到电视", "Cast to TV"),
+                "task:cast",
+                "cast",
+                "media",
+            ),
+            (
+                tr!("推送到 TVBox", "Send to TVBox"),
+                "task:push_tvbox",
+                "tvbox",
+                "media",
+            ),
+            (tr!("打开文件", "Open file"), "task:open", "file", "file"),
+            (
+                tr!("打开所在位置", "Show in folder"),
+                "task:open_folder",
+                "folder",
+                "file",
+            ),
+            (
+                tr!("复制文件", "Copy file"),
+                "task:copy_file",
+                "copy",
+                "file",
+            ),
+            (
+                tr!("复制下载链接", "Copy download link"),
+                "task:copy_url",
+                "link",
+                "file",
+            ),
+            (
+                tr!("刷新下载地址（浏览器辅助）", "Refresh URL via browser"),
                 "task:refresh_browser",
                 "refresh",
                 "file",
             ),
-            ("详情与日志", "details", "details", "file"),
-            ("移动到队列", "queues", "queue", "queue"),
-            ("置顶", "task:queue_top", "to-top", "queue"),
-            ("上移", "task:queue_up", "arrow-up", "queue"),
-            ("下移", "task:queue_down", "arrow-down", "queue"),
-            ("置底", "task:queue_bottom", "to-bottom", "queue"),
-            ("删除任务", "delete", "delete", "danger"),
-            ("删除任务和文件", "delete_files", "delete", "danger"),
+            (
+                tr!("详情与日志", "Details and logs"),
+                "details",
+                "details",
+                "file",
+            ),
+            (
+                tr!("移动到队列", "Move to queue"),
+                "queues",
+                "queue",
+                "queue",
+            ),
+            (
+                tr!("置顶", "Move to top"),
+                "task:queue_top",
+                "to-top",
+                "queue",
+            ),
+            (tr!("上移", "Move up"), "task:queue_up", "arrow-up", "queue"),
+            (
+                tr!("下移", "Move down"),
+                "task:queue_down",
+                "arrow-down",
+                "queue",
+            ),
+            (
+                tr!("置底", "Move to bottom"),
+                "task:queue_bottom",
+                "to-bottom",
+                "queue",
+            ),
+            (
+                tr!("删除任务", "Delete tasks"),
+                "delete",
+                "delete",
+                "danger",
+            ),
+            (
+                tr!("删除任务和文件", "Delete tasks and files"),
+                "delete_files",
+                "delete",
+                "danger",
+            ),
         ];
         let mut prev_group: Option<&str> = None;
         let mut rows = Vec::with_capacity(entries.len());
@@ -292,30 +369,40 @@ impl Workbench {
             count: counts.get(id).copied().unwrap_or_default(),
             active: state.filter == id || (id == "all" && state.filter.is_empty()),
         };
-        let mut navigation = vec![nav("all", "全部任务", "folder", "status", "任务状态")];
+        let mut navigation = vec![nav(
+            "all",
+            tr!("全部任务", "All tasks"),
+            "folder",
+            "status",
+            tr!("任务状态", "Status"),
+        )];
         for (id, label) in [
-            ("running", "进行中"),
-            ("queued", "排队中"),
-            ("paused", "已暂停"),
-            ("completed", "已完成"),
-            ("failed", "失败 / 取消"),
+            ("running", tr!("进行中", "Active")),
+            ("queued", tr!("排队中", "Queued")),
+            ("paused", tr!("已暂停", "Paused")),
+            ("completed", tr!("已完成", "Completed")),
+            ("failed", tr!("失败 / 取消", "Failed / Canceled")),
         ] {
             navigation.push(nav(id, label, id, "status", ""));
         }
         for (index, profile) in self.queue_profiles().iter().enumerate() {
             navigation.push(nav(
                 &format!("queue:{}", profile.id),
-                &profile.name,
+                crate::queue_editor::queue_display_name(profile),
                 "queue",
                 "queues",
-                if index == 0 { "下载队列" } else { "" },
+                if index == 0 {
+                    tr!("下载队列", "Queues")
+                } else {
+                    ""
+                },
             ));
         }
         for (index, (id, label, icon)) in [
-            ("media", "媒体", "media"),
-            ("program", "程序", "program"),
-            ("archive", "压缩包", "archive"),
-            ("other", "其他", "file"),
+            ("media", tr!("媒体", "Media"), "media"),
+            ("program", tr!("程序", "Programs"), "program"),
+            ("archive", tr!("压缩包", "Archives"), "archive"),
+            ("other", tr!("其他", "Other"), "file"),
         ]
         .iter()
         .enumerate()
@@ -325,14 +412,20 @@ impl Workbench {
                 label,
                 icon,
                 "categories",
-                if index == 0 { "分类" } else { "" },
+                if index == 0 {
+                    tr!("分类", "Categories")
+                } else {
+                    ""
+                },
             ));
         }
         self.window.set_heading(
             navigation
                 .iter()
                 .find(|entry| entry.active)
-                .map_or("全部任务".into(), |entry| entry.label.clone()),
+                .map_or(tr!("全部任务", "All tasks").into(), |entry| {
+                    entry.label.clone()
+                }),
         );
         // Keep row identity (focus and UIA nodes) across idle status ticks.
         if self.navigation.row_count() != navigation.len() {
@@ -379,16 +472,7 @@ impl Workbench {
         self.window.set_all_selected(
             !state.visible.is_empty() && state.selected.len() == state.visible.len(),
         );
-        let online = self.engine_online.get();
-        self.window.set_engine_online(online);
-        self.window.set_connection(
-            if online {
-                "下载引擎已连接"
-            } else {
-                "正在重连下载引擎…"
-            }
-            .into(),
-        );
+        self.window.set_engine_online(self.engine_online.get());
     }
 }
 
@@ -453,18 +537,25 @@ pub(super) fn summarize_task_telemetry(task: &TaskSnapshot) -> TaskTelemetrySumm
             .iter()
             .filter(|mirror| matches!(mirror.state.as_str(), "active" | "pending"))
             .count();
-        summary.mirror_summary = format!("镜像源 {available}/{total} 可用");
+        summary.mirror_summary = tr_format!(
+            "镜像源 {available}/{total} 可用",
+            "Mirrors available: {available}/{total}"
+        );
     } else if !task.mirrors.is_empty() {
-        summary.mirror_summary = format!("镜像源 {} 个已配置", task.mirrors.len());
+        summary.mirror_summary = tr_format!(
+            "镜像源 {} 个已配置",
+            "Mirrors configured: {}",
+            task.mirrors.len()
+        );
     }
 
     if let Some(verified) = task.checksum_verified {
         let algo = checksum_algorithm_label(&task.checksum_algorithm);
         if verified {
-            summary.checksum_badge = format!("{algo} 校验通过");
+            summary.checksum_badge = tr_format!("{algo} 校验通过", "{algo} verified");
             summary.checksum_tone = "success";
         } else {
-            summary.checksum_badge = format!("{algo} 校验不匹配");
+            summary.checksum_badge = tr_format!("{algo} 校验不匹配", "{algo} mismatch");
             summary.checksum_tone = "fail";
         }
     }
@@ -493,11 +584,17 @@ pub(super) fn row_note(task: &TaskSnapshot) -> String {
             }
         }
         Some(TaskStatus::Paused) if task.stage == "skipped_existing" => {
-            "同名文件已存在，已跳过".into()
+            tr!("同名文件已存在，已跳过", "Skipped: file already exists").into()
         }
-        Some(TaskStatus::Paused) if task.stage == "waiting_window" => "等待下一个下载时段".into(),
-        Some(TaskStatus::Paused) if task.paused_by_schedule => "按计划暂停".into(),
-        Some(TaskStatus::Completed) if task.output_missing => "文件已移除".into(),
+        Some(TaskStatus::Paused) if task.stage == "waiting_window" => {
+            tr!("等待下一个下载时段", "Waiting for the next download window").into()
+        }
+        Some(TaskStatus::Paused) if task.paused_by_schedule => {
+            tr!("按计划暂停", "Paused by schedule").into()
+        }
+        Some(TaskStatus::Completed) if task.output_missing => {
+            tr!("文件已移除", "File removed").into()
+        }
         _ => String::new(),
     }
 }
@@ -545,26 +642,26 @@ pub(super) fn row(task: &TaskSnapshot, selected: bool) -> TaskRow {
         meta_parts.push(host);
     }
     if meta_parts.is_empty() {
-        meta_parts.push("文件下载".into());
+        meta_parts.push(tr!("文件下载", "File download").into());
     }
     let metadata = meta_parts.join(" · ");
     let actions: &[(&str, &str)] =
         if crate::presenter::status_eq(&task.status, wanguan_client::TaskStatus::Completed) {
             &[
-                ("play", "播放"),
-                ("open", "打开文件"),
-                ("open_folder", "打开所在位置"),
-                ("retry", "重新下载"),
+                ("play", tr!("播放", "Play")),
+                ("open", tr!("打开文件", "Open file")),
+                ("open_folder", tr!("打开所在位置", "Show in folder")),
+                ("retry", tr!("重新下载", "Download again")),
             ]
         } else {
             &[
-                ("finish", "结束录制并保存"),
-                ("pause", "暂停"),
-                ("resume", "继续"),
-                ("retry", "重试"),
-                ("start", "开始"),
-                ("play", "播放"),
-                ("open_folder", "打开所在位置"),
+                ("finish", tr!("结束录制并保存", "Stop and save recording")),
+                ("pause", tr!("暂停", "Pause")),
+                ("resume", tr!("继续", "Resume")),
+                ("retry", tr!("重试", "Retry")),
+                ("start", tr!("开始", "Start")),
+                ("play", tr!("播放", "Play")),
+                ("open_folder", tr!("打开所在位置", "Show in folder")),
             ]
         };
     let primary = actions
@@ -581,7 +678,7 @@ pub(super) fn row(task: &TaskSnapshot, selected: bool) -> TaskRow {
         size: task
             .total_bytes
             .map(crate::format_bytes)
-            .unwrap_or_else(|| "未知".into())
+            .unwrap_or_else(|| tr!("未知", "Unknown").into())
             .into(),
         speed: if crate::task_is_active(&task.status) && task.speed_bytes_per_sec > 0 {
             crate::format_speed(task.speed_bytes_per_sec)

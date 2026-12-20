@@ -884,14 +884,17 @@ fn task_editor_advanced_panel_can_collapse_even_with_values() {
     assert!(!editor.get_has_advanced_values());
     assert!(!editor.get_advanced_expanded());
 
-    editor.set_proxy("http://127.0.0.1:7890".into());
+    editor.set_transfer(crate::TransferOptions {
+        proxy: "http://127.0.0.1:7890".into(),
+        ..Default::default()
+    });
     assert!(editor.get_has_advanced_values());
     // Setting an advanced field must not lock advanced-expanded open.
     assert!(!editor.get_advanced_expanded());
     editor.set_advanced_expanded(true);
     assert!(editor.get_advanced_expanded());
     // Clearing all advanced fields must not snap the panel shut.
-    editor.set_proxy("".into());
+    editor.set_transfer(Default::default());
     assert!(!editor.get_has_advanced_values());
     assert!(editor.get_advanced_expanded());
     editor.set_advanced_expanded(false);
@@ -1074,7 +1077,7 @@ mod form_interaction {
         use std::{cell::RefCell, rc::Rc};
         crate::offscreen::OffscreenPlatform::init_test();
         for (group, expected) in [
-            ("高级", "default_cookie"),
+            ("网页下载规则", "default_cookie"),
             ("浏览器", "extension"),
             ("媒体", "subtitle"),
         ] {

@@ -44,7 +44,13 @@ impl Workbench {
                     .map(|task| task.url.trim())
                     .collect();
                 if urls.is_empty() {
-                    self.show_notice("warning", "所选任务没有可复制的下载链接");
+                    self.show_notice(
+                        "warning",
+                        tr!(
+                            "所选任务没有可复制的下载链接",
+                            "No download links to copy from the selected tasks."
+                        ),
+                    );
                     return;
                 }
                 let joined = urls.join("\n");
@@ -53,11 +59,19 @@ impl Workbench {
                     Ok(()) => self.show_notice(
                         "success",
                         if skipped > 0 {
-                            format!("已复制 {} 条链接，已跳过 {skipped} 项", urls.len())
+                            tr_format!(
+                                "已复制 {} 条链接，已跳过 {skipped} 项",
+                                "Links copied: {}. Skipped: {skipped}.",
+                                urls.len()
+                            )
                         } else if urls.len() == 1 {
-                            "已复制下载链接".into()
+                            tr!("已复制下载链接", "Download link copied").into()
                         } else {
-                            format!("已复制 {} 条下载链接", urls.len())
+                            tr_format!(
+                                "已复制 {} 条下载链接",
+                                "Copied {} download links",
+                                urls.len()
+                            )
                         },
                     ),
                     Err(error) => self.show_notice("error", error),
@@ -70,7 +84,13 @@ impl Workbench {
                         .map(|task| (task.task_id.clone(), task.source_page_url.trim().to_owned()))
                 };
                 let Some((task_id, source_page_url)) = target else {
-                    self.show_notice("warning", "请选择失败或已暂停的 HTTP/HLS/DASH 任务");
+                    self.show_notice(
+                        "warning",
+                        tr!(
+                            "请选择失败或已暂停的 HTTP/HLS/DASH 任务",
+                            "Select a failed or paused HTTP, HLS, or DASH download."
+                        ),
+                    );
                     return;
                 };
                 let request_id = self.id();
@@ -87,7 +107,10 @@ impl Workbench {
             "task:copy_file" => {
                 let task_ids = task_action_ids(&self.state.borrow(), "copy_file");
                 if task_ids.is_empty() {
-                    self.show_notice("warning", "请选择已下载的文件");
+                    self.show_notice(
+                        "warning",
+                        tr!("请选择已下载的文件", "Select a downloaded file."),
+                    );
                 } else {
                     self.send(CoreCommand::CopyTaskFiles { task_ids });
                 }
@@ -141,25 +164,29 @@ impl Workbench {
                         .collect()
                 };
                 if ids.is_empty() {
-                    self.show_notice("warning", "请选择可删除的任务");
+                    self.show_notice(
+                        "warning",
+                        tr!("请选择可删除的任务", "Select a task you can delete."),
+                    );
                     return;
                 }
-                let message = format!(
+                let message = tr_format!(
                     "将处理 {} 个任务。\n{}",
+                    "Selected tasks: {}\n{}",
                     ids.len(),
                     if files {
-                        "将删除任务记录、过程文件和下载成品。成品已更改或无法确认归属时，将保留文件和任务记录。"
+                        tr!("将删除任务记录、过程文件和下载成品。成品已更改或无法确认归属时，将保留文件和任务记录。", "This deletes task records, temporary files and downloads. If a file has changed or cannot be linked to its task, both the file and record will be kept.")
                     } else {
-                        "只移除任务和过程文件，已完成文件会保留。"
+                        tr!("只移除任务和过程文件，已完成文件会保留。", "Only task records and temporary files will be removed. Completed files will be kept.")
                     }
                 );
                 if let Some(system) = self.system.borrow().as_ref() {
                     let weak = Rc::downgrade(self);
                     let command_action = action.to_owned();
                     let label = if files {
-                        "删除任务和文件"
+                        tr!("删除任务和文件", "Delete tasks and files")
                     } else {
-                        "删除任务"
+                        tr!("删除任务", "Delete tasks")
                     };
                     system.confirm(
                         if files { "delete_files" } else { "delete" },
@@ -258,21 +285,17 @@ impl Workbench {
                     let weak = Rc::downgrade(self);
                     system.confirm(
                         "clear_completed",
-                        "清除已完成记录？",
-                        format!("将从当前列表移除 {} 条已完成记录，保留已下载的文件。\n筛选之外的任务不受影响。", ids.len()),
-                        "清除记录",
+                        tr!("清除已完成记录？", "Clear completed tasks?"),
+                        tr_format!("将移除当前列表的 {} 条已完成记录和对应的过程文件，保留下载成品。\n筛选之外的任务不受影响。", "Completed tasks to remove from this list: {}. Their temporary files will be deleted. Downloaded files will be kept.\nTasks outside the current filter are unaffected.", ids.len()),
+                        tr!("清除记录", "Clear records"),
                         true,
                         Box::new(move || {
                             if let Some(this) = weak.upgrade() {
                                 // The filter or task status may change while confirmation is open.
-                                let commands: Vec<_> = this.state.borrow().visible_completed()
-                                    .filter(|id| ids.contains(*id))
-                                    .map(|id| CoreCommand::TaskAction {
-                                        task_id: id.clone(),
-                                        action: "delete_completed".into(),
-                                    }).collect();
-                                if !commands.is_empty() {
-                                    this.job(WorkbenchJob::Batch(this.id(), commands));
+                                let task_ids: Vec<_> = this.state.borrow().visible_completed()
+                                    .filter(|id| ids.contains(*id)).cloned().collect();
+                                if !task_ids.is_empty() {
+                                    this.send(CoreCommand::ClearCompletedTasks { task_ids });
                                 }
                             }
                         }),
@@ -315,7 +338,13 @@ impl Workbench {
                 let needs_reset = {
                     let state = self.state.borrow();
                     if !state.tasks.contains_key(target_id) {
-                        self.show_notice("warning", "找不到该任务，请刷新列表");
+                        self.show_notice(
+                            "warning",
+                            tr!(
+                                "找不到该任务，请刷新列表",
+                                "Task not found. Refresh the list."
+                            ),
+                        );
                         return;
                     }
                     !state.is_visible(target_id)
@@ -328,12 +357,17 @@ impl Workbench {
                 let _ = self.show();
                 self.open_details();
             }
-            "settings" => {
+            "settings" | "tool:web" => {
+                let group = if action == "tool:web" {
+                    SettingsGroup::Web
+                } else {
+                    SettingsGroup::General
+                };
                 let request_id = self.id();
                 if self.request(CorePipeRequest::LoadSettings { request_id }) {
-                    self.settings_open_id.set(Some(request_id));
+                    self.settings_open.set(Some((request_id, group)));
                 } else {
-                    self.settings_open_id.set(None);
+                    self.settings_open.set(None);
                 }
             }
             "refresh" => {
@@ -353,7 +387,7 @@ impl Workbench {
                 let task_ids = {
                     let state = self.state.borrow();
                     if state.tasks.is_empty() {
-                        self.show_notice("info", "没有可导出的任务");
+                        self.show_notice("info", tr!("没有可导出的任务", "No tasks to export"));
                         return;
                     }
                     state.selected.iter().cloned().collect()
@@ -394,13 +428,12 @@ impl Workbench {
             match file_dialogs::open(&source_page_url) {
                 Ok(()) => self.show_notice(
                     "info",
-                    "已在浏览器打开来源页面，请重新点击下载链接以自动刷新地址并续传",
+                    tr!("已在浏览器打开来源页面，请重新点击下载链接以自动刷新地址并续传", "Source page opened in your browser. Click the download link again to refresh the URL and resume."),
                 ),
                 Err(error) => {
                     self.show_notice(
                         "warning",
-                        format!(
-                            "已开启刷新监听，但未能打开来源页面（{error}），可在详情中手动更新地址"
+                        tr_format!("已开启刷新监听，但未能打开来源页面（{error}），可在详情中手动更新地址", "Listening for a new URL. Could not open the source page ({error}). You can update the URL in Details."
                         ),
                     );
                     self.open_task_details(task_id);
@@ -410,7 +443,7 @@ impl Workbench {
             self.open_task_details(task_id);
             self.show_notice(
                 "info",
-                "已开启浏览器刷新监听；未记录来源页面，可在详情中手动更新下载地址",
+                tr!("已开启浏览器刷新监听；未记录来源页面，可在详情中手动更新下载地址", "Listening for a new URL. No source page was saved. You can update the URL in Details."),
             );
         }
     }
@@ -435,7 +468,13 @@ impl Workbench {
                     update_batch_preview(&editor);
                 }
             }
-            Ok(_) => self.show_notice("info", "剪贴板中没有链接或可导入的文件"),
+            Ok(_) => self.show_notice(
+                "info",
+                tr!(
+                    "剪贴板中没有链接或可导入的文件",
+                    "No links or importable files on the clipboard"
+                ),
+            ),
             Err(error) => self.show_notice("error", error),
         }
     }

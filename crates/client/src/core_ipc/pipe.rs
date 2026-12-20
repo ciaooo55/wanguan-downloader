@@ -213,6 +213,29 @@ pub(super) struct OverlappedPipe {
 }
 
 impl OverlappedPipe {
+    pub(super) fn client_is_presenter(&self) -> bool {
+        use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
+        let mut pid = 0;
+        // SAFETY: the server owns this connected pipe and pid is writable.
+        if unsafe { GetNamedPipeClientProcessId(self.handle.raw(), &mut pid) } == 0 {
+            return false;
+        }
+        let Some(client) = crate::core_spawn::running_process_image(pid) else {
+            return false;
+        };
+        let Ok(engine) = std::env::current_exe() else {
+            return false;
+        };
+        client.parent() == engine.parent()
+            && client
+                .file_name()
+                .and_then(|name| name.to_str())
+                .is_some_and(|name| {
+                    name.eq_ignore_ascii_case("WanguanPresenter.exe")
+                        || name.eq_ignore_ascii_case("wanguan-presenter.exe")
+                })
+    }
+
     pub(super) fn new(handle: OwnedWinHandle) -> Result<Self, String> {
         let io_event = OwnedWinHandle::new_manual_reset_event()?;
         Ok(Self {

@@ -210,7 +210,10 @@ fn winhttp_posts_the_job_body_bytes() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let dir = std::env::temp_dir().join(format!("hls-winhttp-post-{}-{stamp}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!(
+        "wanguan-winhttp-post-{}-{stamp}",
+        std::process::id()
+    ));
     fs::create_dir_all(&dir).unwrap();
     let body_path = dir.join("request.bin");
     fs::write(&body_path, b"alpha=1&beta=two").unwrap();
@@ -807,7 +810,8 @@ fn serve_body(body: &'static [u8]) -> String {
 
 fn temp_job(url: &str, sequential: bool, total: u64, connections: usize) -> (Job, PathBuf) {
     let id = NEXT_TEMP_JOB_ID.fetch_add(1, Ordering::Relaxed);
-    let dir = std::env::temp_dir().join(format!("hls-http-engine-{}-{}", std::process::id(), id));
+    let dir =
+        std::env::temp_dir().join(format!("wanguan-http-engine-{}-{}", std::process::id(), id));
     fs::create_dir_all(&dir).unwrap();
     let output = dir.join("payload.downloading");
     let control = dir.join("control");
@@ -4414,7 +4418,7 @@ fn winhttp_proxy_downloads_ranges_posts_and_head_without_changing_bytes() {
 #[test]
 fn curl_impersonate_uses_the_bundled_v7_layout() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-curl-layout-{}-{}",
+        "wanguan-curl-layout-{}-{}",
         std::process::id(),
         NEXT_TEMP_JOB_ID.fetch_add(1, Ordering::Relaxed)
     ));
@@ -4499,7 +4503,7 @@ fn fake_curl_script() -> &'static Path {
     static SCRIPT: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
     SCRIPT.get_or_init(|| {
         use std::os::unix::fs::PermissionsExt;
-        let root = std::env::temp_dir().join(format!("hls-fake-curl-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("wanguan-fake-curl-{}", std::process::id()));
         fs::create_dir_all(&root).unwrap();
         let script = root.join("curl");
         fs::write(
@@ -5066,7 +5070,7 @@ fn waf_curl_cache_skips_repeat_native_403_round_trip() {
 
     let origin_url = format!("http://{addr}/");
     let case_dir = std::env::temp_dir().join(format!(
-        "hls-waf-cache-test-{}-{}",
+        "wanguan-waf-cache-test-{}-{}",
         std::process::id(),
         NEXT_TEMP_JOB_ID.fetch_add(1, Ordering::Relaxed)
     ));
@@ -5194,7 +5198,7 @@ fn waf_curl_cache_falls_back_to_native_when_cached_curl_gets_403() {
 
     let origin_url = format!("http://{addr}/");
     let case_dir = std::env::temp_dir().join(format!(
-        "hls-waf-cache-fallback-test-{}-{}",
+        "wanguan-waf-cache-fallback-test-{}-{}",
         std::process::id(),
         NEXT_TEMP_JOB_ID.fetch_add(1, Ordering::Relaxed)
     ));
@@ -5611,7 +5615,7 @@ fn fetch_browser_first_does_not_retry_across_transports_on_terminal_404() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let case_dir = std::env::temp_dir().join(format!("hls-browser-first-404-{stamp}"));
+    let case_dir = std::env::temp_dir().join(format!("wanguan-browser-first-404-{stamp}"));
     fs::create_dir_all(&case_dir).unwrap();
     let curl_log = case_dir.join("curl-hits.txt");
     fs::write(&curl_log, "").unwrap();
@@ -5761,7 +5765,7 @@ fn fetch_browser_first_prefers_native_and_caches_waf_curl_fallback() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let case_dir = std::env::temp_dir().join(format!("hls-browser-first-waf-{stamp}"));
+    let case_dir = std::env::temp_dir().join(format!("wanguan-browser-first-waf-{stamp}"));
     fs::create_dir_all(&case_dir).unwrap();
     let curl_log = case_dir.join("curl-hits.txt");
     fs::write(&curl_log, "").unwrap();
@@ -6034,7 +6038,7 @@ fn waf_curl_cache_retains_transient_statuses_and_preserves_403_on_curl_transport
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let case_dir = std::env::temp_dir().join(format!("hls-waf-parity-{stamp}"));
+    let case_dir = std::env::temp_dir().join(format!("wanguan-waf-parity-{stamp}"));
     fs::create_dir_all(&case_dir).unwrap();
 
     #[cfg(windows)]
@@ -6392,7 +6396,7 @@ fn system_proxy_direct_enforces_ssrf_blocking_ip_pinning_and_lan_dns_scope() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let case_dir = std::env::temp_dir().join(format!("hls-g21-curl-{stamp}"));
+    let case_dir = std::env::temp_dir().join(format!("wanguan-g21-curl-{stamp}"));
     fs::create_dir_all(&case_dir).unwrap();
     fs::write(
         case_dir.join("head"),
@@ -6585,7 +6589,7 @@ fn redirect_loops_enforce_allowed_hosts_across_native_and_curl_transports() {
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
         .as_nanos();
-    let curl_dir = std::env::temp_dir().join(format!("hls-g22-curl-{stamp}"));
+    let curl_dir = std::env::temp_dir().join(format!("wanguan-g22-curl-{stamp}"));
     fs::create_dir_all(&curl_dir).unwrap();
     fs::write(
         curl_dir.join("head"),

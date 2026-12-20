@@ -66,7 +66,7 @@ pub struct SystemTools {
     page: RefCell<String>,
     /// Detail from the last `BrowserStatus` event; until one arrives the page shows
     /// the workbench's connection summary.
-    browser_status: RefCell<Option<String>>,
+    browser_status: RefCell<Option<(String, String)>>,
     notice: RefCell<String>,
     notice_tone: RefCell<String>,
     can_download: Cell<bool>,
@@ -95,6 +95,15 @@ impl SystemTools {
     #[cfg(test)]
     pub(crate) fn has_allocated_windows(&self) -> bool {
         self.window.borrow().is_some() || self.decision.borrow().is_some()
+    }
+
+    pub fn sync_language(&self) {
+        if let Some(window) = self.window.borrow().as_ref() {
+            window.set_browser_status(self.browser_status_text().into());
+            if window.get_page() == "about" && !self.about_showing_legal.get() {
+                self.render();
+            }
+        }
     }
 
     pub fn sync_appearance(&self) {
@@ -162,7 +171,7 @@ impl SystemTools {
             notices: RefCell::new(VecDeque::new()),
             seen: RefCell::new(VecDeque::new()),
             handoffs: RefCell::new(String::new()),
-            update: RefCell::new("尚未检查更新".into()),
+            update: RefCell::new(String::new()),
             release_url: RefCell::new(None),
             pending: RefCell::new(HashSet::new()),
             handoff_request: Cell::new(None),
@@ -285,18 +294,15 @@ impl SystemTools {
         }
     }
 
-    fn set_browser_status(&self, status: String) {
-        if let Some(window) = self.window.borrow().as_ref() {
-            window.set_browser_status(status.as_str().into());
-        }
-        *self.browser_status.borrow_mut() = Some(status);
-    }
-
     fn browser_status_text(&self) -> String {
-        self.browser_status
-            .borrow()
-            .clone()
-            .unwrap_or_else(|| self.main.get_browser_status().to_string())
+        if let Some((browser, version)) = self.browser_status.borrow().as_ref() {
+            tr_format!(
+                "已连接 · {browser} {version}",
+                "Connected · {browser} {version}"
+            )
+        } else {
+            self.main.get_browser_status().to_string()
+        }
     }
 
     pub fn sync_browser_connection(&self, connected: bool) {
@@ -356,7 +362,13 @@ impl SystemTools {
 
     fn send_request(&self, id: u64, request: CorePipeRequest) -> bool {
         if !(self.request)(request) {
-            self.set_notice("error", "命令队列已满，请稍后重试");
+            self.set_notice(
+                "error",
+                tr!(
+                    "命令队列已满，请稍后重试",
+                    "Too many requests. Try again shortly."
+                ),
+            );
             return false;
         }
         self.pending.borrow_mut().insert(id);
@@ -365,19 +377,37 @@ impl SystemTools {
 
     fn open_extension_page(&self, url: &str, page: &str) {
         match (self.hooks.open_target)(url) {
-            Ok(()) => self.set_notice("success", format!("已打开{page}")),
-            Err(error) => self.set_notice("error", format!("{error}，请在浏览器中打开 {url}")),
+            Ok(()) => self.set_notice("success", tr_format!("已打开{page}", "Opened {page}")),
+            Err(error) => self.set_notice(
+                "error",
+                tr_format!(
+                    "{error}，请在浏览器中打开 {url}",
+                    "{error}. Open {url} in your browser."
+                ),
+            ),
         }
     }
 
     fn open_release_page(&self) {
         let candidate = self.release_url.borrow().clone();
         let Some(url) = candidate.as_deref().and_then(sanitize_github_release_url) else {
-            self.set_notice("error", "没有可用的官方 GitHub 发布页链接");
+            self.set_notice(
+                "error",
+                tr!(
+                    "没有可用的官方 GitHub 发布页链接",
+                    "No official GitHub release URL available."
+                ),
+            );
             return;
         };
         match (self.hooks.open_target)(&url) {
-            Ok(()) => self.set_notice("success", format!("已在浏览器打开官方发布页：{url}")),
+            Ok(()) => self.set_notice(
+                "success",
+                tr_format!(
+                    "已在浏览器打开官方发布页：{url}",
+                    "Opened the official release page: {url}"
+                ),
+            ),
             Err(error) => self.set_notice("error", error),
         }
     }
@@ -411,22 +441,28 @@ impl SystemTools {
             UpdateStep::Check => {
                 self.reset_update_offer();
                 self.ensure_fallback_release_url();
-                format!("检查更新失败\n{message}\n\n请稍后重试，或打开发布页查看可用版本。")
+                tr_format!(
+                    "检查更新失败\n{message}\n\n请稍后重试，或打开发布页查看可用版本。",
+                    "Update check failed\n{message}\n\nTry again later or check the releases page."
+                )
             }
             UpdateStep::Download | UpdateStep::Install => {
                 self.set_can_download(false);
                 self.set_can_install(false);
                 let url = self.ensure_fallback_release_url();
                 let phase = if step == UpdateStep::Download {
-                    "安装包下载或校验失败"
+                    tr!(
+                        "安装包下载或校验失败",
+                        "Installer download or verification failed"
+                    )
                 } else {
-                    "安装更新失败"
+                    tr!("安装更新失败", "Update installation failed")
                 };
-                format!("{phase}\n{message}\n\n可打开发布页下载 Windows x64 EXE 安装包手动升级。\n官方发布页：{url}")
+                tr_format!("{phase}\n{message}\n\n可打开发布页下载 Windows x64 EXE 安装包手动升级。\n官方发布页：{url}", "{phase}\n{message}\n\nTo update manually, download the Windows x64 EXE installer from the releases page.\nReleases: {url}")
             }
         };
         if let Some(log) = install_log.filter(|log| !log.trim().is_empty()) {
-            summary.push_str(&format!("\n日志：{log}"));
+            summary.push_str(&tr_format!("\n日志：{log}", "\nLog: {log}"));
         }
         *self.update.borrow_mut() = summary;
         self.set_notice("error", message.to_owned());
@@ -484,7 +520,8 @@ impl SystemTools {
                     self.update_request.set(Some((id, UpdateStep::Check)));
                     self.reset_update_offer();
                     self.set_busy(true);
-                    *self.update.borrow_mut() = "正在检查更新…".into();
+                    *self.update.borrow_mut() =
+                        tr!("正在检查更新…", "Checking for updates…").into();
                     self.render();
                 }
             }
@@ -495,7 +532,11 @@ impl SystemTools {
                 if let Some(id) = self.send(CoreCommand::DownloadUpdate) {
                     self.update_request.set(Some((id, UpdateStep::Download)));
                     self.set_busy(true);
-                    *self.update.borrow_mut() = "正在下载并校验安装包…".into();
+                    *self.update.borrow_mut() = tr!(
+                        "正在下载并校验安装包…",
+                        "Downloading and verifying the installer…"
+                    )
+                    .into();
                     self.render();
                 }
             }
@@ -503,9 +544,9 @@ impl SystemTools {
                 let weak = Rc::downgrade(self);
                 self.push_confirm(
                     "install_update",
-                    "安装更新",
-                    "将暂停活动任务并保存断点，退出当前程序后运行已校验的安装包。继续安装？".into(),
-                    "安装更新",
+                    tr!("安装更新", "Install update"),
+                    tr!("将暂停活动任务并保存断点，退出当前程序后运行已校验的安装包。继续安装？", "Active downloads will pause and save their progress. The app will close and run the verified installer. Continue?").into(),
+                    tr!("安装更新", "Install update"),
                     false,
                     true,
                     Box::new(move || {
@@ -516,7 +557,7 @@ impl SystemTools {
                                 }) {
                                     this.update_request.set(Some((id, UpdateStep::Install)));
                                     this.set_busy(true);
-                                    *this.update.borrow_mut() = "正在准备安装更新…".into();
+                                    *this.update.borrow_mut() = tr!("正在准备安装更新…", "Preparing to install the update…").into();
                                     this.render();
                                 }
                             }
@@ -524,11 +565,18 @@ impl SystemTools {
                     }),
                 );
             }
-            "chromium" => self.open_extension_page(DEFAULT_GITHUB_RELEASES_URL, "GitHub 下载页"),
-            "firefox" => {
-                self.open_extension_page(wanguan_client::FIREFOX_ADDON_URL, "Firefox 扩展商店")
-            }
-            "firefox_guide" => self.open_extension_page(FIREFOX_GUIDE_URL, "Firefox 安装说明"),
+            "chromium" => self.open_extension_page(
+                DEFAULT_GITHUB_RELEASES_URL,
+                tr!("GitHub 下载页", "GitHub downloads"),
+            ),
+            "firefox" => self.open_extension_page(
+                wanguan_client::FIREFOX_ADDON_URL,
+                tr!("Firefox 扩展商店", "Firefox Add-ons"),
+            ),
+            "firefox_guide" => self.open_extension_page(
+                FIREFOX_GUIDE_URL,
+                tr!("Firefox 安装说明", "Firefox installation guide"),
+            ),
             "logs" => {
                 let path = wanguan_client::default_v7_database_path()
                     .parent()
@@ -545,10 +593,10 @@ impl SystemTools {
                 if next_showing {
                     self.set_notice(
                         "success",
-                        "已显示《用户协议与免责声明》（TERMS.md）与《隐私政策》（PRIVACY.md）全文；再次点击可返回关于概览",
+                        tr!("已显示《用户协议与免责声明》（TERMS.md）与《隐私政策》（PRIVACY.md）全文；再次点击可返回关于概览", "Showing the full Terms (TERMS.md) and Privacy Policy (PRIVACY.md) in Chinese. Click again to return to About."),
                     );
                 } else {
-                    self.set_notice("info", "已返回关于概览");
+                    self.set_notice("info", tr!("已返回关于概览", "Back to About"));
                 }
             }
             _ => {}
@@ -566,14 +614,15 @@ impl SystemTools {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join("\n\n"),
+            "updates" if self.update.borrow().is_empty() => tr!("尚未检查更新", "No update check yet").into(),
             "updates" => self.update.borrow().clone(),
             _ if self.about_showing_legal.get() => {
                 let install_root = (self.hooks.install_root)();
                 let current_dir = (self.hooks.current_dir)();
                 load_legal_and_privacy_text(install_root.as_deref(), current_dir.as_deref())
             }
-            _ => format!(
-                "版本 {}\n\nHTTP / HTTPS、FTP / SFTP、HLS / DASH、直播、边播边下、字幕与投屏。\n\n用户协议与隐私政策版本：{}\n配置与任务目录：{}",
+            _ => tr_format!(
+                "版本 {}\n\nHTTP / HTTPS、FTP / SFTP、HLS / DASH、直播、边播边下、字幕与投屏。\n\n用户协议与隐私政策版本：{}\n配置与任务目录：{}", "Version {}\n\nHTTP / HTTPS, FTP / SFTP, HLS / DASH, live recording, playback while downloading, subtitles and casting.\n\nTerms and Privacy Policy version: {}\nSettings and tasks: {}",
                 env!("CARGO_PKG_VERSION"),
                 wanguan_client::LEGAL_TERMS_VERSION,
                 wanguan_client::default_v7_database_path()
@@ -671,12 +720,12 @@ impl SystemTools {
                 connected,
                 version,
                 browser,
-                message,
-            } if *connected => self.set_browser_status(if browser.is_empty() {
-                message.clone()
-            } else {
-                format!("已连接 · {browser} {version}")
-            }),
+                ..
+            } if *connected => {
+                *self.browser_status.borrow_mut() =
+                    (!browser.is_empty()).then(|| (browser.clone(), version.clone()));
+                self.sync_browser_connection(true);
+            }
             CoreEvent::Error { code, message } => {
                 self.notify(message.clone());
                 if code == UPDATE_CHECK_FAILED_CODE {
@@ -708,8 +757,8 @@ impl SystemTools {
                 if wanguan_client::portable_v7_root().is_some() {
                     let url = self.ensure_fallback_release_url();
                     self.set_can_download(false);
-                    *self.update.borrow_mut() = format!(
-                        "便携版 {current} → {latest}\n\n新版提供 Windows x64 EXE 安装包。请先退出程序并备份 data 和 downloads。安装版使用独立的数据目录，不会自动迁移便携版任务。\n\n{}\n官方发布页：{url}",
+                    *self.update.borrow_mut() = tr_format!(
+                        "便携版 {current} → {latest}\n\n新版提供 Windows x64 EXE 安装包。请先退出程序并备份 data 和 downloads。安装版使用独立的数据目录，不会自动迁移便携版任务。\n\n{}\n官方发布页：{url}", "Portable {current} → {latest}\n\nThe new version uses a Windows x64 EXE installer. Exit the app and back up data and downloads first. The installed app uses a separate data folder and does not migrate portable tasks automatically.\n\n{}\nReleases: {url}",
                         notes.trim()
                     );
                     self.render();
@@ -739,7 +788,8 @@ impl SystemTools {
                 self.render();
             }
             CoreEvent::UpdateCurrent { current } => {
-                *self.update.borrow_mut() = format!("当前已是最新版本：{current}");
+                *self.update.borrow_mut() =
+                    tr_format!("当前已是最新版本：{current}", "Up to date: {current}");
                 self.reset_update_offer();
                 self.set_busy(false);
                 self.render();
@@ -751,8 +801,8 @@ impl SystemTools {
                 product_version,
                 ..
             } => {
-                *self.update.borrow_mut() = format!(
-                    "更新已下载并校验\n\n版本：{latest}\n产品：{product_name} {product_version}\n安装包：{installer_path}\n\n安装会暂停活动任务并保存断点；保留配置、任务数据库和下载文件。"
+                *self.update.borrow_mut() = tr_format!(
+                    "更新已下载并校验\n\n版本：{latest}\n产品：{product_name} {product_version}\n安装包：{installer_path}\n\n安装会暂停活动任务并保存断点；保留配置、任务数据库和下载文件。", "Update downloaded and verified\n\nVersion: {latest}\nProduct: {product_name} {product_version}\nInstaller: {installer_path}\n\nInstallation will pause active tasks and save their progress. Settings, tasks and downloaded files will be kept."
                 );
                 self.set_busy(false);
                 self.set_can_download(false);
@@ -764,7 +814,10 @@ impl SystemTools {
                 install_log,
                 ..
             } => {
-                *self.update.borrow_mut() = format!("正在安装 {latest}\n日志：{install_log}");
+                *self.update.borrow_mut() = tr_format!(
+                    "正在安装 {latest}\n日志：{install_log}",
+                    "Installing {latest}\nLog: {install_log}"
+                );
                 self.set_busy(true);
                 self.render();
             }
@@ -779,7 +832,10 @@ impl SystemTools {
                 if status != "success" {
                     self.update_failed(UpdateStep::Install, message, Some(install_log));
                 } else {
-                    *self.update.borrow_mut() = format!("{message}\n日志：{install_log}");
+                    *self.update.borrow_mut() = tr_format!(
+                        "{message}\n日志：{install_log}",
+                        "{message}\nLog: {install_log}"
+                    );
                 }
                 self.show("updates");
             }
@@ -810,13 +866,19 @@ impl SystemTools {
                 // Power countdown is owned exclusively by CompleteWindow in hot_main.rs;
                 // record a passive entry in Notification Center without popping a second dialog.
                 let label = crate::presenter::power_label(action);
-                self.notify(format!("{title} · 将在 {delay_seconds} 秒后执行{label}"));
+                self.notify(tr_format!(
+                    "{title} · 将在 {delay_seconds} 秒后执行{label}",
+                    "{title} · {label} in {delay_seconds}s"
+                ));
             }
             CoreEvent::HandoffResolved { task_id, .. } => self.notify(
                 if task_id.is_some() {
-                    "已接管浏览器下载"
+                    tr!("已接管浏览器下载", "Browser download taken over")
                 } else {
-                    "已取消本次浏览器下载接管"
+                    tr!(
+                        "已取消本次浏览器下载接管",
+                        "Browser download takeover canceled"
+                    )
                 }
                 .into(),
             ),
@@ -838,21 +900,21 @@ impl SystemTools {
             } => {
                 let (message, label) = match action.as_str() {
                     "open" => (
-                        "该链接已下载完成，文件仍在本地。是否打开已有文件？".into(),
-                        "打开已有文件",
+                        tr!("该链接已下载完成，文件仍在本地。是否打开已有文件？", "This URL has already been downloaded. Open the existing file?").into(),
+                        tr!("打开已有文件", "Open file"),
                     ),
                     "focus" => (
-                        "已有相同链接的任务正在处理中，可以在任务列表中查看进度。".into(),
-                        "查看已有任务",
+                        tr!("已有相同链接的任务正在处理中，可以在任务列表中查看进度。", "This URL is already being processed. Check its progress in the task list.").into(),
+                        tr!("查看已有任务", "View task"),
                     ),
                     "none" => (
-                        "已有相同链接的任务，可以在任务列表中查看详情。".into(),
-                        "查看已有任务",
+                        tr!("已有相同链接的任务，可以在任务列表中查看详情。", "This URL already has a task. See its details in the task list.").into(),
+                        tr!("查看已有任务", "View task"),
                     ),
-                    _ => (message.clone(), "继续已有任务"),
+                    _ => (message.clone(), tr!("继续已有任务", "Continue task")),
                 };
                 (
-                    "发现重复任务".to_owned(),
+                    tr!("发现重复任务", "Duplicate task").to_owned(),
                     message,
                     label.to_owned(),
                     false,
@@ -951,7 +1013,13 @@ impl SystemTools {
                 self.decision_request.set(Some(id));
                 self.set_decision_busy(true);
             } else if let Some(decision) = self.decision.borrow().as_ref() {
-                decision.set_message("命令队列已满，操作尚未提交，请稍后重试。".into());
+                decision.set_message(
+                    tr!(
+                        "命令队列已满，操作尚未提交，请稍后重试。",
+                        "Too many requests. The action was not submitted. Try again shortly."
+                    )
+                    .into(),
+                );
             }
             return;
         }
@@ -982,7 +1050,7 @@ impl SystemTools {
             if let Some(message) = error {
                 if let Some(decision) = self.decision.borrow().as_ref() {
                     decision.set_message(
-                        format!("操作未确认成功：{message}\n请检查当前状态后重试。").into(),
+                        tr_format!("操作未确认成功：{message}\n请检查当前状态后重试。", "Could not confirm the action: {message}\nCheck the current status before retrying.").into(),
                     );
                 }
             } else {
@@ -1017,7 +1085,7 @@ impl SystemTools {
                 }
                 self.handoff_request.set(None);
                 *self.handoffs.borrow_mut() = if items.is_empty() {
-                    "没有待恢复的浏览器交接".into()
+                    tr!("没有待恢复的浏览器交接", "No browser downloads to restore").into()
                 } else {
                     items
                         .iter()
@@ -1032,7 +1100,7 @@ impl SystemTools {
                         .collect::<Vec<_>>()
                         .join("\n")
                         + if next.is_some() {
-                            "\n尚有更多待处理记录"
+                            tr!("\n尚有更多待处理记录", "\nMore requests pending")
                         } else {
                             ""
                         }
@@ -1047,7 +1115,11 @@ impl SystemTools {
         self.seen.borrow_mut().clear();
         if self.busy.get() {
             self.reset_update_offer();
-            *self.update.borrow_mut() = "与下载引擎的连接已恢复，请重新检查更新".into();
+            *self.update.borrow_mut() = tr!(
+                "与下载引擎的连接已恢复，请重新检查更新",
+                "Reconnected to the download engine. Check for updates again."
+            )
+            .into();
             self.render();
         }
         self.set_busy(false);
@@ -1061,11 +1133,11 @@ impl SystemTools {
 
 fn format_handoff_term(raw: Option<&str>) -> &str {
     match raw.map(str::trim).unwrap_or("") {
-        "" | "pending" => "等待确认",
-        "presented" => "已展示",
-        "accepted" | "done" => "已接管",
-        "rejected" | "canceled" => "已取消",
-        "fallback" => "已回退浏览器",
+        "" | "pending" => tr!("等待确认", "Awaiting confirmation"),
+        "presented" => tr!("已展示", "Shown"),
+        "accepted" | "done" => tr!("已接管", "Taken over"),
+        "rejected" | "canceled" => tr!("已取消", "Canceled"),
+        "fallback" => tr!("已回退浏览器", "Returned to browser"),
         other => other,
     }
 }
@@ -1182,32 +1254,44 @@ fn format_update_available_summary(
     release_url: Option<&str>,
 ) -> String {
     let asset_line = if installer_name.trim().is_empty() {
-        "未找到可校验的安装包".to_owned()
+        tr!("未找到可校验的安装包", "No verifiable installer found").to_owned()
     } else {
-        format!("{installer_name} · {installer_size} 字节")
+        tr_format!(
+            "{installer_name} · {installer_size} 字节",
+            "{installer_name} · {installer_size} bytes"
+        )
     };
     let digest_status = if sha256_verified {
-        "已确认"
+        tr!("已确认", "Verified")
     } else {
-        "缺失，自动下载不可用"
+        tr!(
+            "缺失，自动下载不可用",
+            "Missing, automatic downloads unavailable"
+        )
     };
-    let mut summary = format!("当前：{current} → 可用：{latest}");
+    let mut summary = tr_format!(
+        "当前：{current} → 可用：{latest}",
+        "Current: {current} → Available: {latest}"
+    );
     if !notes.trim().is_empty() {
         summary.push_str(&format!("\n\n{}", notes.trim()));
     }
-    summary.push_str(&format!("\n\n{asset_line}\n发布摘要：{digest_status}"));
+    summary.push_str(&tr_format!(
+        "\n\n{asset_line}\n发布摘要：{digest_status}",
+        "\n\n{asset_line}\nRelease checksum: {digest_status}"
+    ));
     if !signing_ready {
         summary.push_str(
-            "\n\n当前构建未嵌入代码签名证书指纹，自动更新已停用。请点击「打开发布页」下载 Windows x64 EXE 安装包手动升级。",
+            tr!("\n\n当前构建未嵌入代码签名证书指纹，自动更新已停用。请点击「打开发布页」下载 Windows x64 EXE 安装包手动升级。", "\n\nAutomatic updates are disabled because this build has no signing certificate fingerprint. Select Open releases to download the Windows x64 EXE installer and update manually."),
         );
     } else if !sha256_verified
         || installer_size == 0
         || !installer_name.to_ascii_lowercase().ends_with(".exe")
     {
-        summary.push_str("\n\n请点击「打开发布页」下载 Windows x64 EXE 安装包手动升级。");
+        summary.push_str(tr!("\n\n请点击「打开发布页」下载 Windows x64 EXE 安装包手动升级。", "\n\nSelect Open releases to download the Windows x64 EXE installer and update manually."));
     }
     if let Some(url) = release_url {
-        summary.push_str(&format!("\n官方发布页：{url}"));
+        summary.push_str(&tr_format!("\n官方发布页：{url}", "\nReleases: {url}"));
     }
     summary
 }

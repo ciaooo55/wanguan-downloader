@@ -15,18 +15,16 @@ pub(crate) fn task_is_active(status: &str) -> bool {
 /// or the local processing stage ("合并中"). The status line below never repeats these words.
 pub(crate) fn format_progress_headline(snapshot: &TaskSnapshot, progress_known: bool) -> String {
     if is_processing_status(&snapshot.status) {
-        return wanguan_client::TaskStatus::parse(&snapshot.status)
-            .map_or("本地处理中", |status| status.label())
-            .to_owned();
+        return task_status_label(&snapshot.status).to_owned();
     }
     let state = if snapshot.status == "failed" {
-        return "下载失败".into();
+        return tr!("下载失败", "Download failed").into();
     } else if snapshot.status == "paused" {
-        "已暂停"
+        tr!("已暂停", "Paused")
     } else if snapshot.is_live {
-        "正在录制"
+        tr!("正在录制", "Recording")
     } else {
-        "正在下载"
+        tr!("正在下载", "Downloading")
     };
     if progress_known {
         let percent = (task_progress(snapshot) * 100.0).floor() as u32;
@@ -45,15 +43,21 @@ pub(crate) fn format_progress_status_line(
     let downloaded = format_bytes(snapshot.downloaded_bytes);
     if is_processing_status(&snapshot.status) {
         return match processing_elapsed {
-            Some(seconds) => format!("{downloaded} · 已用时 {}", format_clock(seconds)),
+            Some(seconds) => tr_format!(
+                "{downloaded} · 已用时 {}",
+                "{downloaded} · Elapsed {}",
+                format_clock(seconds)
+            ),
             None => downloaded,
         };
     }
     let size = match snapshot.total_bytes.filter(|total| *total > 0) {
         Some(total) => format!("{downloaded} / {}", format_bytes(total)),
-        None if !snapshot.is_live && snapshot.total_ranges > 0 => format!(
+        None if !snapshot.is_live && snapshot.total_ranges > 0 => tr_format!(
             "{downloaded} · 分片 {}/{}",
-            snapshot.completed_ranges, snapshot.total_ranges
+            "{downloaded} · Segments {}/{}",
+            snapshot.completed_ranges,
+            snapshot.total_ranges
         ),
         None => downloaded,
     };
@@ -67,9 +71,14 @@ pub(crate) fn format_progress_status_line(
         .filter(|_| snapshot.speed_bytes_per_sec > 0)
     {
         if left >= 60 {
-            line.push_str(&format!(" · 剩余 {} 分 {} 秒", left / 60, left % 60));
+            line.push_str(&tr_format!(
+                " · 剩余 {} 分 {} 秒",
+                " · {}m {}s left",
+                left / 60,
+                left % 60
+            ));
         } else {
-            line.push_str(&format!(" · 剩余 {left} 秒"));
+            line.push_str(&tr_format!(" · 剩余 {left} 秒", " · {left}s left"));
         }
     }
     line
@@ -159,8 +168,8 @@ pub(crate) fn apply_hud_task_action_result(
         {
             "".into()
         }
-        Ok(()) => "指令已发送".into(),
-        Err(error) => format!("操作失败：{error}").into(),
+        Ok(()) => tr!("指令已发送", "Command sent").into(),
+        Err(error) => tr_format!("操作失败：{error}", "Action failed: {error}").into(),
     });
 }
 
@@ -189,8 +198,9 @@ pub(crate) fn snapshot_folder(snapshot: &TaskSnapshot, fallback_dir: &str) -> Op
 pub(crate) fn build_progress_speed_data(task: &TaskSnapshot) -> (Vec<f32>, String) {
     let speeds = crate::speed_stats::summarize(task.speed_bytes_per_sec, &task.speed_history);
     let stats_text = if speeds.peak > 0 {
-        format!(
+        tr_format!(
             "峰值 {} · 平均 {}",
+            "Peak {} · Avg {}",
             format_speed(speeds.peak),
             format_speed(speeds.average)
         )
@@ -222,11 +232,11 @@ pub(crate) fn build_progress_speed_data(task: &TaskSnapshot) -> (Vec<f32>, Strin
 pub(crate) fn format_hud_connection_summary(task: &TaskSnapshot) -> String {
     if task.connection_parts.is_empty() {
         return if task.active_workers > 0 {
-            format!("{} 个活动连接", task.active_workers)
+            tr_format!("{} 个活动连接", "Connections: {}", task.active_workers)
         } else if task.status == "paused" {
-            "连接已暂停".into()
+            tr!("连接已暂停", "Connections paused").into()
         } else {
-            "单连接传输".into()
+            tr!("单连接传输", "Single connection").into()
         };
     }
     let done = task
@@ -240,8 +250,9 @@ pub(crate) fn format_hud_connection_summary(task: &TaskSnapshot) -> String {
         .filter(|part| part.state == "active")
         .count() as u32;
     let active = task.active_workers.max(active_parts);
-    format!(
+    tr_format!(
         "{active} 个连接 · 已完成 {done}/{} 段",
+        "Connections: {active} · Segments: {done}/{}",
         task.connection_parts.len()
     )
 }
@@ -793,7 +804,10 @@ pub(crate) fn render_progress_hud(
             .error_message
             .as_deref()
             .filter(|message| !message.trim().is_empty())
-            .unwrap_or("下载未能完成，请重试或查看任务详情")
+            .unwrap_or(tr!(
+                "下载未能完成，请重试或查看任务详情",
+                "Download failed. Retry or check task details."
+            ))
             .into()
     } else {
         format_progress_status_line(snapshot, processing_elapsed).into()

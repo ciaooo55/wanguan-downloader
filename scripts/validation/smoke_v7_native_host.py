@@ -115,7 +115,7 @@ def main() -> int:
     # 默认使用工作区缓存；调用方可用 --stage-root 显式指定，并把卷记入报告。
     stage_root = (Path(args.stage_root) if args.stage_root else test_tmp()).resolve()
     stage_root.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="hls-v7-native-host-", dir=str(stage_root)))
+    root = Path(tempfile.mkdtemp(prefix="wanguan-native-host-", dir=str(stage_root)))
     # The Native Host resolves its Core by the installed product name next to its
     # own executable, so stage both binaries under product names in an isolated
     # directory instead of depending on the caller's build layout.

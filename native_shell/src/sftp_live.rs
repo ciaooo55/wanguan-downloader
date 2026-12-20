@@ -437,7 +437,7 @@ mod tests {
 
         for (command, expected) in [("pause", "paused"), ("cancel", "canceled")] {
             let root = std::env::temp_dir().join(format!(
-                "hls-sftp-live-control-{}-{command}",
+                "wanguan-sftp-live-control-{}-{command}",
                 std::process::id()
             ));
             let _ = std::fs::remove_dir_all(&root);

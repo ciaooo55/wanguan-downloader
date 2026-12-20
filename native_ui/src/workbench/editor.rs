@@ -4,7 +4,7 @@ use super::*;
 
 pub(super) fn hide_task_editor(editor: &TaskEditorWindow) {
     editor.set_cookie("".into());
-    editor.set_headers("".into());
+    editor.set_transfer(Default::default());
     if editor.get_mode().as_str() == "curl" {
         editor.set_url("".into());
     }
@@ -92,7 +92,7 @@ impl Workbench {
         let mut labels: Vec<slint::SharedString> = Vec::new();
         let mut names: Vec<slint::SharedString> = Vec::new();
         if !audio.is_empty() {
-            labels.push("自动选择".into());
+            labels.push(tr!("自动选择", "Auto").into());
             names.push("".into());
             for track in &audio {
                 labels.push(track.label.clone().into());
@@ -136,7 +136,13 @@ impl Workbench {
         }
         self.reject_pending_editor_handoff();
         let Ok(editor) = TaskEditorWindow::new() else {
-            self.show_notice("error", "无法创建下载编辑窗口");
+            self.show_notice(
+                "error",
+                tr!(
+                    "无法创建下载编辑窗口",
+                    "Could not open the download editor."
+                ),
+            );
             return None;
         };
         native_window::inherit_appearance(&editor, &self.window);
@@ -150,7 +156,7 @@ impl Workbench {
         if let Some(CorePipeResponse::Settings { download_dir, .. }) =
             self.settings_response.borrow().as_ref()
         {
-            editor.set_download_dir(download_dir.clone().into());
+            editor.set_default_dir(download_dir.clone().into());
         }
         #[cfg(not(test))]
         if allow_passive_clipboard {
@@ -176,7 +182,8 @@ impl Workbench {
         });
         let weak = Rc::downgrade(self);
         let editor_weak_url = editor.as_weak();
-        editor.on_url_edited(move |_| {
+        let previous_url = RefCell::new(editor.get_url().to_string());
+        editor.on_url_edited(move |url| {
             let (Some(this), Some(editor)) = (weak.upgrade(), editor_weak_url.upgrade()) else {
                 return;
             };
@@ -185,12 +192,47 @@ impl Workbench {
                 update_batch_preview(&editor);
                 return;
             }
+            let old_url = previous_url.replace(url.to_string());
+            let handoff = this.editor_handoff.borrow();
+            let previous = if old_url.is_empty() {
+                handoff.as_ref().map_or("", |offer| offer.url.as_str())
+            } else {
+                old_url.as_str()
+            };
+            if editor.get_mode() == "new"
+                && !previous.is_empty()
+                && !same_http_origin(previous, &url)
+            {
+                let mut options = editor.get_transfer();
+                let mut removed = false;
+                let safe: Vec<_> = options
+                    .headers
+                    .lines()
+                    .filter(|line| {
+                        let private = line.split_once(':').is_some_and(|(name, _)| {
+                            wanguan_client::request_validation::sensitive_header_name(name)
+                        });
+                        removed |= private;
+                        !private
+                    })
+                    .collect();
+                if removed || !editor.get_cookie().is_empty() || !editor.get_body_path().is_empty()
+                {
+                    options.headers = safe.join("\n").into();
+                    editor.set_transfer(options);
+                    editor.set_cookie("".into());
+                    editor.set_body_path("".into());
+                    editor.set_result_tone("warning".into());
+                    editor
+                        .set_result(tr!("下载来源已变更，已清除敏感请求头、Cookie 和请求正文。", "The download source changed. Sensitive headers, cookies and the request body have been cleared.").into());
+                }
+            }
             if editor.get_suggested_filename() {
                 editor.set_filename("".into());
                 editor.set_suggested_filename(false);
             }
             if !editor.get_manual_kind() {
-                editor.set_kind("自动识别".into());
+                editor.set_kind(EDITOR_KINDS[0].0.into());
             }
             this.set_probed_variants(&editor, &[]);
         });
@@ -216,7 +258,13 @@ impl Workbench {
             slint::CloseRequestResponse::KeepWindowShown
         });
         if let Err(error) = editor.show() {
-            self.show_notice("error", format!("无法显示下载编辑窗口：{error}"));
+            self.show_notice(
+                "error",
+                tr_format!(
+                    "无法显示下载编辑窗口：{error}",
+                    "Could not show the download editor: {error}"
+                ),
+            );
             return None;
         }
         native_window::prepare_dialog(
@@ -238,7 +286,11 @@ impl Workbench {
                 };
                 (
                     native_window::hwnd(editor.window()),
-                    editor.get_download_dir(),
+                    if editor.get_download_dir().trim().is_empty() {
+                        editor.get_default_dir()
+                    } else {
+                        editor.get_download_dir()
+                    },
                 )
             };
             if action == "folder" {
@@ -309,7 +361,13 @@ impl Workbench {
                     let probe_url = if editor.get_mode().as_str() == "curl" {
                         let Some(extracted) = extract_curl_probe_url(&spec.url) else {
                             editor.set_result_tone("warning".into());
-                            editor.set_result("未能从 cURL 命令中识别出有效链接".into());
+                            editor.set_result(
+                                tr!(
+                                    "未能从 cURL 命令中识别出有效链接",
+                                    "No valid URL found in the cURL command."
+                                )
+                                .into(),
+                            );
                             return;
                         };
                         extracted
@@ -364,7 +422,9 @@ impl Workbench {
                             );
                             if expansion.urls.is_empty() {
                                 editor.set_result_tone("warning".into());
-                                editor.set_result("请输入下载地址".into());
+                                editor.set_result(
+                                    tr!("请输入下载地址", "Enter a download URL.").into(),
+                                );
                                 return;
                             }
                             if expansion.truncated {
@@ -383,7 +443,7 @@ impl Workbench {
                                     .any(|url| !same_http_origin(&expansion.urls[0], url))
                             {
                                 editor.set_result_tone("warning".into());
-                                editor.set_result("含凭据或请求正文的任务请按同一协议、主机和端口分批添加，本次未创建任务。".into());
+                                editor.set_result(tr!("含凭据或请求正文的任务请按同一协议、主机和端口分批添加，本次未创建任务。", "Group requests with credentials or a request body by protocol, host and port. No tasks were added.").into());
                                 return;
                             }
                             submission.batch = Some(SubmittedBatch {
@@ -449,47 +509,48 @@ impl Workbench {
 }
 
 pub(super) fn http_origin(raw: &str) -> Option<(String, String, u16)> {
-    let trimmed = raw.trim();
-    let (scheme_raw, rest) = trimmed.split_once("://")?;
-    let scheme = scheme_raw.to_ascii_lowercase();
-    let default_port = match scheme.as_str() {
-        "http" => 80u16,
-        "https" => 443u16,
+    let authority = wanguan_client::url_authority::parse_url_authority(raw)?;
+    let default_port = match authority.scheme.as_str() {
+        "http" => 80,
+        "https" => 443,
         _ => return None,
     };
-    let authority = rest.split(['/', '?', '#']).next().unwrap_or("");
-    let host_port = authority.rsplit('@').next().unwrap_or(authority).trim();
-    if host_port.is_empty() {
-        return None;
-    }
-    let (host, port) = if let Some(after_bracket) = host_port.strip_prefix('[') {
-        let (ipv6, tail) = after_bracket.split_once(']')?;
-        if ipv6.is_empty() {
-            return None;
-        }
-        let port = if tail.is_empty() {
-            default_port
-        } else {
-            let port_str = tail.strip_prefix(':')?;
-            port_str.parse::<u16>().ok().filter(|&p| p > 0)?
-        };
-        (format!("[{}]", ipv6.to_ascii_lowercase()), port)
-    } else if let Some((h, port_str)) = host_port.rsplit_once(':') {
-        if h.is_empty() || h.contains(':') {
-            return None;
-        }
-        let port = port_str.parse::<u16>().ok().filter(|&p| p > 0)?;
-        (h.to_ascii_lowercase(), port)
-    } else {
-        (host_port.to_ascii_lowercase(), default_port)
-    };
-    Some((scheme, host, port))
+    let host = authority.bracketed_host();
+    Some((
+        authority.scheme,
+        host,
+        authority.port.unwrap_or(default_port),
+    ))
 }
 
 pub(super) fn same_http_origin(left: &str, right: &str) -> bool {
     match (http_origin(left), http_origin(right)) {
         (Some(a), Some(b)) => a == b,
         _ => false,
+    }
+}
+
+impl crate::TransferOptions {
+    pub(crate) fn task_options(&self) -> Result<TaskSpec, String> {
+        let mut headers = std::collections::BTreeMap::new();
+        for line in self.headers.lines().filter(|line| !line.trim().is_empty()) {
+            let (name, value) = line.split_once(':').ok_or(tr!(
+                "请求头应为 Name: Value",
+                "Use Name: Value for request headers."
+            ))?;
+            if name.trim().is_empty() {
+                return Err(tr!("请求头名称不能为空", "Header names cannot be empty.").into());
+            }
+            headers.insert(name.trim().to_owned(), value.trim().to_owned());
+        }
+        Ok(TaskSpec {
+            headers,
+            speed_limit_kib: self.speed_limit.max(0) as u32,
+            proxy: self.proxy.trim().into(),
+            scheduled_start_at: self.start_at.trim().into(),
+            scheduled_stop_at: self.stop_at.trim().into(),
+            ..Default::default()
+        })
     }
 }
 
@@ -501,34 +562,24 @@ pub(super) fn editor_spec(
     let url = editor.get_url().trim().to_owned();
     if url.is_empty() {
         return Err(EditorValidationError {
-            message: "请输入下载地址".into(),
+            message: tr!("请输入下载地址", "Enter a download URL.").into(),
             advanced: false,
         });
     }
     let kind = editor_kind(editor.get_kind().as_str());
     let force_file = editor.get_manual_kind() && kind == Some(ResourceKind::File);
-    let mut headers = std::collections::BTreeMap::new();
-    for line in editor
-        .get_headers()
-        .lines()
-        .filter(|line| !line.trim().is_empty())
-    {
-        let Some((name, value)) = line.split_once(':') else {
-            return Err(EditorValidationError {
-                message: "请求头应为 Name: Value".into(),
+    let mut transfer =
+        editor
+            .get_transfer()
+            .task_options()
+            .map_err(|message| EditorValidationError {
+                message,
                 advanced: true,
-            });
-        };
-        if name.trim().is_empty() {
-            return Err(EditorValidationError {
-                message: "请求头名称不能为空".into(),
-                advanced: true,
-            });
-        }
-        headers.insert(name.trim().to_owned(), value.trim().to_owned());
-    }
+            })?;
     if !editor.get_cookie().trim().is_empty() {
-        headers.insert("Cookie".into(), editor.get_cookie().trim().to_owned());
+        transfer
+            .headers
+            .insert("Cookie".into(), editor.get_cookie().trim().to_owned());
     }
     let probed_variant = variants
         .get(editor.get_variant_index().max(0) as usize)
@@ -540,10 +591,8 @@ pub(super) fn editor_spec(
         filename: editor.get_filename().trim().into(),
         download_dir: editor.get_download_dir().trim().into(),
         request_method: editor.get_method().into(),
-        headers,
         body_path: editor.get_body_path().trim().into(),
         concurrency: editor.get_concurrency().max(0) as u32,
-        speed_limit_kib: editor.get_speed_limit().max(0) as u32,
         checksum: (!editor.get_checksum().trim().is_empty())
             .then(|| editor.get_checksum().trim().into()),
         mirrors: editor
@@ -553,15 +602,12 @@ pub(super) fn editor_spec(
             .filter(|url| !url.is_empty())
             .map(str::to_owned)
             .collect(),
-        proxy: editor.get_proxy().trim().into(),
         preferred_bandwidth: probed_variant.map_or(0, |value| value.bandwidth),
         preferred_height: probed_variant.map_or(0, |value| value.height),
         preferred_variant_id: probed_variant
             .map(|value| value.name.trim().to_owned())
             .unwrap_or_default(),
         preferred_audio: editor.get_preferred_audio().into(),
-        scheduled_start_at: editor.get_start_at().trim().into(),
-        scheduled_stop_at: editor.get_stop_at().trim().into(),
         queue_id: {
             let raw = editor.get_queue_id();
             let queue_id = raw.trim();
@@ -573,7 +619,7 @@ pub(super) fn editor_spec(
         },
         allow_duplicate: editor.get_allow_duplicate(),
         start_paused: editor.get_start_paused(),
-        ..Default::default()
+        ..transfer
     };
     if editor.get_mode().as_str() == "new" {
         if let Some(offer) = handoff {
@@ -634,6 +680,7 @@ fn remembered_folder_follows_successful_submission_not_the_current_editor() {
         "D:/Old",
         "default",
         Some("media".into()),
+        Default::default(),
     );
     wb.editor
         .borrow()
@@ -661,6 +708,7 @@ fn remembered_folder_follows_successful_submission_not_the_current_editor() {
         "E:/Next",
         "default",
         Some("other".into()),
+        Default::default(),
     );
     wb.editor_action("create");
     let WorkbenchJob::Batch(second, _) = submissions.try_recv().unwrap() else {
@@ -678,7 +726,7 @@ fn remembered_folder_follows_successful_submission_not_the_current_editor() {
     wb.response(CorePipeResponse::Error {
         request_id: Some(second),
         code: "invalid_path".into(),
-        message: "保存位置不可用".into(),
+        message: tr!("保存位置不可用", "Save location unavailable").into(),
     });
     assert!(saved.try_recv().is_err());
     assert!(wb.editor_submissions.borrow().is_empty());

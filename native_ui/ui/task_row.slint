@@ -52,14 +52,14 @@ export component TaskRowContent inherits Rectangle {
         : code == "failed" || code == "canceled" ? Tokens.fail
         : code == "completed" ? Tokens.done
         : Tokens.accent;
-    private property <string> percent: code == "merging" || code == "remuxing" ? "合并中" : code == "checking" ? "校验中" : processing ? "处理中" : floor(root.task.progress * 100) + "%";
+    private property <string> percent: code == "merging" || code == "remuxing" ? @tr("ui" => "合并中") : code == "checking" ? @tr("ui" => "校验中") : processing ? @tr("ui" => "处理中") : floor(root.task.progress * 100) + "%";
     private property <string> primary-icon: root.task.primary-action == "finish" ? "stop" : root.task.primary-action == "pause" ? "pause" : root.task.primary-action == "retry" ? "retry" : root.task.primary-action == "open" ? "file" : root.task.primary-action == "open_folder" ? "folder" : "play";
     private property <bool> show-actions: root.row-hovered || root.task.selected;
     private property <string> meta: root.task.protocol == "" ? root.task.metadata : root.task.metadata == "" ? root.task.protocol : root.task.protocol + " · " + root.task.metadata;
 
     if root.compact: HorizontalLayout {
         padding-left: 12px; padding-right: 8px; spacing: 12px;
-        HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: "选择 " + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
+        HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: @tr("ui" => "选择 ") + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
         FileTile { width: 28px; height: 28px; kind: root.task.kind; tint: Tokens.muted; y: (parent.height - self.height) / 2; }
         VerticalLayout {
             alignment: center; spacing: 4px; horizontal-stretch: 1; min-width: 0px;
@@ -78,7 +78,7 @@ export component TaskRowContent inherits Rectangle {
                     }
                     if root.task.note != "": Tooltip { text: @markdown("\{root.task.note}"); }
                 }
-                Text { text: root.task.speed == "—" ? "" : root.task.eta == "" ? root.task.speed : root.task.speed + " · 剩余 " + root.task.eta; color: Tokens.ink; font-size: Tokens.text-caption; }
+                Text { text: root.task.speed == "—" ? "" : root.task.eta == "" ? root.task.speed : root.task.speed + @tr("ui" => " · 剩余 ") + root.task.eta; color: Tokens.ink; font-size: Tokens.text-caption; }
             }
             ProgressTrack {
                 height: 3px;
@@ -100,7 +100,7 @@ export component TaskRowContent inherits Rectangle {
                 clicked => { root.select-row(root.task.id, false, false); root.action("task:" + root.task.primary-action); }
             }
             AppButton {
-                subtle: true; icon-only: true; icon: "more"; label: "更多操作：" + root.task.name;
+                subtle: true; icon-only: true; icon: "more"; label: @tr("ui" => "更多操作：") + root.task.name;
                 y: (parent.height - self.height) / 2;
                 clicked => { if !root.task.selected { root.select-row(root.task.id, false, false); } root.menu(self.absolute-position.x, self.absolute-position.y + self.height); }
             }
@@ -114,7 +114,7 @@ export component TaskRowContent inherits Rectangle {
 
             if column.id == "name": HorizontalLayout {
                 padding-left: 12px; padding-right: 12px; spacing: 12px;
-                HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: "选择 " + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
+                HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: @tr("ui" => "选择 ") + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
                 FileTile { width: 28px; height: 28px; kind: root.task.kind; tint: Tokens.muted; y: (parent.height - self.height) / 2; }
                 VerticalLayout {
                     alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0px;
@@ -158,7 +158,7 @@ export component TaskRowContent inherits Rectangle {
                     height: second-line.preferred-height;
                     second-line := Text {
                         width: parent.width;
-                        text: root.task.eta != "" ? "剩余 " + root.task.eta : root.task.note;
+                        text: root.task.eta != "" ? @tr("ui" => "剩余 ") + root.task.eta : root.task.note;
                         color: Tokens.faint; font-size: Tokens.text-caption; overflow: elide;
                     }
                     if root.task.eta == "": Tooltip { text: @markdown("\{root.task.note}"); }
@@ -184,7 +184,7 @@ export component TaskRowContent inherits Rectangle {
                     clicked => { root.select-row(root.task.id, false, false); root.action("task:" + root.task.primary-action); }
                 }
                 AppButton {
-                    subtle: true; icon-only: true; icon: "more"; label: "更多操作：" + root.task.name;
+                    subtle: true; icon-only: true; icon: "more"; label: @tr("ui" => "更多操作：") + root.task.name;
                     y: (parent.height - self.height) / 2;
                     clicked => { if !root.task.selected { root.select-row(root.task.id, false, false); } root.menu(self.absolute-position.x, self.absolute-position.y + self.height); }
                 }
@@ -195,9 +195,9 @@ export component TaskRowContent inherits Rectangle {
                         fill: drag.pressed ? Tokens.control-pressed : drag.has-hover ? Tokens.control-hover : transparent;
                     }
                     WorkbenchIcon { name: "drag"; ink: Tokens.faint; width: 14px; height: 14px; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
-                    Tooltip { text: @markdown("拖动调整队列顺序"); }
+                    Tooltip { text: @markdown("\{@tr("ui" => "拖动调整队列顺序")}"); }
                     drag := TouchArea {
-                        mouse-cursor: self.pressed ? grabbing : grab; accessible-role: button; accessible-label: "拖动调整队列顺序";
+                        mouse-cursor: self.pressed ? grabbing : grab; accessible-role: button; accessible-label: @tr("ui" => "拖动调整队列顺序");
                         pointer-event(event) => {
                             if event.kind == PointerEventKind.move && self.pressed { root.dragging(self.mouse-y - self.pressed-y); }
                             if event.kind == PointerEventKind.up || event.kind == PointerEventKind.cancel { root.end-drag(); }

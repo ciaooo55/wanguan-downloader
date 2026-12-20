@@ -26,7 +26,7 @@ def run(args):
     report = {'passed': False, 'checks': [], 'samples': [], 'source':
               'https://commons.wikimedia.org/wiki/File:JFK_inaugural_address.ogg'}
     driver = server = popup = page = sid = None
-    temporary = tempfile.TemporaryDirectory(prefix='hls-cloud-continuous-', dir=test_tmp())
+    temporary = tempfile.TemporaryDirectory(prefix='wanguan-cloud-continuous-', dir=test_tmp())
     key = args.key_file.read_text(encoding='utf-8-sig').strip() if args.key_file else ''
     if args.key_file:
         args.key_file.unlink()

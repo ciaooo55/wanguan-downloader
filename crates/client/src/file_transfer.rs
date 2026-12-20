@@ -654,7 +654,7 @@ mod tests {
     #[test]
     fn missing_files_are_rejected_before_changing_the_clipboard() {
         let missing =
-            std::env::temp_dir().join(format!("hls-missing-selection-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-missing-selection-{}", std::process::id()));
         assert!(!missing.exists());
         assert!(write_files(&[missing]).unwrap_err().contains("文件不存在"));
     }

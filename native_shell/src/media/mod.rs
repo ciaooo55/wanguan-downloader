@@ -9,9 +9,7 @@ mod identity;
 mod merge;
 pub(crate) mod preview;
 mod retry;
-pub(crate) use merge::{
-    hls_input_options, locate_ffmpeg, mux_av_with_offset, set_configured_ffmpeg,
-};
+pub(crate) use merge::{hls_input_options, locate_ffmpeg, mux_av_with_offset};
 mod start_time;
 mod subtitles;
 mod transfer;

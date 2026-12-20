@@ -8,6 +8,7 @@ impl CoreCoordinator {
         spec: TaskSpec,
         explicit: &ExplicitTaskSpecOverrides,
         parent_explicit_proxy: &str,
+        selected: bool,
     ) -> Result<Vec<EventEnvelope>, String> {
         let parent_url = spec.url.clone();
         let mut events = Vec::new();
@@ -15,7 +16,7 @@ impl CoreCoordinator {
             spec,
             explicit,
             parent_explicit_proxy,
-            false,
+            selected,
         )? {
             let child_explicit = if item.url == parent_url {
                 explicit.headers.clone()
@@ -51,15 +52,6 @@ impl CoreCoordinator {
         if spec.local_source_path.is_some() {
             return Ok(vec![(spec, String::new())]);
         }
-        let (auto, dirs) = {
-            let core = self.lock()?;
-            (
-                core.store().setting_bool("auto_category_dirs", false)?,
-                crate::category::parse_category_dirs(
-                    &core.store().setting_string("browser_category_dirs", "")?,
-                ),
-            )
-        };
         if let Some(imported) = crate::task_export::import_tasks_from_source(&spec.url)? {
             let settings = self.settings()?;
             let download_dir = settings.download_dir;
@@ -68,8 +60,14 @@ impl CoreCoordinator {
                 .map(|mut imported| {
                     reject_path_escape(&imported.download_dir)?;
                     // 导出的绝对目录可能属于另一台电脑；导入不能越过当前下载根目录。
-                    if constrain_untrusted_download_dir(&imported.download_dir, &download_dir)
-                        .is_err()
+                    if trust_download_dir {
+                        imported.download_dir = spec.download_dir.clone();
+                        imported.work_dir.clear();
+                    } else if constrain_untrusted_download_dir(
+                        &imported.download_dir,
+                        &download_dir,
+                    )
+                    .is_err()
                     {
                         imported.download_dir.clear();
                     }
@@ -90,15 +88,16 @@ impl CoreCoordinator {
                         crate::http_engine::http_fetch_url_allowed(m)
                             && crate::net_policy::url_allowed(m, &settings.allowed_hosts)
                     });
-                    let (imported, imported_ep) =
-                        self.apply_defaults_to_spec_with_explicit_proxy(imported, false)?;
+                    let (imported, imported_ep) = self
+                        .apply_defaults_to_spec_with_explicit_proxy(imported, trust_download_dir)?;
                     Ok((imported, imported_ep))
                 })
                 .collect();
         }
         let settings = self.settings()?;
         let parent_url = spec.url.clone();
-        self.expand_new_sources(spec, parent_explicit_proxy, auto, &dirs)?
+        let site_rules = crate::parse_site_rules(&settings.site_rules);
+        self.expand_new_sources(spec, parent_explicit_proxy)?
             .into_iter()
             .map(|mut child| {
                 let child_ep = if child.url != parent_url {
@@ -127,14 +126,6 @@ impl CoreCoordinator {
                     let (resolved_child, resolved_ep) =
                         self.apply_defaults_to_spec_with_explicit_proxy(child, trust_download_dir)?;
                     child = resolved_child;
-                    child.download_dir = crate::category::resolve_category_dir(
-                        &child.download_dir,
-                        &child.filename,
-                        &child.url,
-                        child.resource_kind,
-                        auto,
-                        &dirs,
-                    );
                     resolved_ep
                 } else {
                     parent_explicit_proxy.to_string()
@@ -146,6 +137,27 @@ impl CoreCoordinator {
                     crate::http_engine::http_fetch_url_allowed(mirror)
                         && crate::net_policy::url_allowed(mirror, &settings.allowed_hosts)
                 });
+                // Resolve once, after a list or Metalink has supplied the final child URL.
+                // A confirmed destination or a site-specific directory is already final.
+                let site_dir = explicit.download_dir.is_empty()
+                    && crate::site_rules::matching_rule(&site_rules, &child.url)
+                        .is_some_and(|rule| !rule.download_dir.trim().is_empty());
+                if !trust_download_dir && !site_dir {
+                    child.download_dir = crate::category::resolve_category_dir(
+                        &child.download_dir,
+                        &child.filename,
+                        &child.url,
+                        child.resource_kind,
+                        settings.auto_category,
+                        &settings.category_dirs,
+                    );
+                }
+                if Path::new(&child.download_dir).is_relative() {
+                    child.download_dir = constrain_untrusted_download_dir(
+                        &child.download_dir,
+                        &settings.download_dir,
+                    )?;
+                }
                 reject_path_escape(&child.download_dir)?;
                 if explicit.work_dir.is_empty() && settings.temp_dir.trim().is_empty() {
                     child.work_dir = child.download_dir.clone();
@@ -160,8 +172,6 @@ impl CoreCoordinator {
         &self,
         spec: TaskSpec,
         parent_explicit_proxy: &str,
-        auto: bool,
-        dirs: &crate::category::CategoryDirs,
     ) -> Result<Vec<TaskSpec>, String> {
         if let Some(links) = crate::link_file::expand_source(&spec.url)? {
             let mut specs = Vec::new();
@@ -170,16 +180,9 @@ impl CoreCoordinator {
                     continue;
                 }
                 if crate::looks_like_metalink(&url) {
-                    specs.extend(specs_from_metalink(&url, &spec, auto, dirs)?);
+                    specs.extend(specs_from_metalink(&url, &spec)?);
                 } else {
-                    specs.push(spec_from_url(
-                        &spec,
-                        &url,
-                        &spec.filename,
-                        auto,
-                        dirs,
-                        links.kind,
-                    ));
+                    specs.push(spec_from_url(&spec, &url, &spec.filename, links.kind));
                 }
             }
             if specs.is_empty() {
@@ -191,7 +194,7 @@ impl CoreCoordinator {
             return Err("本地文件不存在或无法导入".into());
         }
         if crate::looks_like_metalink(&spec.url) {
-            return specs_from_metalink(&spec.url, &spec, auto, dirs);
+            return specs_from_metalink(&spec.url, &spec);
         }
         let lower = spec.url.to_ascii_lowercase();
         if !spec.force_file && (lower.ends_with(".meta4") || lower.ends_with(".metalink")) {
@@ -212,16 +215,9 @@ impl CoreCoordinator {
                     .map_err(|error| error.to_string())
                 })
             })?;
-            return specs_from_metalink(&String::from_utf8_lossy(&body), &spec, auto, dirs);
+            return specs_from_metalink(&String::from_utf8_lossy(&body), &spec);
         }
-        Ok(vec![spec_from_url(
-            &spec,
-            &spec.url,
-            &spec.filename,
-            auto,
-            dirs,
-            None,
-        )])
+        Ok(vec![spec_from_url(&spec, &spec.url, &spec.filename, None)])
     }
 
     #[cfg(test)]
@@ -270,11 +266,14 @@ impl CoreCoordinator {
             // clients must not both commit after observing an absent task.
             match duplicate {
                 Some((task_id, _, false)) => {
+                    let english = core.uses_english();
                     return core.emit(CoreEvent::DuplicateOffered {
                         task_id,
                         action: "save_as".into(),
                         output_missing: false,
-                        message: "已有相同链接的任务，保存位置或下载设置不同。原任务未变更".into(),
+                        message: if english {
+                            "A task for this URL has a different folder or settings. It was left unchanged."
+                        } else { "已有相同链接的任务，保存位置或下载设置不同。原任务未变更" }.into(),
                     });
                 }
                 Some((task_id, status, true)) => {
@@ -417,20 +416,27 @@ impl CoreCoordinator {
         if spec.download_dir.trim().is_empty() {
             spec.download_dir = settings.download_dir.clone();
         }
-        if client_dir.is_empty() || trust_download_dir {
+        if (client_dir.is_empty() || trust_download_dir)
+            && Path::new(&spec.download_dir).is_absolute()
+        {
             reject_path_escape(&spec.download_dir)?;
         } else {
             spec.download_dir =
-                constrain_untrusted_download_dir(&client_dir, &settings.download_dir)?;
+                constrain_untrusted_download_dir(&spec.download_dir, &settings.download_dir)?;
         }
+        // 老配置可含相对路径，新任务以用户的下载根目录为基准，绝不依赖启动位置。
+        let temp_dir = settings.temp_dir.trim();
+        let temp_root = if temp_dir.is_empty() {
+            spec.download_dir.clone()
+        } else if Path::new(temp_dir).is_absolute() {
+            temp_dir.to_owned()
+        } else {
+            constrain_untrusted_download_dir(temp_dir, &settings.download_dir)?
+        };
         if spec.work_dir.trim().is_empty() {
-            spec.work_dir = if settings.temp_dir.trim().is_empty() {
-                spec.download_dir.clone()
-            } else {
-                settings.temp_dir.clone()
-            };
+            spec.work_dir = temp_root;
         } else if !trust_download_dir {
-            if settings.temp_dir.trim().is_empty() {
+            if temp_dir.is_empty() {
                 spec.work_dir =
                     constrain_untrusted_download_dir(&spec.work_dir, &spec.download_dir).or_else(
                         |_| {
@@ -438,8 +444,7 @@ impl CoreCoordinator {
                         },
                     )?;
             } else {
-                spec.work_dir =
-                    constrain_untrusted_download_dir(&spec.work_dir, &settings.temp_dir)?;
+                spec.work_dir = constrain_untrusted_download_dir(&spec.work_dir, &temp_root)?;
             }
         }
         reject_path_escape(&spec.work_dir)?;
@@ -530,9 +535,6 @@ impl CoreCoordinator {
             spec.concurrency = settings.default_concurrency.max(1) as u32;
         }
         spec.allow_duplicate |= settings.allow_duplicate;
-        if !settings.ffmpeg_path.trim().is_empty() {
-            validate_helper_executable(&settings.ffmpeg_path, &["ffmpeg", "ffmpeg.exe"])?;
-        }
         if !settings.default_user_agent.trim().is_empty()
             && header_value_allowed("User-Agent", &settings.default_user_agent)
             && !spec
@@ -677,15 +679,22 @@ impl CoreCoordinator {
             })
         {
             // 自动重试可能按覆盖策略替换用户的新文件。
-            return self.lock()?.emit(CoreEvent::DuplicateOffered {
+            let mut core = self.lock()?;
+            let english = core.uses_english();
+            return core.emit(CoreEvent::DuplicateOffered {
                 task_id,
                 action: "none".into(),
                 output_missing: true,
-                message: "原成品已被替换，请在任务列表中确认后重新下载".into(),
+                message: if english {
+                    "The original file was replaced. Check the task before downloading again."
+                } else {
+                    "原成品已被替换，请在任务列表中确认后重新下载"
+                }
+                .into(),
             });
         }
         let action = crate::duplicate::suggest_duplicate_action(status, output_missing);
-        let (action, message) = match action {
+        let (action, zh, en) = match action {
             "resume" | "retry" | "start" if !start_paused => {
                 let events = self.dispatch_inner(CoreCommand::TaskAction {
                     task_id: task_id.clone(),
@@ -694,16 +703,34 @@ impl CoreCoordinator {
                 self.start_next_queued(false)?;
                 return Ok(events);
             }
-            "open" => ("open", "该文件已下载，可在任务列表中打开"),
-            "focus" => ("focus", "该链接已有任务正在进行，可在任务列表中查看进度"),
-            "resume" | "retry" | "start" => ("none", "已有相同链接的任务，已保留原状态"),
-            _ => ("none", "任务列表中已有相同链接"),
+            "open" => (
+                "open",
+                "该文件已下载，可在任务列表中打开",
+                "Already downloaded. Open the file from the task list.",
+            ),
+            "focus" => (
+                "focus",
+                "该链接已有任务正在进行，可在任务列表中查看进度",
+                "This download is in progress. Check the task list for updates.",
+            ),
+            "resume" | "retry" | "start" => (
+                "none",
+                "已有相同链接的任务，已保留原状态",
+                "A task for this URL already exists. Its status was preserved.",
+            ),
+            _ => (
+                "none",
+                "任务列表中已有相同链接",
+                "This URL is already in the task list.",
+            ),
         };
-        self.lock()?.emit(CoreEvent::DuplicateOffered {
+        let mut core = self.lock()?;
+        let english = core.uses_english();
+        core.emit(CoreEvent::DuplicateOffered {
             task_id,
             action: action.into(),
             output_missing,
-            message: message.into(),
+            message: if english { en } else { zh }.into(),
         })
     }
 }
@@ -776,13 +803,11 @@ pub(super) fn decode_base64_bounded(value: &str, max_bytes: usize) -> Result<Vec
 pub(super) fn specs_from_metalink(
     text: &str,
     template: &TaskSpec,
-    auto: bool,
-    dirs: &crate::category::CategoryDirs,
 ) -> Result<Vec<TaskSpec>, String> {
     Ok(crate::parse_metalink(text)?
         .into_iter()
         .map(|file| {
-            let mut spec = spec_from_url(template, &file.url, &file.name, auto, dirs, None);
+            let mut spec = spec_from_url(template, &file.url, &file.name, None);
             spec.mirrors = file.mirrors;
             spec.checksum = (!file.checksum.is_empty()).then_some(file.checksum);
             spec.expected_size = (file.size > 0).then_some(file.size);
@@ -795,8 +820,6 @@ pub(super) fn spec_from_url(
     template: &TaskSpec,
     url: &str,
     filename: &str,
-    auto: bool,
-    dirs: &crate::category::CategoryDirs,
     known_kind: Option<crate::ResourceKind>,
 ) -> TaskSpec {
     let mut spec = template.clone();
@@ -843,14 +866,6 @@ pub(super) fn spec_from_url(
         spec.filename = filename.to_string();
     }
     drop_cross_origin_task_secrets(&mut spec, &template.url, url);
-    spec.download_dir = crate::category::resolve_category_dir(
-        &template.download_dir,
-        &spec.filename,
-        &spec.url,
-        spec.resource_kind,
-        auto,
-        dirs,
-    );
     spec
 }
 

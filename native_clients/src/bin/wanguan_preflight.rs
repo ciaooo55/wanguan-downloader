@@ -812,7 +812,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
 
         let base = std::env::temp_dir().join(format!(
-            "hls-preflight-g10-1-{}-{}",
+            "wanguan-preflight-g10-1-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -823,8 +823,10 @@ mod tests {
         let resolved_deleted = resolve_existing_or_missing_path(&deleted_arg).unwrap();
         assert!(resolved_deleted.ends_with("deleted-install"));
         assert!(windows::files_unlocked(&resolved_deleted).is_ok());
-        let log_path =
-            std::env::temp_dir().join(format!("hls-preflight-test-log-{}.log", std::process::id()));
+        let log_path = std::env::temp_dir().join(format!(
+            "wanguan-preflight-test-log-{}.log",
+            std::process::id()
+        ));
         {
             let mut log = OpenOptions::new()
                 .create(true)
@@ -898,7 +900,7 @@ mod tests {
         use std::os::windows::fs::OpenOptionsExt;
 
         let root = std::env::temp_dir().join(format!(
-            "hls-preflight-dll-dir-{}-{}",
+            "wanguan-preflight-dll-dir-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

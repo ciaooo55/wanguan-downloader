@@ -41,6 +41,7 @@ def main():
     try:
         report['populated_core'] = seeded_tasks(engine, root)
         with Core(engine, root) as core:
+            core.call({'type': 'store_settings', 'request_id': 11, 'values': {'ui_language': 'zh-CN'}})
             frames = root/'redraw-times.json'
             env = {**os.environ, 'WANGUAN_DATA_DIR': str(root/'data'),
                    'WANGUAN_DOWNLOAD_DIR': str(root/'downloads'), 'WANGUAN_CORE_TCP': '1',

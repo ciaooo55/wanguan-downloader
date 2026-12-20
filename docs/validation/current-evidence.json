@@ -1,11 +1,11 @@
 {
-  "version": "1.0.0",
+  "version": "1.1.0",
   "status": "local_checks_completed",
   "checks": {
-    "native_shell_and_clients": { "passed": 1143, "ignored": 21 },
     "native_ui": { "passed": 234 },
-    "extension": "Targeted takeover, handoff and export tests and TypeScript checks passed.",
-    "installer": "NSIS compilation checked with fixture files only."
+    "extension": { "passed": 206 },
+    "native_shell_and_clients": "Targeted checks for download cache, settings, language, casting and bundled FFmpeg.",
+    "scope": "Development checks before packaging. Physical receivers and cloud translation quality were not tested."
   },
   "release_evidence": "See RELEASE-EVIDENCE.json on the matching GitHub Release for hosted checks against packaged binaries."
 }

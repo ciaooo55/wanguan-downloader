@@ -220,12 +220,13 @@ pub(crate) fn confirm_duplicate_notice(
 
 pub(crate) fn format_duplicate_notice(found: DuplicateMatch<'_>) -> (String, String) {
     let prefix = match found.kind {
-        DuplicateMatchKind::SameUrl => "已有同一地址的任务",
-        DuplicateMatchKind::SameTargetPath => "已有同一文件的任务",
+        DuplicateMatchKind::SameUrl => tr!("已有同一地址的任务", "Same URL"),
+        DuplicateMatchKind::SameTargetPath => tr!("已有同一文件的任务", "Same file"),
     };
     (
-        format!(
+        tr_format!(
             "{prefix}：{}（{}）",
+            "{prefix}: {} ({})",
             found.task.filename,
             task_status_label(&found.task.status)
         ),

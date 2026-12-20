@@ -244,7 +244,7 @@ mod tests {
     #[test]
     fn fallback_activity_starts_at_the_first_unfinished_byte() {
         let root =
-            std::env::temp_dir().join(format!("hls-v7-range-frontier-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-range-frontier-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let progress = root.join("progress.json");
         let ranges = progress.with_file_name("native-engine.ranges.json");
@@ -294,7 +294,7 @@ mod tests {
     #[test]
     fn counts_adjacent_active_worker_ranges_before_painting() {
         let root =
-            std::env::temp_dir().join(format!("hls-v7-active-ranges-{}", std::process::id()));
+            std::env::temp_dir().join(format!("wanguan-active-ranges-{}", std::process::id()));
         std::fs::create_dir_all(&root).unwrap();
         let progress = root.join("progress.json");
         std::fs::write(

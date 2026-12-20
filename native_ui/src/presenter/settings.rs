@@ -5,10 +5,12 @@ use crate::*;
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct PresenterSettings {
     pub(crate) download_dir: String,
+    pub(crate) auto_category: bool,
     pub(crate) category_media: String,
     pub(crate) category_program: String,
     pub(crate) category_archive: String,
     pub(crate) category_other: String,
+    pub(crate) site_rules: Vec<wanguan_client::site_rules::SiteRule>,
     pub(crate) queue_profiles: Vec<wanguan_client::QueueProfile>,
     pub(crate) recent_dirs: Vec<String>,
     pub(crate) speed_limit_kib: u64,
@@ -30,10 +32,12 @@ impl Default for PresenterSettings {
     fn default() -> Self {
         Self {
             download_dir: String::new(),
+            auto_category: false,
             category_media: String::new(),
             category_program: String::new(),
             category_archive: String::new(),
             category_other: String::new(),
+            site_rules: Vec::new(),
             queue_profiles: Vec::new(),
             recent_dirs: Vec::new(),
             speed_limit_kib: 0,
@@ -121,10 +125,12 @@ impl PresenterSettings {
     pub(crate) fn from_response(response: Option<&CorePipeResponse>) -> Self {
         let Some(CorePipeResponse::Settings {
             download_dir,
+            auto_category,
             category_dir_media,
             category_dir_program,
             category_dir_archive,
             category_dir_other,
+            site_rules,
             queue_profiles,
             speed_limit_kib,
             speed_limit_enabled,
@@ -141,10 +147,12 @@ impl PresenterSettings {
         };
         Self {
             download_dir: download_dir.clone(),
+            auto_category: *auto_category,
             category_media: category_dir_media.clone(),
             category_program: category_dir_program.clone(),
             category_archive: category_dir_archive.clone(),
             category_other: category_dir_other.clone(),
+            site_rules: wanguan_client::site_rules::parse_site_rules(site_rules),
             queue_profiles: queue_editor::ordered_profiles(queue_profiles),
             recent_dirs: Vec::new(),
             speed_limit_kib: *speed_limit_kib,
@@ -208,6 +216,20 @@ impl PresenterSettings {
         dirs
     }
 
+    pub(crate) fn offer_directory(&self, offer: &ResourceOffer, category: &str) -> String {
+        if offer.local_source_path.is_none() {
+            if let Some(rule) =
+                wanguan_client::site_rules::matching_rule(&self.site_rules, &offer.url)
+            {
+                let dir = rule.download_dir.trim();
+                if !dir.is_empty() {
+                    return dir.into();
+                }
+            }
+        }
+        self.directory_for(category)
+    }
+
     pub(crate) fn directory_for(&self, category: &str) -> String {
         let configured = match category {
             "media" => &self.category_media,
@@ -215,11 +237,12 @@ impl PresenterSettings {
             "archive" => &self.category_archive,
             _ => &self.category_other,
         };
-        if configured.trim().is_empty() {
-            self.download_dir.clone()
-        } else {
-            configured.clone()
-        }
+        wanguan_client::media_ext::category_directory(
+            &self.download_dir,
+            category,
+            configured,
+            self.auto_category,
+        )
     }
 
     pub(crate) fn remember(&mut self, category: &str, directory: String) {

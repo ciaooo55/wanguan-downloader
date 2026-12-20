@@ -45,7 +45,7 @@ def _write_artifact_manifest(
 ) -> None:
     payload: dict = {
         "schema": 1,
-        "product_version": "10.1.0",
+        "product_version": "1.0.0",
         "package_tier": "formal",
         "ui_runtime": "native",
     }
@@ -258,7 +258,7 @@ class TestSbomFfmpegIdentity(unittest.TestCase):
                     sys.executable,
                     str(SBOM_SCRIPT),
                     "--version",
-                    "10.1.0",
+                    "1.0.0",
                     "--output",
                     str(out_path),
                     "--ui-runtime",
@@ -279,7 +279,7 @@ class TestSbomFfmpegIdentity(unittest.TestCase):
             self.skipTest("Requires Python 3.11+ tomllib and PyYAML for full SBOM generation")
 
         sbom_a = SBOM.build_sbom(
-            "10.1.0",
+            "1.0.0",
             "native",
             ffmpeg_identity={
                 "version": self.expected_version,
@@ -288,7 +288,7 @@ class TestSbomFfmpegIdentity(unittest.TestCase):
             },
         )
         sbom_b = SBOM.build_sbom(
-            "10.1.0",
+            "1.0.0",
             "native",
             ffmpeg_identity={
                 "version": self.expected_version,

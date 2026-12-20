@@ -163,7 +163,10 @@ impl MediaController {
                 self.pending_stop.set(Some(id));
             }
         } else {
-            self.notice("命令队列已满，请稍后重试");
+            self.notice(tr!(
+                "命令队列已满，请稍后重试",
+                "Too many requests. Try again shortly."
+            ));
         }
         if sent && reset {
             self.pending_subtitle_reset.set(Some(id));
@@ -246,7 +249,7 @@ impl MediaController {
     fn show_player(self: &Rc<Self>) {
         if self.player.borrow().is_none() {
             let Ok(player) = PlayerWindow::new() else {
-                self.notice("无法创建播放器窗口");
+                self.notice(tr!("无法创建播放器窗口", "Could not open the player."));
                 return;
             };
             let weak = Rc::downgrade(self);
@@ -467,7 +470,7 @@ impl MediaController {
             return;
         }
         let mut audio = Vec::new();
-        let mut subtitles = vec!["关闭字幕".into()];
+        let mut subtitles = vec![tr!("关闭字幕", "Subtitles off").into()];
         let mut audio_ids = Vec::new();
         let mut subtitle_ids = vec!["no".to_owned()];
         let mut audio_index = 0;
@@ -574,7 +577,10 @@ impl MediaController {
             let success = matches!(response, CorePipeResponse::Events { events, .. }
                 if !events.iter().any(|event| matches!(event.event, CoreEvent::Error { .. })));
             if self.subtitles.borrow().playback_response(id, success) && !success {
-                self.notice("字幕播放控制失败，请手动控制播放");
+                self.notice(tr!(
+                    "字幕播放控制失败，请手动控制播放",
+                    "Playback control failed. Please control playback manually."
+                ));
             }
         }
         if self.pending_subtitle_reset.get().is_some() && self.pending_subtitle_reset.get() == id {
@@ -755,7 +761,10 @@ impl MediaController {
             });
             if !sent {
                 subtitles.playback_response(id, false);
-                self.notice("字幕播放控制未发送，请手动控制播放");
+                self.notice(tr!(
+                    "字幕播放控制未发送，请手动控制播放",
+                    "Playback command not sent. Please control playback manually."
+                ));
             }
         }
         view.translating = subtitles.enabled();
@@ -867,11 +876,11 @@ fn clock(seconds: f64) -> String {
 
 fn thumbnail(encoded: &str) -> Result<slint::Image, String> {
     if encoded.len() > 512 * 1024 {
-        return Err("预览图超过大小限制".into());
+        return Err(tr!("预览图超过大小限制", "The preview image is too large.").into());
     }
     let bytes = base64::engine::general_purpose::STANDARD
         .decode(encoded)
-        .map_err(|_| "预览图编码无效")?;
+        .map_err(|_| tr!("预览图编码无效", "Invalid preview image encoding"))?;
     let mut reader = image::ImageReader::with_format(Cursor::new(bytes), image::ImageFormat::Jpeg);
     let mut limits = image::Limits::default();
     limits.max_image_width = Some(512);
@@ -880,7 +889,12 @@ fn thumbnail(encoded: &str) -> Result<slint::Image, String> {
     reader.limits(limits);
     let image = reader
         .decode()
-        .map_err(|error| format!("预览图无法读取：{error}"))?
+        .map_err(|error| {
+            tr_format!(
+                "预览图无法读取：{error}",
+                "Could not read the preview image: {error}"
+            )
+        })?
         .to_rgba8();
     let buffer = slint::SharedPixelBuffer::<slint::Rgba8Pixel>::clone_from_slice(
         image.as_raw(),

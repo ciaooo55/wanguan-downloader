@@ -2,7 +2,8 @@ import { Tokens, WorkbenchIcon, AppButton, FieldLabel, HotLineEdit, HotCheckBox,
 export { Tokens, SegmentBlock } from "theme.slint";
 
 export { WorkbenchWindow, TaskRow, NavigationRow, TaskMenuRow, TaskColumn } from "workbench.slint";
-export { TaskEditorWindow } from "task_editor.slint";
+import { TransferFields, TransferOptions } from "task_editor.slint";
+export { TaskEditorWindow, TransferOptions } from "task_editor.slint";
 export { DetailsWindow, ConnectionRow } from "details.slint";
 export { SettingsWindow, SettingField, SiteRuleRow } from "settings.slint";
 export { QueueWindow } from "queues.slint";
@@ -70,9 +71,11 @@ export component ConfirmWindow inherits Window {
     min-height: 240px;
     preferred-width: 520px;
     private property <length> queue-height: root.queue_names.length > 1 ? 40px : 0px;
-    out property <length> dialog-height: root.details_expanded ? 560px + root.queue-height + (root.compact ? 16px : 0px)
+    in-out property <TransferOptions> transfer;
+    out property <bool> has-transfer: root.transfer.headers != "" || root.transfer.proxy != "" || root.transfer.speed-limit > 0 || root.transfer.start-at != "" || root.transfer.stop-at != "";
+    out property <length> dialog-height: root.details_expanded ? (root.is_local_payload ? 500px : 596px) + root.queue-height
         : root.duplicate_text != "" || root.error_text != "" || root.free_space_low ? 488px
-        : 356px + root.queue-height;
+        : 308px + root.queue-height + (root.recent_dirs.length > 1 ? 38px : 0px) + (root.suppress_site_kind && root.source_host != "" ? 40px : 0px);
     preferred-height: root.dialog-height;
     background: Tokens.dialog;
     in property <string> window_title;
@@ -107,7 +110,7 @@ export component ConfirmWindow inherits Window {
     in-out property <string> remaining;
     in-out property <bool> details_expanded: false;
     in-out property <int> expansion-lift;
-    in property <[string]> queue_names: ["默认队列"];
+    in property <[string]> queue_names: [@tr("ui" => "默认队列")];
     in-out property <int> queue_index: 0;
     in property <[RecentFolder]> recent_dirs;
     in-out property <int> recent_dir_index: -1;
@@ -157,7 +160,7 @@ export component ConfirmWindow inherits Window {
                         HorizontalLayout {
                             spacing: 9px;
                             Image { source: @image-url("../../assets/app-icon.png"); width: 22px; height: 22px; y: (parent.height - self.height) / 2; }
-                            Text { text: root.browser-saved ? "导入浏览器已下载的文件" : root.is_local_payload ? "保存网页导出文件" : root.live-recording ? "确认录制直播" : "确认下载"; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
+                            Text { text: root.browser-saved ? @tr("ui" => "导入浏览器已下载的文件") : root.is_local_payload ? @tr("ui" => "保存网页导出文件") : root.live-recording ? @tr("ui" => "确认录制直播") : @tr("ui" => "确认下载"); color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
                             Rectangle { horizontal-stretch: 1; }
                             if root.remaining != "": Rectangle {
                                 width: remaining-text.preferred-width + 16px; height: 21px; y: (parent.height - self.height) / 2; border-radius: self.height / 2; background: Tokens.info-bg; border-width: 1px; border-color: Tokens.accent-border;
@@ -204,13 +207,13 @@ export component ConfirmWindow inherits Window {
                                     HotLineEdit {
                                         text <=> root.filename;
                                         enabled: !root.busy;
-                                        accessible-label: "文件名";
+                                        accessible-label: @tr("ui" => "文件名");
                                         Tooltip { text: @markdown("\{root.filename}"); }
-                                        placeholder-text: "文件名";
+                                        placeholder-text: @tr("ui" => "文件名");
                                         edited => { root.command("filename_edited"); }
                                     }
                                     meta := Text {
-                                        text: root.browser-saved ? "取消保留原件，导入成功后移除浏览器副本" : root.resource_meta;
+                                        text: root.browser-saved ? @tr("ui" => "取消保留原件，导入成功后移除浏览器副本") : root.resource_meta;
                                         color: Tokens.muted; font-size: Tokens.text-caption; overflow: elide;
                                         Tooltip { text: @markdown("\{meta.text}"); }
                                     }
@@ -232,15 +235,15 @@ export component ConfirmWindow inherits Window {
                             error: true;
                             text: root.free_space_hint;
                             enabled: !root.busy;
-                            primary-label: "选择其他位置";
+                            primary-label: @tr("ui" => "选择其他位置");
                             primary => { root.command("browse"); }
                         }
 
                         if root.duplicate_text != "" && root.error_text == "" : ConfirmNotice {
                             text: root.duplicate_text;
                             enabled: !root.busy;
-                            primary-label: "查看已有任务";
-                            secondary-label: "另存为新文件";
+                            primary-label: @tr("ui" => "查看已有任务");
+                            secondary-label: @tr("ui" => "另存为新文件");
                             primary => { root.command("open_existing"); }
                             secondary => { root.command("rename_copy"); }
                         }
@@ -250,22 +253,22 @@ export component ConfirmWindow inherits Window {
                             HorizontalLayout {
                                 height: Tokens.control-height;
                                 spacing: 8px;
-                                FieldLabel { label: "保存到"; width: 42px; vertical-alignment: center; }
+                                FieldLabel { label: @tr("ui" => "保存到"); width: 50px; vertical-alignment: center; }
                                 HotLineEdit {
                                     text <=> root.download_dir;
                                     show-end-when-unfocused: true;
                                     Tooltip { text: @markdown("\{root.download_dir}"); }
                                     enabled: !root.busy;
                                     horizontal-stretch: 1;
-                                    accessible-label: "保存位置";
+                                    accessible-label: @tr("ui" => "保存位置");
                                     edited => { root.command("dir_edited"); }
                                 }
-                                if root.compact: AppButton { icon-only: true; icon: "folder"; label: "选择保存位置"; enabled: !root.busy; clicked => { root.command("browse"); } }
-                                if !root.compact: AppButton { label: "选择"; icon: "folder"; min-width: 64px; enabled: !root.busy; clicked => { root.command("browse"); } }
+                                if root.compact: AppButton { icon-only: true; icon: "folder"; label: @tr("ui" => "选择保存位置"); enabled: !root.busy; clicked => { root.command("browse"); } }
+                                if !root.compact: AppButton { label: @tr("ui" => "选择"); icon: "folder"; min-width: 64px; enabled: !root.busy; clicked => { root.command("browse"); } }
                             }
                             // 保存位置的附属信息一行放下：左边磁盘余量，右边「记住此分类的保存位置」。
                             HorizontalLayout {
-                                padding-left: root.compact ? 0px : 50px;
+                                padding-left: root.compact ? 0px : 58px;
                                 spacing: 5px;
                                 if root.free_space_hint != "" && !root.free_space_low: WorkbenchIcon { name: "disk"; ink: Tokens.faint; width: 12px; height: 12px; y: (parent.height - self.height) / 2; }
                                 if root.free_space_hint != "" && !root.free_space_low: Text {
@@ -278,7 +281,7 @@ export component ConfirmWindow inherits Window {
                                 Rectangle { horizontal-stretch: 1; }
                                 HotCheckBox {
                                     font-size: Tokens.text-caption;
-                                    text: "记住此分类的位置";
+                                    text: @tr("ui" => "记住此分类的位置");
                                     enabled: !root.busy;
                                     checked <=> root.remember_directory;
                                 }
@@ -289,7 +292,7 @@ export component ConfirmWindow inherits Window {
                             height: Tokens.control-height-small;
                             spacing: 0px;
                             alignment: start;
-                            FieldLabel { label: "常用"; width: 50px; vertical-alignment: center; }
+                            FieldLabel { label: @tr("ui" => "常用"); width: 50px; vertical-alignment: center; }
                             for dir[idx] in root.recent_dirs: VerticalLayout {
                                 if idx != root.recent_dir_index && idx < 4: HorizontalLayout {
                                     padding-right: 6px;
@@ -297,7 +300,7 @@ export component ConfirmWindow inherits Window {
                                         label: dir.label;
                                         accessible-label: dir.path;
                                         icon: "folder";
-                                        hint: "常用保存位置 " + dir.path;
+                                        hint: @tr("ui" => "常用保存位置 ") + dir.path;
                                         enabled: !root.busy;
                                         clicked => {
                                             root.recent_dir_index = idx;
@@ -309,16 +312,16 @@ export component ConfirmWindow inherits Window {
                             }
                         }
 
-                        HorizontalLayout {
+                        categories := HorizontalLayout {
                             height: 34px;
                             spacing: 8px;
-                            FieldLabel { label: "分类"; width: 42px; vertical-alignment: center; }
+                            FieldLabel { label: @tr("ui" => "分类"); width: 50px; vertical-alignment: center; }
                             SegmentedControl {
                                 horizontal-stretch: 1;
                                 y: (parent.height - self.height) / 2;
-                                a11y-label: "分类";
+                                a11y-label: @tr("ui" => "分类");
                                 enabled: !root.busy;
-                                labels: ["媒体", "程序", "压缩包", "其他"];
+                                labels: [@tr("ui" => "媒体"), @tr("ui" => "程序"), @tr("ui" => "压缩包"), @tr("ui" => "其他")];
                                 current: root.category == "media" ? 0 : root.category == "program" ? 1 : root.category == "archive" ? 2 : 3;
                                 selected(index) => {
                                     root.command("category:" + ["media", "program", "archive", "other"][index]);
@@ -329,12 +332,12 @@ export component ConfirmWindow inherits Window {
                         if root.queue_names.length > 1: HorizontalLayout {
                             height: Tokens.control-height;
                             spacing: 8px;
-                            FieldLabel { label: "队列"; width: 42px; vertical-alignment: center; }
+                            FieldLabel { label: @tr("ui" => "队列"); width: 50px; vertical-alignment: center; }
                             HotComboBox {
                                 height: Tokens.control-height;
                                 horizontal-stretch: 1;
                                 model: root.queue_names;
-                                a11y-label: "下载队列";
+                                a11y-label: @tr("ui" => "下载队列");
                                 enabled: !root.busy;
                                 property <int> bound: root.queue_index;
                                 current-index: root.queue_index;
@@ -344,27 +347,32 @@ export component ConfirmWindow inherits Window {
                         }
 
                         if (root.details_expanded || root.suppress_site_kind) && root.source_host != "" : CheckRow {
-                            label: "取消时，忽略本站同类下载提示";
+                            label: @tr("ui" => "取消时，忽略本站同类下载提示");
                             enabled: !root.busy;
                             checked <=> root.suppress_site_kind;
                             toggled(value) => { root.suppress_site_kind = value; }
                         }
-                        if root.details_expanded && !root.is_local_payload: HorizontalLayout {
-                            spacing: 6px;
-                            Text { text: "请求头、代理、限速与计划"; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-                            AppButton {
-                                label: "在主窗口编辑";
-                                icon: "settings";
-                                enabled: !root.busy;
-                                clicked => { root.command("open_editor"); }
+                        if root.details_expanded && !root.is_local_payload: VerticalLayout {
+                            spacing: Tokens.control-gap;
+                            HorizontalLayout {
+                                Text { text: @tr("ui" => "本次下载"); color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
+                                Rectangle { horizontal-stretch: 1; }
+                                AppButton {
+                                    label: @tr("ui" => "完整编辑器");
+                                    hint: @tr("ui" => "修改地址、请求方式、校验值或媒体轨道");
+                                    icon: "settings";
+                                    enabled: !root.busy;
+                                    clicked => { root.command("open_editor"); }
+                                }
                             }
+                            TransferFields { options <=> root.transfer; enabled: !root.busy; }
                         }
                         Rectangle {
                             height: root.details_expanded ? details.preferred-height : 0px;
                             opacity: root.details_expanded ? 1 : 0;
                             visible: self.height > 0px;
                             clip: true;
-                            animate height, opacity { duration: Tokens.motion-slow; easing: ease-out; }
+                            animate opacity { duration: Tokens.motion-slow; easing: ease-out; }
                             border-radius: Tokens.card-radius;
                             border-width: 1px;
                             border-color: Tokens.line;
@@ -375,13 +383,13 @@ export component ConfirmWindow inherits Window {
                                 padding: 10px;
                                 spacing: 5px;
                                 HorizontalLayout {
-                                    Text { text: "来源与请求"; color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; }
+                                    Text { text: @tr("ui" => "来源与请求"); color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; }
                                     Rectangle { horizontal-stretch: 1; }
                                     Text { text: root.request_context; color: Tokens.muted; font-size: Tokens.text-caption; }
                                 }
-                                if root.source_url != "" || root.source_host != "" : Text { text: "来源网页  " + (root.source_url != "" ? root.source_url : root.source_host); color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
-                                Text { text: "下载地址  " + root.url; color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
-                                Text { text: "保存为  " + (root.save_preview != "" ? root.save_preview : root.download_dir + (root.download_dir == "" ? "" : "\\") + root.filename); color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
+                                if root.source_url != "" || root.source_host != "" : Text { text: @tr("ui" => "来源网页  ") + (root.source_url != "" ? root.source_url : root.source_host); color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
+                                Text { text: @tr("ui" => "下载地址  ") + root.url; color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
+                                Text { text: @tr("ui" => "保存为  ") + (root.save_preview != "" ? root.save_preview : root.download_dir + (root.download_dir == "" ? "" : "\\") + root.filename); color: Tokens.muted; font-size: Tokens.text-caption; wrap: char-wrap; }
                                 Text { text: root.request_details; color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap; }
                             }
                         }
@@ -392,17 +400,22 @@ export component ConfirmWindow inherits Window {
                     height: Tokens.control-height;
                     spacing: root.compact ? 6px : 8px;
                     AppButton {
-                        label: root.details_expanded ? "收起" : "更多";
+                        label: root.details_expanded ? @tr("ui" => "收起") : root.has-transfer ? @tr("ui" => "已设置") : @tr("ui" => "更多");
                         icon-only: root.compact;
                         icon: root.details_expanded ? "chevron-up" : "chevron-down";
-                        checked: root.details_expanded;
+                        checked: root.details_expanded || root.has-transfer;
                         enabled: !root.busy;
-                        clicked => { root.reset-scroll(); root.command("more"); }
+                        clicked => {
+                            root.command("more");
+                            detail_scroll.viewport-y = root.details_expanded
+                                ? max(-categories.y, min(0px, detail_scroll.visible-height - detail_scroll.viewport-height))
+                                : 0px;
+                        }
                     }
                     Rectangle { horizontal-stretch: 1; }
-                    AppButton { label: "取消"; busy-label: "正在取消"; min-width: root.compact ? 56px : 64px; busy: root.busy && root.rejecting; enabled: !root.busy; clicked => { root.command("reject"); } }
-                    AppButton { label: root.browser-saved ? "稍后导入" : root.is_local_payload ? "稍后保存" : root.live-recording ? "稍后录制" : "稍后下载"; busy-label: "正在加入"; min-width: root.compact ? 72px : 78px; busy: root.busy && !root.rejecting && root.busy_action == "accept_paused"; enabled: !root.busy && root.filename != ""; clicked => { root.command("accept_paused"); } }
-                    AppButton { label: root.browser-saved ? "导入文件" : root.is_local_payload ? "保存文件" : root.live-recording ? "开始录制" : "开始下载"; busy-label: root.is_local_payload ? "正在保存" : "正在开始"; busy: root.busy && !root.rejecting && root.busy_action != "accept_paused"; min-width: root.compact ? 84px : 96px; primary: true; enabled: !root.busy && root.filename != ""; clicked => { root.command("accept"); } }
+                    AppButton { label: @tr("ui" => "取消"); busy-label: @tr("ui" => "正在取消"); min-width: root.compact ? 56px : 64px; busy: root.busy && root.rejecting; enabled: !root.busy; clicked => { root.command("reject"); } }
+                    AppButton { label: root.browser-saved ? @tr("ui" => "稍后导入") : root.is_local_payload ? @tr("ui" => "稍后保存") : root.live-recording ? @tr("ui" => "稍后录制") : @tr("ui" => "稍后下载"); busy-label: @tr("ui" => "正在加入"); min-width: root.compact ? 72px : 78px; busy: root.busy && !root.rejecting && root.busy_action == "accept_paused"; enabled: !root.busy && root.filename != ""; clicked => { root.command("accept_paused"); } }
+                    AppButton { label: root.browser-saved ? @tr("ui" => "导入文件") : root.is_local_payload ? @tr("ui" => "保存文件") : root.live-recording ? @tr("ui" => "开始录制") : @tr("ui" => "开始下载"); busy-label: root.is_local_payload ? @tr("ui" => "正在保存") : @tr("ui" => "正在开始"); busy: root.busy && !root.rejecting && root.busy_action != "accept_paused"; min-width: root.compact ? 84px : 96px; primary: true; enabled: !root.busy && root.filename != ""; clicked => { root.command("accept"); } }
                 }
             }
         }
@@ -424,7 +437,7 @@ export component ProgressWindow inherits Window {
     always-on-top: true;
     no-frame: true;
     // Rust 合成：「正在下载 · 42%」「已暂停 · 42%」「合并中」等，状态行就不再重复这些字。
-    in-out property <string> headline: "正在下载";
+    in-out property <string> headline: @tr("ui" => "正在下载");
     // 文件名按 split_name_tail 切成两段：filename 可省略，filename_tail（集数、扩展名）始终显示。
     in-out property <string> filename;
     in-out property <string> filename_tail;
@@ -489,7 +502,7 @@ export component ProgressWindow inherits Window {
                     }
                     if root.task_count > 1: HorizontalLayout {
                         spacing: 0px;
-                        AppButton { subtle: true; icon-only: true; icon: "chevron-left"; label: "上一个下载任务"; clicked => { root.command("prev_task"); } }
+                        AppButton { subtle: true; icon-only: true; icon: "chevron-left"; label: @tr("ui" => "上一个下载任务"); clicked => { root.command("prev_task"); } }
                         Text {
                             text: "\{root.task_index}/\{root.task_count}";
                             color: Tokens.muted;
@@ -498,17 +511,17 @@ export component ProgressWindow inherits Window {
                             horizontal-alignment: center;
                             min-width: 26px;
                         }
-                        AppButton { subtle: true; icon-only: true; icon: "chevron-right"; label: "下一个下载任务"; clicked => { root.command("next_task"); } }
+                        AppButton { subtle: true; icon-only: true; icon: "chevron-right"; label: @tr("ui" => "下一个下载任务"); clicked => { root.command("next_task"); } }
                     }
                     AppButton {
                         subtle: true;
                         icon-only: true;
                         icon: root.expanded ? "chevron-up" : "chevron-down";
                         checked: root.expanded;
-                        label: root.expanded ? "隐藏详情" : "显示详情";
+                        label: root.expanded ? @tr("ui" => "隐藏详情") : @tr("ui" => "显示详情");
                         clicked => { root.command("toggle_expand"); }
                     }
-                    AppButton { subtle: true; icon-only: true; icon: "close"; label: root.failed ? "关闭失败提示" : root.paused ? "隐藏进度窗口" : root.can-finish ? "隐藏进度窗口，录制继续" : "关闭进度窗口，下载继续"; clicked => { root.command("hide_progress"); } }
+                    AppButton { subtle: true; icon-only: true; icon: "close"; label: root.failed ? @tr("ui" => "关闭失败提示") : root.paused ? @tr("ui" => "隐藏进度窗口") : root.can-finish ? @tr("ui" => "隐藏进度窗口，录制继续") : @tr("ui" => "关闭进度窗口，下载继续"); clicked => { root.command("hide_progress"); } }
                 }
                 Rectangle { height: 6px; }
                 MiddleElideText { head: root.filename; tail: root.filename_tail; font-size: Tokens.text-subtitle; font-weight: 600; }
@@ -531,27 +544,27 @@ export component ProgressWindow inherits Window {
                         icon: "pause";
                         alt-icon: root.failed ? "retry" : "play";
                         alternate: root.paused || root.failed;
-                        label: root.failed ? "重试" : root.paused ? "继续" : "暂停";
+                        label: root.failed ? @tr("ui" => "重试") : root.paused ? @tr("ui" => "继续") : @tr("ui" => "暂停");
                         busy: root.action_busy && (root.pending_action == "pause" || root.pending_action == "resume" || root.pending_action == "retry");
                         enabled: !root.action_busy && !root.processing;
                         clicked => { root.command(root.failed ? "retry" : root.paused ? "resume" : "pause"); }
                     }
                     if root.can-finish: AppButton {
                         icon: "save";
-                        label: "结束并保存";
+                        label: @tr("ui" => "结束并保存");
                         busy: root.action_busy && root.pending_action == "finish";
                         enabled: !root.action_busy;
                         clicked => { root.command("finish"); }
                     }
                     if root.can-finish: AppButton {
-                        label: "取消录制";
+                        label: @tr("ui" => "取消录制");
                         danger: true;
                         busy: root.action_busy && root.pending_action == "cancel";
                         enabled: !root.action_busy;
                         clicked => { root.command("cancel"); }
                     }
                     if !root.can-finish && !root.failed: AppButton {
-                        label: "取消下载";
+                        label: @tr("ui" => "取消下载");
                         danger: true;
                         busy: root.action_busy && root.pending_action == "cancel";
                         enabled: !root.action_busy;
@@ -566,23 +579,23 @@ export component ProgressWindow inherits Window {
                     animate color { duration: Tokens.motion-fast; }
                     Tooltip { text: @markdown("\{root.action_text != "" ? root.action_text : root.status_line}"); }
                 }
-                if root.failed && !root.expanded: HorizontalLayout {
+                if root.failed && (!root.expanded || root.can-refresh): HorizontalLayout {
                     padding-top: 8px;
                     spacing: 8px;
                     if root.can-refresh: HotLineEdit {
                         text <=> root.refresh-url;
-                        accessible-label: "新下载地址";
-                        placeholder-text: "粘贴新下载地址";
+                        accessible-label: @tr("ui" => "新下载地址");
+                        placeholder-text: @tr("ui" => "粘贴新下载地址");
                         enabled: !root.action_busy;
                         accepted => { if self.text != "" { root.command("refresh_url"); } }
                     }
                     if root.can-refresh: AppButton {
-                        label: "更新并继续";
+                        label: @tr("ui" => "更新并继续");
                         enabled: !root.action_busy && root.refresh-url != "";
                         clicked => { root.command("refresh_url"); }
                     }
                     if !root.can-refresh: Rectangle { horizontal-stretch: 1; }
-                    AppButton { label: root.can-refresh ? "查看任务" : "查看失败任务"; icon: "details"; icon-only: root.can-refresh; clicked => { root.command("open_workbench"); } }
+                    if !root.expanded: AppButton { label: root.can-refresh ? @tr("ui" => "查看任务") : @tr("ui" => "查看失败任务"); icon: "details"; icon-only: root.can-refresh; clicked => { root.command("open_workbench"); } }
                 }
                 // 详情：不用 if，高度从 0 展开到内容高度并淡入（收起反之）；窗口尺寸由 Rust 同步切换。
                 Rectangle {
@@ -609,9 +622,9 @@ export component ProgressWindow inherits Window {
                             spacing: 8px;
                             HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "速度"; color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
+                                Text { text: @tr("ui" => "速度"); color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
                                 Text {
-                                    text: root.speed_stats != "" ? root.speed_stats : "等待采样";
+                                    text: root.speed_stats != "" ? root.speed_stats : @tr("ui" => "等待采样");
                                     color: Tokens.muted;
                                     font-size: Tokens.text-caption;
                                     horizontal-alignment: right;
@@ -620,10 +633,10 @@ export component ProgressWindow inherits Window {
                                     horizontal-stretch: 1;
                                 }
                             }
-                            SpeedHistory { height: 30px; samples: root.speed_history; tint: root.tint; }
+                            if !root.failed: SpeedHistory { height: 30px; samples: root.speed_history; tint: root.tint; }
                             HorizontalLayout {
                                 spacing: 6px;
-                                Text { text: "连接"; color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
+                                Text { text: @tr("ui" => "连接"); color: Tokens.ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
                                 Text {
                                     text: root.connection_summary;
                                     color: Tokens.muted;
@@ -641,8 +654,8 @@ export component ProgressWindow inherits Window {
                     HorizontalLayout {
                         spacing: 8px;
                         alignment: end;
-                        AppButton { label: "打开目录"; icon: "folder"; enabled: root.can_open_folder; clicked => { root.command("open_folder"); } }
-                        AppButton { label: root.failed ? "查看失败任务" : "在主窗口查看"; icon: "details"; clicked => { root.command("open_workbench"); } }
+                        AppButton { label: @tr("ui" => "打开目录"); icon: "folder"; enabled: root.can_open_folder; clicked => { root.command("open_folder"); } }
+                        AppButton { label: root.failed ? @tr("ui" => "查看失败任务") : @tr("ui" => "在主窗口查看"); icon: "details"; clicked => { root.command("open_workbench"); } }
                     }
                 }
                 }
@@ -733,12 +746,12 @@ export component CompleteWindow inherits Window {
                                 WorkbenchIcon { name: "check"; ink: Tokens.on-accent; width: parent.width * 0.7; height: self.width; x: (parent.width - self.width) / 2; y: (parent.height - self.height) / 2; }
                             }
                         }
-                        Text { text: "下载完成"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; }
+                        Text { text: @tr("ui" => "下载完成"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; }
                         Rectangle { horizontal-stretch: 1; }
                     }
                 }
                 if root.power_hint == "" && root.power_seconds <= 0 : AppButton {
-                    icon: "close"; icon-only: true; subtle: true; label: "关闭下载完成窗口";
+                    icon: "close"; icon-only: true; subtle: true; label: @tr("ui" => "关闭下载完成窗口");
                     clicked => { root.command("hide_complete"); }
                 }
             }
@@ -780,7 +793,7 @@ export component CompleteWindow inherits Window {
                         spacing: 6px;
                         WorkbenchIcon { name: "queued"; ink: Tokens.warn; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
                         power-text := Text {
-                            text: root.power_action_label == "" ? root.power_hint : root.power_seconds > 0 ? "将在 \{root.power_seconds} 秒后\{root.power_action_label}" : "即将\{root.power_action_label}";
+                            text: root.power_action_label == "" ? root.power_hint : root.power_seconds > 0 ? @tr("ui" => "将在 {} 秒后{}", root.power_seconds, root.power_action_label) : @tr("ui" => "即将{}", root.power_action_label);
                             color: Tokens.ink; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1;
                         }
                     }
@@ -799,16 +812,16 @@ export component CompleteWindow inherits Window {
                         spacing: 6px;
                         alignment: start;
                         AppButton {
-                            label: root.power_action_label != "" ? "取消" + root.power_action_label : "取消操作";
-                            busy-label: "正在取消";
+                            label: root.power_action_label != "" ? @tr("ui" => "取消{}", root.power_action_label) : @tr("ui" => "取消操作");
+                            busy-label: @tr("ui" => "正在取消");
                             busy: root.action_busy && root.pending-action == "cancel_power";
                             enabled: !root.action_busy || root.opening-file;
                             danger: true;
                             clicked => { root.command("cancel_power"); }
                         }
                         AppButton {
-                            label: "立即执行";
-                            busy-label: "正在执行";
+                            label: @tr("ui" => "立即执行");
+                            busy-label: @tr("ui" => "正在执行");
                             busy: root.action_busy && root.pending-action == "confirm_power";
                             enabled: !root.action_busy;
                             clicked => { root.command("confirm_power"); }
@@ -838,8 +851,8 @@ export component CompleteWindow inherits Window {
             HorizontalLayout {
                 spacing: 8px;
                 Rectangle { horizontal-stretch: 1; }
-                AppButton { label: "打开目录"; icon: "folder"; busy-label: "正在打开"; busy: root.action_busy && root.pending-action == "open_folder"; enabled: root.task_id != "" && !root.action_busy; clicked => { root.command("open_folder"); } }
-                AppButton { label: "打开文件"; icon: "file"; busy-label: "正在打开"; busy: root.action_busy && root.pending-action == "open_file"; enabled: root.task_id != "" && !root.action_busy; primary: true; clicked => { root.command("open_file"); } }
+                AppButton { label: @tr("ui" => "打开目录"); icon: "folder"; busy-label: @tr("ui" => "正在打开"); busy: root.action_busy && root.pending-action == "open_folder"; enabled: root.task_id != "" && !root.action_busy; clicked => { root.command("open_folder"); } }
+                AppButton { label: @tr("ui" => "打开文件"); icon: "file"; busy-label: @tr("ui" => "正在打开"); busy: root.action_busy && root.pending-action == "open_file"; enabled: root.task_id != "" && !root.action_busy; primary: true; clicked => { root.command("open_file"); } }
             }
         }
     }

@@ -14,7 +14,9 @@ use worker::*;
 
 use crate::queue_editor::QueueEditor;
 use crate::{
-    file_dialogs, native_window, settings_editor::SettingsEditor, task_list::TaskList,
+    file_dialogs, native_window,
+    settings_editor::{SettingsEditor, SettingsGroup},
+    task_list::TaskList,
     DetailsWindow, NavigationRow, TaskEditorWindow, TaskMenuRow, TaskRow, Tokens, WorkbenchWindow,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
@@ -112,7 +114,7 @@ pub struct Workbench {
     details_requests: RefCell<HashMap<u64, DetailsPendingRequest>>,
     settings: RefCell<Option<SettingsEditor>>,
     settings_response: RefCell<Option<CorePipeResponse>>,
-    settings_open_id: Cell<Option<u64>>,
+    settings_open: Cell<Option<(u64, SettingsGroup)>>,
     settings_save_id: Cell<Option<u64>>,
     speed_limit_toggle: RefCell<Option<(u64, u64, bool, u64)>>,
     queues: RefCell<Option<QueueEditor>>,
@@ -143,25 +145,10 @@ impl Workbench {
             self.set_browser_connected(false);
         }
         self.window.set_engine_online(online);
-        self.window.set_connection(
-            if online {
-                "下载引擎已连接"
-            } else {
-                "正在重连下载引擎…"
-            }
-            .into(),
-        );
     }
 
     pub fn set_browser_connected(&self, connected: bool) {
-        self.window.set_browser_status(
-            if connected {
-                "浏览器已连接"
-            } else {
-                "浏览器未连接"
-            }
-            .into(),
-        );
+        self.window.set_browser_connected(connected);
         if let Some(system) = self.system.borrow().as_ref() {
             system.sync_browser_connection(connected);
         }
@@ -304,14 +291,7 @@ impl Workbench {
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let window = WorkbenchWindow::new()?;
         window.set_product_version(env!("CARGO_PKG_VERSION").into());
-        window.set_browser_status(
-            if browser_connected {
-                "浏览器已连接"
-            } else {
-                "浏览器未连接"
-            }
-            .into(),
-        );
+        window.set_browser_connected(browser_connected);
         native_window::apply_appearance(&window, dark, reduce_motion);
         let state = Rc::new(RefCell::new(TaskList::default()));
         state.borrow_mut().replace(tasks, sequence);
@@ -348,7 +328,7 @@ impl Workbench {
             details_requests: RefCell::new(HashMap::new()),
             settings: RefCell::new(None),
             settings_response: RefCell::new(None),
-            settings_open_id: Cell::new(None),
+            settings_open: Cell::new(None),
             settings_save_id: Cell::new(None),
             speed_limit_toggle: RefCell::new(None),
             exports: RefCell::new(HashMap::new()),
@@ -535,7 +515,13 @@ impl Workbench {
             if let Some(this) = weak.upgrade() {
                 let state = this.state.borrow();
                 if state.sort != "queue:asc" && state.sort != "queue" {
-                    this.show_notice("warning", "请先在工具中选择“队列顺序”，再拖动排序");
+                    this.show_notice(
+                        "warning",
+                        tr!(
+                            "请先在工具中选择“队列顺序”，再拖动排序",
+                            "Select “Sort by queue order” in More before dragging tasks."
+                        ),
+                    );
                     return;
                 }
                 if id == target {
@@ -548,7 +534,13 @@ impl Workbench {
                     return;
                 };
                 if source.queue_id != destination.queue_id {
-                    this.show_notice("warning", "请使用“移动到队列”跨队列调整任务");
+                    this.show_notice(
+                        "warning",
+                        tr!(
+                            "请使用“移动到队列”跨队列调整任务",
+                            "Use “Move to queue” to move tasks between queues."
+                        ),
+                    );
                     return;
                 }
                 let before = if source.queue_index < destination.queue_index {
@@ -727,7 +719,13 @@ impl Workbench {
             if let Some(this) = weak.upgrade() {
                 match serde_json::from_str::<CorePipeResponse>(&json) {
                     Ok(response) => this.response(response),
-                    Err(error) => this.show_notice("error", format!("响应无法读取：{error}")),
+                    Err(error) => this.show_notice(
+                        "error",
+                        tr_format!(
+                            "响应无法读取：{error}",
+                            "Could not read the response: {error}"
+                        ),
+                    ),
                 }
             }
         });
@@ -984,7 +982,13 @@ impl Workbench {
             return;
         }
         if self.visible_editor().is_some() {
-            self.show_notice("info", "已保留当前编辑内容，新复制的链接可稍后粘贴");
+            self.show_notice(
+                "info",
+                tr!(
+                    "已保留当前编辑内容，新复制的链接可稍后粘贴",
+                    "Your edits are intact. You can paste the copied link later."
+                ),
+            );
             return;
         }
         let _ = self.show();
@@ -995,9 +999,17 @@ impl Workbench {
             editor.set_result_tone("info".into());
             editor.set_result(
                 if urls.len() > 1 {
-                    format!("已从剪贴板识别 {} 个下载链接", urls.len())
+                    tr_format!(
+                        "已从剪贴板识别 {} 个下载链接",
+                        "Found {} download links on the clipboard",
+                        urls.len()
+                    )
                 } else {
-                    "已从剪贴板识别下载链接".into()
+                    tr!(
+                        "已从剪贴板识别下载链接",
+                        "Found a download link on the clipboard"
+                    )
+                    .into()
                 }
                 .into(),
             );
@@ -1011,8 +1023,8 @@ impl Workbench {
         download_dir: &str,
         queue_id: &str,
         remember_category: Option<String>,
+        transfer: crate::TransferOptions,
     ) -> bool {
-        let _ = self.show();
         let Some(editor) = self.open_editor_with_prefill("new", false) else {
             return false;
         };
@@ -1040,7 +1052,7 @@ impl Workbench {
             } else if offer.preferred_height > 0 {
                 format!("{}p", offer.preferred_height)
             } else {
-                "已选流轨道".into()
+                tr!("已选流轨道", "Selected stream").into()
             };
             let variant = StreamVariant {
                 label: variant_label.clone(),
@@ -1063,10 +1075,16 @@ impl Workbench {
             editor.set_variant_index(0);
         }
         self.sync_editor_queues(&editor, Some(queue_id));
-        let has_advanced = editor.get_has_advanced_values();
-        editor.set_advanced_expanded(has_advanced);
+        editor.set_transfer(transfer);
+        editor.set_advanced_expanded(true);
         editor.set_result_tone("info".into());
-        editor.set_result("已载入当前下载信息，可调整高级参数后添加任务".into());
+        editor.set_result(
+            tr!(
+                "已载入当前下载信息，可调整高级参数后添加任务",
+                "Download details loaded. Review advanced options before adding the task."
+            )
+            .into(),
+        );
         true
     }
 
@@ -1086,9 +1104,11 @@ impl Workbench {
         let loaded = self.settings_response.borrow().is_some();
         editor.set_queues_loaded(loaded);
         if !loaded {
-            editor.set_queue_names(ModelRc::new(VecModel::from(vec![
-                "正在读取下载队列…".into()
-            ])));
+            editor.set_queue_names(ModelRc::new(VecModel::from(vec![tr!(
+                "正在读取下载队列…",
+                "Loading queues…"
+            )
+            .into()])));
             editor.set_queue_index(0);
             if !current.is_empty() {
                 editor.set_queue_id(current.into());
@@ -1124,7 +1144,13 @@ impl Workbench {
             WorkbenchJob::Request(request) => request.request_id(),
         };
         if commands.try_send(job).is_err() {
-            self.show_notice("error", "操作队列已满或连接关闭，请稍后重试");
+            self.show_notice(
+                "error",
+                tr!(
+                    "操作队列已满或连接关闭，请稍后重试",
+                    "The action queue is full or the connection closed. Try again later."
+                ),
+            );
             false
         } else {
             if let Some(id) = id {
@@ -1146,7 +1172,10 @@ impl Workbench {
 
     fn open_service_settings(self: &Rc<Self>, mode: &str, host: &str) {
         if self.settings_save_id.get().is_some() {
-            self.show_notice("warning", "请等待设置保存完成");
+            self.show_notice(
+                "warning",
+                tr!("请等待设置保存完成", "Wait for settings to finish saving."),
+            );
             return;
         }
         let request_owner = Rc::downgrade(self);
@@ -1183,9 +1212,13 @@ fn sync_settings_edit_status(editor: &SettingsEditor) {
     }
     if editor.has_unsaved_changes() {
         editor.window.set_status_tone("info".into());
-        editor
-            .window
-            .set_status("有未保存的更改，点击「保存设置」生效".into());
+        editor.window.set_status(
+            tr!(
+                "有未保存的更改，点击「保存设置」生效",
+                "Unsaved changes. Click Save to apply."
+            )
+            .into(),
+        );
     } else if editor.window.get_status_tone() != "success" {
         // Keep "设置已保存" when the SettingsChanged reload that follows a save arrives.
         editor.window.set_status("".into());
@@ -1248,9 +1281,8 @@ fn job_opens_shell_target(job: &WorkbenchJob) -> bool {
     }
 }
 
-/// The editor's "类型" combo box (`ui/task_editor.slint`), in model order. The combo
-/// hands its label back through the `kind` property; this table is the single place
-/// where those labels map to `ResourceKind`. `None` is "let Core decide".
+/// The editor passes stable kind values independent of the translated combo labels.
+/// None lets Core choose the resource kind.
 const EDITOR_KINDS: [(&str, Option<ResourceKind>); 5] = [
     ("自动识别", None),
     ("普通文件", Some(ResourceKind::File)),
@@ -1500,9 +1532,13 @@ fn is_http_like_url(url: &str) -> bool {
 
 fn format_speed_limit_pill(enabled: bool, kib: u64) -> String {
     if !enabled || kib == 0 {
-        return "全局限速：关".into();
+        return tr!("全局限速：关", "Speed limit: off").into();
     }
-    format!("全局限速：{}", crate::presenter::format_speed_limit(kib))
+    tr_format!(
+        "全局限速：{}",
+        "Speed limit: {}",
+        crate::presenter::format_speed_limit(kib)
+    )
 }
 
 fn update_batch_preview(editor: &TaskEditorWindow) {

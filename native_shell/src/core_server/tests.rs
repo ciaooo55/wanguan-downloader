@@ -49,7 +49,7 @@ fn product_bootstrap_removes_the_obsolete_first_run_legal_blocker() {
     );
 
     // The packaged first-run database must be equivalent to normal bootstrap.
-    let root = std::env::temp_dir().join(format!("hls-bootstrap-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-bootstrap-{}", std::process::id()));
     std::fs::create_dir(&root).unwrap();
     let path = root.join("data.db");
     crate::store::seed_server_database(&path).unwrap();
@@ -222,52 +222,60 @@ fn cold_start_ui_events_wake_presenter_and_replay_on_first_wait_events() {
 }
 
 #[test]
-fn theme_settings_validate_and_preserve_explicit_system() {
+fn theme_and_language_validate_and_preserve_explicit_system() {
     let server = CoreServer::in_memory().unwrap();
     let handler = server.handler();
-    let mode = |response| match response {
-        CorePipeResponse::Settings { theme_mode, .. } => theme_mode,
-        other => panic!("unexpected settings response: {other:?}"),
-    };
-    assert_eq!(
-        mode(handler(CorePipeRequest::LoadSettings { request_id: 1 })),
-        "system"
-    );
-    for (index, (key, value, expected)) in [
-        ("theme_mode", Value::String("light".into()), "light"),
-        ("theme_mode", Value::String("dark".into()), "dark"),
-        ("theme_mode", Value::String("system".into()), "system"),
-    ]
-    .into_iter()
-    .enumerate()
-    {
+    for (key, options) in [
+        ("theme_mode", ["light", "dark", "system"]),
+        ("ui_language", ["en", "zh-CN", "system"]),
+    ] {
+        let mode = |response| match response {
+            CorePipeResponse::Settings {
+                theme_mode,
+                ui_language,
+                ..
+            } => {
+                if key == "theme_mode" {
+                    theme_mode
+                } else {
+                    ui_language
+                }
+            }
+            other => panic!("unexpected settings response: {other:?}"),
+        };
         assert_eq!(
-            mode(handler(CorePipeRequest::StoreSetting {
-                request_id: index as u64 + 2,
-                key: key.into(),
-                value,
-            })),
-            expected
+            mode(handler(CorePipeRequest::LoadSettings { request_id: 1 })),
+            "system"
+        );
+        for (index, expected) in options.into_iter().enumerate() {
+            assert_eq!(
+                mode(handler(CorePipeRequest::StoreSetting {
+                    request_id: index as u64 + 2,
+                    key: key.into(),
+                    value: Value::String(expected.into()),
+                })),
+                expected
+            );
+        }
+        for value in [
+            Value::String("invalid".into()),
+            Value::Bool(false),
+            Value::Null,
+        ] {
+            assert!(matches!(
+                handler(CorePipeRequest::StoreSetting {
+                    request_id: 20,
+                    key: key.into(),
+                    value,
+                }),
+                CorePipeResponse::Error { .. }
+            ));
+        }
+        assert_eq!(
+            mode(handler(CorePipeRequest::LoadSettings { request_id: 21 })),
+            "system"
         );
     }
-    for value in [
-        Value::String("invalid".into()),
-        Value::Bool(false),
-        Value::Null,
-    ] {
-        assert!(matches!(
-            handler(CorePipeRequest::StoreSetting {
-                request_id: 20,
-                key: "theme_mode".into(),
-                value,
-            }),
-            CorePipeResponse::Error { .. }
-        ));
-    }
-    assert_eq!(
-        mode(handler(CorePipeRequest::LoadSettings { request_id: 21 })),
-        "system"
-    );
     server.shutdown();
 }
 
@@ -437,7 +445,7 @@ fn snapshot_exposes_the_latest_event_sequence() {
     (server.handler())(CorePipeRequest::Command {
         request_id: 96,
         command: CoreCommand::BrowserHello {
-            version: "7.0.3".into(),
+            version: "1.0.3".into(),
             browser: "Firefox".into(),
         },
     });
@@ -910,7 +918,7 @@ fn shutdown_wakes_blocked_named_pipe_listener_via_stop_handle() {
 #[test]
 fn get_task_is_read_only_and_preserves_sequence_and_sqlite_data_version() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-get-task-readonly-{}-{}",
+        "wanguan-get-task-readonly-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1019,7 +1027,7 @@ fn non_ui_wait_event_batch_does_not_suppress_ui_wake_or_steal_install_result() {
     );
 
     server.queue_install_result(wanguan_client::update_install::InstallResult {
-        version: "10.1.0".into(),
+        version: "1.0.0".into(),
         status: "installed".into(),
         exit_code: 0,
         message: "升级成功".into(),
@@ -1079,7 +1087,7 @@ fn non_ui_wait_event_batch_does_not_suppress_ui_wake_or_steal_install_result() {
                 latest,
                 status,
                 ..
-            } if latest == "10.1.0" && status == "installed"
+            } if latest == "1.0.0" && status == "installed"
         )),
         "UI WaitEvents must receive deferred UpdateInstallResult after Snapshot: {ui_events:?}"
     );
@@ -1098,7 +1106,7 @@ fn non_ui_wait_event_batch_does_not_suppress_ui_wake_or_steal_install_result() {
 fn shutdown_and_update_install_started_deliver_shutdown_to_ui_and_flush_checkpoint() {
     for via_install_update in [false, true] {
         let root = std::env::temp_dir().join(format!(
-            "hls-v7-shutdown-order-{}-{via_install_update}-{}",
+            "wanguan-shutdown-order-{}-{via_install_update}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

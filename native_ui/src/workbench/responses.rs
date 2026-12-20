@@ -3,13 +3,16 @@
 use super::*;
 
 fn parse_batch_item_index(message: &str) -> Option<usize> {
-    let rest = message.strip_prefix("第 ")?;
-    let digits: String = rest.chars().take_while(|ch| ch.is_ascii_digit()).collect();
-    if digits.is_empty() {
-        return None;
-    }
-    let after = &rest[digits.len()..];
-    if !after.starts_with(" 项") {
+    // A batch may finish after the user switches languages.
+    let (digits, _) = message
+        .strip_prefix("第 ")
+        .and_then(|s| s.split_once(" 项"))
+        .or_else(|| {
+            message
+                .strip_prefix("Item ")
+                .and_then(|s| s.split_once(": "))
+        })?;
+    if !digits.bytes().all(|ch| ch.is_ascii_digit()) {
         return None;
     }
     digits.parse::<usize>().ok().filter(|&n| n >= 1)
@@ -75,7 +78,11 @@ fn show_editor_issues(editor: &TaskEditorWindow, events: &[EventEnvelope], creat
                 // A missing receipt makes retrying the entire batch unsafe.
                 editor.set_result_tone("error".into());
                 editor.set_result(if created > 0 {
-                    format!("已新增 {created} 项。{message}。请先核对任务列表再重试").into()
+                    tr_format!(
+                        "已新增 {created} 项。{message}。请先核对任务列表再重试",
+                        "Added: {created}. {message}. Check your task list before retrying."
+                    )
+                    .into()
                 } else {
                     message.clone().into()
                 });
@@ -98,8 +105,9 @@ fn show_editor_issues(editor: &TaskEditorWindow, events: &[EventEnvelope], creat
         .into(),
     );
     if editor.get_mode() == "batch" {
-        let summary = format!(
+        let summary = tr_format!(
             "新增 {created} 项，失败 {} 项，已有 {} 项",
+            "Added: {created}. Failed: {}. Duplicates: {}",
             failures.len(),
             duplicates.len()
         );
@@ -108,14 +116,28 @@ fn show_editor_issues(editor: &TaskEditorWindow, events: &[EventEnvelope], creat
             .chain(duplicates)
             .take(3)
             .collect::<Vec<_>>();
-        editor.set_result(format!("{summary}。{}", details.join("；")).into());
+        editor.set_result(
+            tr_format!(
+                "{summary}。{}",
+                "{summary}. {}",
+                details.join(tr!("；", "; "))
+            )
+            .into(),
+        );
     } else if let Some(message) = failures.first() {
         editor.set_result((*message).into());
         if editor.window().is_visible() {
             editor.set_advanced_expanded(true);
         }
     } else {
-        editor.set_result(format!("{}。如需再次添加，请勾选“允许重复下载”", duplicates[0]).into());
+        editor.set_result(
+            tr_format!(
+                "{}。如需再次添加，请勾选“允许重复下载”",
+                "{}. To add it again, select “Allow duplicates”.",
+                duplicates[0]
+            )
+            .into(),
+        );
     }
 }
 
@@ -159,7 +181,13 @@ impl Workbench {
                 .as_ref()
                 .is_some_and(|tx| tx.send(job).is_ok())
             {
-                self.show_notice("warning", "下载已提交，但无法保存分类目录");
+                self.show_notice(
+                    "warning",
+                    tr!(
+                        "下载已提交，但无法保存分类目录",
+                        "Download submitted. Could not save category folders."
+                    ),
+                );
             }
         }
         None
@@ -263,11 +291,20 @@ impl Workbench {
                             if hidden > 0 {
                                 self.show_notice(
                                     "success",
-                                    format!("已新增 {created} 项，当前筛选隐藏了 {hidden} 项"),
+                                    tr_format!(
+                                        "已新增 {created} 项，当前筛选隐藏了 {hidden} 项",
+                                        "Added: {created}. Hidden by this filter: {hidden}."
+                                    ),
                                 );
                                 self.window.set_notice_show_all(true);
                             } else if created > 1 {
-                                self.show_notice("success", format!("已新增 {created} 个下载任务"));
+                                self.show_notice(
+                                    "success",
+                                    tr_format!(
+                                        "已新增 {created} 个下载任务",
+                                        "Downloads added: {created}"
+                                    ),
+                                );
                             }
                         } else {
                             if let Some(submitted) = submitted_batch.as_ref() {
@@ -286,10 +323,14 @@ impl Workbench {
                         }
                     }) {
                         match file_dialogs::write_export(&path, data) {
-                            Ok(()) => {
-                                self.show_notice("success", format!("已导出：{}", path.display()))
-                            }
-                            Err(error) => self.show_notice("error", format!("导出失败：{error}")),
+                            Ok(()) => self.show_notice(
+                                "success",
+                                tr_format!("已导出：{}", "Exported to {}", path.display()),
+                            ),
+                            Err(error) => self.show_notice(
+                                "error",
+                                tr_format!("导出失败：{error}", "Export failed: {error}"),
+                            ),
                         }
                     }
                 }
@@ -341,16 +382,17 @@ impl Workbench {
                                 } else {
                                     let fallback = match pending {
                                         DetailsPendingRequest::GetLogs { .. } if log_loaded => {
-                                            Some("任务日志已刷新")
+                                            Some(tr!("任务日志已刷新", "Task log refreshed"))
                                         }
-                                        DetailsPendingRequest::RefreshUrl { .. } => {
-                                            Some("已更新请求信息并尝试续传")
-                                        }
+                                        DetailsPendingRequest::RefreshUrl { .. } => Some(tr!(
+                                            "已更新请求信息并尝试续传",
+                                            "Request updated. Attempting to resume."
+                                        )),
                                         DetailsPendingRequest::SpeedLimit { .. } => {
-                                            Some("任务限速已更新")
+                                            Some(tr!("任务限速已更新", "Task speed limit updated"))
                                         }
                                         DetailsPendingRequest::SaveProfile { .. } => {
-                                            Some("站点下载规则已保存")
+                                            Some(tr!("站点下载规则已保存", "Site rules saved"))
                                         }
                                         _ => None,
                                     };
@@ -366,8 +408,21 @@ impl Workbench {
             }
             response @ CorePipeResponse::Settings { request_id, .. } => {
                 self.set_engine_online(true);
+                let english = crate::language::english_for(Some(&response));
+                let mut refresh_rows = self
+                    .settings_response
+                    .borrow()
+                    .as_ref()
+                    .is_none_or(|previous| crate::language::english_for(Some(previous)) != english);
                 *self.settings_response.borrow_mut() = Some(response.clone());
-                let mut refresh_rows = false;
+                if refresh_rows || crate::language::is_english() != english {
+                    crate::language::apply(english);
+                    if let Some(system) = self.system.borrow().as_ref() {
+                        system.sync_language();
+                    }
+                    self.render_columns();
+                    refresh_rows = true;
+                }
                 if let CorePipeResponse::Settings {
                     task_sort,
                     reduce_motion,
@@ -435,7 +490,9 @@ impl Workbench {
                         }
                         editor.window.set_busy(false);
                         editor.window.set_status_tone("success".into());
-                        editor.window.set_status("队列已保存".into());
+                        editor
+                            .window
+                            .set_status(tr!("队列已保存", "Queues saved").into());
                     }
                     if let Some((task_ids, queue_id)) = save.assignment {
                         self.send(CoreCommand::AssignQueue { task_ids, queue_id });
@@ -448,7 +505,9 @@ impl Workbench {
                         editor.receive_settings(&response, true);
                         editor.window.set_busy(false);
                         editor.window.set_status_tone("success".into());
-                        editor.window.set_status("设置已保存".into());
+                        editor
+                            .window
+                            .set_status(tr!("设置已保存", "Settings saved").into());
                     }
                 } else if let Some(editor) = self.settings.borrow_mut().as_mut() {
                     editor.receive_settings(&response, false);
@@ -456,12 +515,8 @@ impl Workbench {
                 }
                 if let Some(editor) = self.editor.borrow().as_ref() {
                     self.sync_editor_queues(editor, None);
-                    if editor.get_download_dir().trim().is_empty() {
-                        if let CorePipeResponse::Settings { download_dir, .. } = &response {
-                            if !download_dir.trim().is_empty() {
-                                editor.set_download_dir(download_dir.clone().into());
-                            }
-                        }
+                    if let CorePipeResponse::Settings { download_dir, .. } = &response {
+                        editor.set_default_dir(download_dir.clone().into());
                     }
                 }
                 if refresh_rows {
@@ -469,9 +524,11 @@ impl Workbench {
                 } else {
                     self.render_status();
                 }
-                if self.settings_open_id.get() == Some(request_id) {
-                    self.settings_open_id.set(None);
-                    self.open_settings(&response);
+                if let Some((_, group)) =
+                    self.settings_open.get().filter(|(id, _)| *id == request_id)
+                {
+                    self.settings_open.set(None);
+                    self.open_settings(&response, group);
                 }
                 if self.queues_open_id.get() == Some(request_id) {
                     self.queues_open_id.set(None);
@@ -526,8 +583,9 @@ impl Workbench {
                         }
                     }
                 }
-                if request_id.is_some() && request_id == self.settings_open_id.get() {
-                    self.settings_open_id.set(None);
+                if request_id.is_some() && request_id == self.settings_open.get().map(|(id, _)| id)
+                {
+                    self.settings_open.set(None);
                 }
                 if request_id.is_some() && request_id == self.queues_open_id.get() {
                     self.queues_open_id.set(None);

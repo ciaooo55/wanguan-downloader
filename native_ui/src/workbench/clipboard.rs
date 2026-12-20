@@ -83,6 +83,6 @@ pub(crate) fn apply_passive_clipboard_prefill(editor: &TaskEditorWindow, raw: &s
     }
     editor.set_kind(kind.into());
     editor.set_result_tone("info".into());
-    editor.set_result("已自动填入剪贴板链接".into());
+    editor.set_result(tr!("已自动填入剪贴板链接", "Link pasted from the clipboard").into());
     true
 }

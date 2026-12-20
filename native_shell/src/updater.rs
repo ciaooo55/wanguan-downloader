@@ -442,7 +442,7 @@ fn parse_version(value: &str) -> ParsedVersion {
         };
     }
     let lower_suffix = suffix_part.to_ascii_lowercase();
-    // `-r<N>` is this project's post-release revision convention (e.g. 7.0.3-r4 > 7.0.3-r3 > 7.0.3).
+    // `-r<N>` is this project's post-release revision convention (e.g. 1.0.3-r4 > 1.0.3-r3 > 1.0.3).
     if let Some(rev) = lower_suffix.strip_prefix('r') {
         if !rev.is_empty() && rev.bytes().all(|byte| byte.is_ascii_digit()) {
             if let Ok(num) = rev.parse::<u32>() {
@@ -504,9 +504,9 @@ mod tests {
         assert!(!is_newer_version("1.2", "1.2.0"));
         assert!(!is_newer_version("1.1.9", "1.2.0"));
         assert!(!is_newer_version(CURRENT_VERSION, CURRENT_VERSION));
-        assert!(!is_newer_version("7.0.3-r2", "7.0.3-r3"));
-        assert!(is_newer_version("7.0.3-r4", "7.0.3-r3"));
-        assert!(is_newer_version("7.0.4", "7.0.3-r4"));
+        assert!(!is_newer_version("1.0.3-r2", "1.0.3-r3"));
+        assert!(is_newer_version("1.0.3-r4", "1.0.3-r3"));
+        assert!(is_newer_version("1.0.4", "1.0.3-r4"));
     }
 
     #[test]
@@ -521,9 +521,9 @@ mod tests {
 
     #[test]
     fn parses_github_payload() {
-        let json = r#"{"tag_name":"v7.1.0","html_url":"https://github.com/ciaooo55/wanguan-downloader/releases/tag/v7.1.0","body":"fixes","assets":[{"name":"Wanguan-7.1.0-Windows-x64-Setup.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v7.1.0/Setup.exe","size":5,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"name":"Wanguan-7.1.0-Windows-x64.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v7.1.0/Wanguan.exe","size":154453055,"digest":"sha256:a761c958bffea479f736c987be5e335bce6914ddb0267ef6fdd1a3673ac661b0"}]}"#;
-        let info = parse_github_release(json, "6.0.0-dev").unwrap();
-        assert_eq!(info.latest, "7.1.0");
+        let json = r#"{"tag_name":"v1.1.0","html_url":"https://github.com/ciaooo55/wanguan-downloader/releases/tag/v1.1.0","body":"fixes","assets":[{"name":"Wanguan-1.1.0-Windows-x64-Setup.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.1.0/Setup.exe","size":5,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"},{"name":"Wanguan-1.1.0-Windows-x64.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.1.0/Wanguan.exe","size":154453055,"digest":"sha256:a761c958bffea479f736c987be5e335bce6914ddb0267ef6fdd1a3673ac661b0"}]}"#;
+        let info = parse_github_release(json, "1.0.0-dev").unwrap();
+        assert_eq!(info.latest, "1.1.0");
         assert!(info.newer);
         assert!(info.installer_name.ends_with(".exe"));
         assert_eq!(info.installer_size, 154453055);
@@ -533,7 +533,7 @@ mod tests {
         );
         assert_eq!(
             info.installer_url,
-            "https://github.com/ciaooo55/wanguan-downloader/releases/download/v7.1.0/Wanguan.exe"
+            "https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.1.0/Wanguan.exe"
         );
     }
 
@@ -557,28 +557,28 @@ mod tests {
         let asset = |name: &str| {
             serde_json::json!({
                 "name": name,
-                "browser_download_url": format!("https://github.com/ciaooo55/wanguan-downloader/releases/download/v11.0.3/{name}"),
+                "browser_download_url": format!("https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.0.1/{name}"),
                 "size": 1024,
                 "digest": format!("sha256:{}", "a".repeat(64))
             })
         };
-        let name = "Wanguan-11.0.3-Windows-x64.exe";
+        let name = "Wanguan-1.0.1-Windows-x64.exe";
         let mut release = serde_json::json!({
             "assets": [
-                asset("Wanguan-11.0.3-Windows-x64.msi"),
-                asset("Wanguan-11.0.2-Windows-x64.exe"),
-                asset("Wanguan-11.0.3-Windows-arm64.exe")
+                asset("Wanguan-1.0.1-Windows-x64.msi"),
+                asset("Wanguan-1.0.0-Windows-x64.exe"),
+                asset("Wanguan-1.0.1-Windows-arm64.exe")
             ]
         });
-        assert!(pick_installer_asset(&release, "11.0.3").0.is_empty());
+        assert!(pick_installer_asset(&release, "1.0.1").0.is_empty());
         release["assets"].as_array_mut().unwrap().push(asset(name));
-        assert_eq!(pick_installer_asset(&release, "11.0.3").1, name);
+        assert_eq!(pick_installer_asset(&release, "1.0.1").1, name);
     }
 
     #[test]
     fn automatic_update_rejects_assets_without_digest_or_size() {
-        let json = r#"{"tag_name":"v7.1.0","assets":[{"name":"Wanguan-7.1.0-Windows-x64.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v7.1.0/Wanguan.exe","size":0},{"name":"Wanguan-7.1.0-Windows-x64-Setup.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v7.1.0/Setup.exe","size":9,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#;
-        let info = parse_github_release(json, "7.0.0").unwrap();
+        let json = r#"{"tag_name":"v1.1.0","assets":[{"name":"Wanguan-1.1.0-Windows-x64.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.1.0/Wanguan.exe","size":0},{"name":"Wanguan-1.1.0-Windows-x64-Setup.exe","browser_download_url":"https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.1.0/Setup.exe","size":9,"digest":"sha256:aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}]}"#;
+        let info = parse_github_release(json, "1.0.0").unwrap();
         assert!(info.newer);
         assert!(info.installer_url.is_empty());
         assert_eq!(info.installer_size, 0);
@@ -586,8 +586,10 @@ mod tests {
 
     #[test]
     fn cached_installer_is_reused_only_when_size_and_sha256_match() {
-        let path =
-            std::env::temp_dir().join(format!("hls-updater-cache-test-{}.exe", std::process::id()));
+        let path = std::env::temp_dir().join(format!(
+            "wanguan-updater-cache-test-{}.exe",
+            std::process::id()
+        ));
         std::fs::write(&path, b"abc").unwrap();
         let sha256 = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         assert!(installer_matches(&path, 3, sha256).unwrap());
@@ -599,22 +601,22 @@ mod tests {
     #[test]
     fn installer_assets_stay_in_temp_and_on_github() {
         assert!(installer_url_allowed(
-            "https://github.com/ciaooo55/wanguan-downloader/releases/download/v6.1.0/Setup.exe"
+            "https://github.com/ciaooo55/wanguan-downloader/releases/download/v1.0.1/Setup.exe"
         ));
         assert!(!installer_url_allowed(
             "https://github.com/evil/malware/releases/download/v1/Setup.exe"
         ));
         assert!(!installer_url_allowed("https://evil.example/Setup.exe"));
         assert_eq!(
-            sanitize_installer_name(r"..\..\Startup\evil.exe", "7.1.0"),
+            sanitize_installer_name(r"..\..\Startup\evil.exe", "1.1.0"),
             "evil.exe"
         );
         assert_eq!(
-            sanitize_installer_name(r"C:\Windows\payload.exe", "7.1.0"),
+            sanitize_installer_name(r"C:\Windows\payload.exe", "1.1.0"),
             "payload.exe"
         );
         assert_eq!(
-            std::path::Path::new(&sanitize_installer_name(r"..\..\Startup\evil.exe", "7.1.0"))
+            std::path::Path::new(&sanitize_installer_name(r"..\..\Startup\evil.exe", "1.1.0"))
                 .components()
                 .count(),
             1

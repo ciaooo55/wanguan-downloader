@@ -1313,6 +1313,14 @@ impl PersistentCore {
         self.runtime.events_after(sequence, limit)
     }
 
+    pub(crate) fn uses_english(&self) -> bool {
+        let choice = self
+            .store()
+            .setting_string("ui_language", "system")
+            .unwrap_or_default();
+        wanguan_client::language::uses_english(&choice)
+    }
+
     pub fn store(&self) -> &CoreStore {
         &self.store
     }

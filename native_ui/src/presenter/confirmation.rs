@@ -417,7 +417,7 @@ pub(crate) fn apply_confirm_disk_space_status(
 pub(crate) fn sync_confirm_filename_category(
     item: &ConfirmWindow,
     settings: &PresenterSettings,
-    resource_kind: ResourceKind,
+    offer: &ResourceOffer,
     dir_overridden: bool,
 ) {
     // 手动选分类后改名不能把该目录记到另一分类。仅改目录仍允许按文件名分类。
@@ -425,12 +425,12 @@ pub(crate) fn sync_confirm_filename_category(
         return;
     }
     let filename = item.get_filename().to_string();
-    let next_category = download_category(&filename, "", resource_kind);
+    let next_category = download_category(&filename, "", offer.resource_kind);
     if item.get_category().as_str() != next_category {
         item.set_category(next_category.into());
     }
     if !dir_overridden {
-        let next_dir = settings.directory_for(next_category);
+        let next_dir = settings.offer_directory(offer, next_category);
         if item.get_download_dir().as_str() != next_dir {
             item.set_download_dir(next_dir.clone().into());
             sync_confirm_selectors(item, settings, &next_dir, None);

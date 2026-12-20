@@ -39,7 +39,7 @@ impl ActivationServer {
                             return CorePipeResponse::Error {
                                 request_id: Some(request_id),
                                 code: "invalid_launch_id".into(),
-                                message: "启动标识无效".into(),
+                                message: tr!("启动标识无效", "Invalid launch ID").into(),
                             };
                         }
                         // Preserve each browser launch receipt. Legacy untracked opens may coalesce.
@@ -53,19 +53,31 @@ impl ActivationServer {
                             Err(mpsc::TrySendError::Full(Some(_))) => CorePipeResponse::Error {
                                 request_id: Some(request_id),
                                 code: "ui_busy".into(),
-                                message: "界面正在处理打开请求，请重试".into(),
+                                message: tr!(
+                                    "界面正在处理打开请求，请重试",
+                                    "The app is handling another open request. Try again."
+                                )
+                                .into(),
                             },
                             Err(mpsc::TrySendError::Disconnected(_)) => CorePipeResponse::Error {
                                 request_id: Some(request_id),
                                 code: "ui_stopping".into(),
-                                message: "界面正在退出，请重试".into(),
+                                message: tr!(
+                                    "界面正在退出，请重试",
+                                    "The app is closing. Try again."
+                                )
+                                .into(),
                             },
                         }
                     }
                     _ => CorePipeResponse::Error {
                         request_id: None,
                         code: "ui_intent_only".into(),
-                        message: "UI 激活管道只接受打开工作台".into(),
+                        message: tr!(
+                            "UI 激活管道只接受打开工作台",
+                            "This channel can only open the main window."
+                        )
+                        .into(),
                     },
                 });
                 let _ = server.serve_loop_with_ready(stopping, handler, ready_tx);
@@ -74,7 +86,10 @@ impl ActivationServer {
                 Ok(Ok(())) => {}
                 result => {
                     stop.store(true, Ordering::SeqCst);
-                    return Err(format!("UI 激活管道启动失败：{result:?}"));
+                    return Err(tr_format!(
+                        "UI 激活管道启动失败：{result:?}",
+                        "Could not start the activation channel: {result:?}"
+                    ));
                 }
             }
         }
@@ -98,7 +113,7 @@ pub fn forward_workbench(launch_id: Option<String>) -> Result<(), String> {
     #[cfg(not(windows))]
     {
         let _ = launch_id;
-        Err("UI 激活需要 Windows".into())
+        Err(tr!("UI 激活需要 Windows", "UI activation requires Windows.").into())
     }
 }
 
@@ -142,7 +157,9 @@ fn forward_workbench_on_pipe(
                 return Err(message);
             }
             Ok(CorePipeResponse::Error { message, .. }) => last_error = message,
-            Ok(_) => last_error = "UI 激活响应不兼容".into(),
+            Ok(_) => {
+                last_error = tr!("UI 激活响应不兼容", "Incompatible UI activation response").into()
+            }
             Err(error) => last_error = error,
         }
         let remaining = deadline.saturating_duration_since(Instant::now());
@@ -151,7 +168,10 @@ fn forward_workbench_on_pipe(
         }
         std::thread::sleep(Duration::from_millis(40).min(remaining));
     }
-    Err(format!("无法唤醒已有界面：{last_error}"))
+    Err(tr_format!(
+        "无法唤醒已有界面：{last_error}",
+        "Could not activate the existing window: {last_error}"
+    ))
 }
 
 #[cfg(all(test, windows))]

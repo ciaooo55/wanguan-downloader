@@ -149,7 +149,7 @@ mod tests {
     #[test]
     fn rotation_bounds_disk_usage_and_keeps_latest_records_across_restart() {
         let root = std::env::temp_dir().join(format!(
-            "hls-log-{}-{}",
+            "wanguan-log-{}-{}",
             std::process::id(),
             SystemTime::now()
                 .duration_since(UNIX_EPOCH)
@@ -179,7 +179,7 @@ mod tests {
 
     #[test]
     fn rotation_failure_preserves_existing_logs_and_does_not_truncate_them() {
-        let root = std::env::temp_dir().join(format!("hls-log-blocked-{}", std::process::id()));
+        let root = std::env::temp_dir().join(format!("wanguan-log-blocked-{}", std::process::id()));
         let mut log = RuntimeLog::open(root.clone(), 8).unwrap();
         log.append("before\n").unwrap();
         fs::create_dir(root.join("core.3.jsonl")).unwrap();

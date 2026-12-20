@@ -151,7 +151,7 @@ def main():
     try:
         with Core(engine, root) as core:
             core.call({'type': 'store_settings', 'request_id': 11, 'values': {
-                'legal_terms_accepted': True, 'legal_terms_version': '2026-12-11-cn-1'}})
+                'ui_language': 'zh-CN', 'legal_terms_accepted': True, 'legal_terms_version': '2026-12-11-cn-1'}})
             env = {**os.environ, 'WANGUAN_DATA_DIR': str(root/'data'),
                    'WANGUAN_DOWNLOAD_DIR': str(root/'downloads'), 'WANGUAN_CORE_TCP': '1',
                    'WANGUAN_CORE_BIND': f'127.0.0.1:{core.port}',

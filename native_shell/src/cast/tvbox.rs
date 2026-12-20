@@ -190,8 +190,8 @@ pub(super) fn tvbox_http_request(
 }
 
 pub(super) fn validate_tvbox_response(response: &TvboxHttpResponse) -> Result<(), String> {
-    if response.status >= 400 {
-        return Err(format!("电视拒绝了推送（HTTP {}）", response.status));
+    if !(200..300).contains(&response.status) {
+        return Err(format!("TVBox 拒绝了推送（HTTP {}）", response.status));
     }
     if response.body.is_empty() {
         return Ok(());
@@ -212,7 +212,7 @@ pub(super) fn validate_tvbox_response(response: &TvboxHttpResponse) -> Result<()
                 .into_iter()
                 .find_map(|key| value.get(key).and_then(serde_json::Value::as_str))
                 .filter(|item| !item.trim().is_empty())
-                .unwrap_or("电视拒绝了推送");
+                .unwrap_or("TVBox 拒绝了推送");
             return Err(message.to_string());
         }
     }
@@ -459,7 +459,7 @@ pub(super) fn probe_tvbox_until(
     let endpoint = format!("http://{address}");
     Some(CastDeviceInfo {
         id: format!("tvbox:{endpoint}"),
-        label: label.into(),
+        label: format!("{label} · {address}"),
         location: endpoint.clone(),
         control_url: endpoint,
         service_type: "tvbox".into(),

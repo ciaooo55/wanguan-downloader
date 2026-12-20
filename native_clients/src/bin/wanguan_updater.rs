@@ -38,7 +38,7 @@ mod tests {
             "--installer".into(),
             installer.into_os_string(),
             "--version".into(),
-            "10.0.0".into(),
+            "1.0.0".into(),
             "--core-pid".into(),
             "0".into(),
             "--workbench-pid".into(),

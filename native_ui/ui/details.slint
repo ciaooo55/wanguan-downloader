@@ -29,16 +29,16 @@ component ConnectionLine inherits Rectangle {
     border-radius: Tokens.small-radius;
     HorizontalLayout {
         padding-left: 10px; padding-right: 10px; spacing: 12px;
-        Text { text: root.heading ? "分段" : "#" + root.number; width: 48px; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; }
-        Text { text: root.heading ? "文件范围" : root.entry.range-label; color: root.heading ? Tokens.muted : Tokens.ink; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
-        Text { text: root.heading ? "已写入" : root.entry.written; width: 118px; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-alignment: right; }
-        Text { text: root.heading ? "状态" : root.entry.label; width: 78px; color: root.tone; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
+        Text { text: root.heading ? @tr("ui" => "分段") : "#" + root.number; width: 48px; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; }
+        Text { text: root.heading ? @tr("ui" => "文件范围") : root.entry.range-label; color: root.heading ? Tokens.muted : Tokens.ink; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
+        Text { text: root.heading ? @tr("ui" => "已写入") : root.entry.written; width: 118px; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-alignment: right; }
+        Text { text: root.heading ? @tr("ui" => "状态") : root.entry.label; width: 78px; color: root.tone; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-alignment: right; overflow: elide; }
     }
 }
 
 export component DetailsWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
-    title: "任务详情与日志";
+    title: @tr("ui" => "任务详情与日志");
     default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
     background: Tokens.dialog;
     preferred-width: 800px; preferred-height: 650px; min-width: 600px; min-height: 360px;
@@ -124,8 +124,8 @@ export component DetailsWindow inherits Window {
             HorizontalLayout {
                 padding: 12px; spacing: 10px;
                 WorkbenchIcon { name: "failed"; ink: root.failed ? Tokens.fail : Tokens.warn; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
-                Text { text: root.diagnostic != "" ? root.diagnostic : "下载失败"; color: Tokens.ink; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                if root.can-retry: AppButton { label: "重试下载"; icon: "retry"; primary: true; clicked => { root.action("retry"); } }
+                Text { text: root.diagnostic != "" ? root.diagnostic : @tr("ui" => "下载失败"); color: Tokens.ink; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
+                if root.can-retry: AppButton { label: @tr("ui" => "重试下载"); icon: "retry"; primary: true; clicked => { root.action("retry"); } }
             }
         }
         if root.speed-history.length > 0: Panel {
@@ -133,9 +133,9 @@ export component DetailsWindow inherits Window {
                 padding: 16px; spacing: 12px;
                 HorizontalLayout {
                     spacing: 18px;
-                    SpeedMetric { label: "当前速度"; value: root.current-speed; ink: Tokens.accent; }
-                    SpeedMetric { label: "平均速度"; value: root.average-speed; }
-                    SpeedMetric { label: "峰值速度"; value: root.peak-speed; }
+                    SpeedMetric { label: @tr("ui" => "当前速度"); value: root.current-speed; ink: Tokens.accent; }
+                    SpeedMetric { label: @tr("ui" => "平均速度"); value: root.average-speed; }
+                    SpeedMetric { label: @tr("ui" => "峰值速度"); value: root.peak-speed; }
                 }
                 SpeedHistory { samples: root.speed-history; height: 62px; }
             }
@@ -146,7 +146,7 @@ export component DetailsWindow inherits Window {
                 HorizontalLayout {
                     spacing: 8px;
                     WorkbenchIcon { name: "connections"; ink: Tokens.accent; width: 16px; height: 16px; }
-                    Text { text: "连接与分段"; color: Tokens.ink; font-weight: 600; horizontal-stretch: 1; }
+                    Text { text: @tr("ui" => "连接与分段"); color: Tokens.ink; font-weight: 600; horizontal-stretch: 1; }
                     Text { text: root.connections; color: Tokens.muted; font-size: Tokens.text-caption; vertical-alignment: center; overflow: elide; }
                 }
                 if root.segments.length > 0: SegmentMapBar {
@@ -157,7 +157,7 @@ export component DetailsWindow inherits Window {
                     ConnectionLine {}
                     for part[index] in root.connection-rows: ConnectionLine { entry: part; number: index + 1; }
                     if root.hidden-connections > 0: Text {
-                        text: "另有 " + root.hidden-connections + " 个分段已在上方汇总";
+                        text: @tr("ui" => "另有 {} 个分段已在上方汇总", root.hidden-connections);
                         color: Tokens.faint; font-size: Tokens.text-caption; horizontal-alignment: center;
                     }
                 }
@@ -185,33 +185,33 @@ export component DetailsWindow inherits Window {
                 }
             }
         }
-        Text { text: "下载设置"; color: Tokens.ink; font-weight: 600; }
+        Text { text: @tr("ui" => "下载设置"); color: Tokens.ink; font-weight: 600; }
         Panel {
             VerticalLayout {
                 padding: 14px; spacing: 10px;
-                if root.local-payload: Text { text: "这是网页生成的文件。如需更新，请在原网页重新导出。"; color: Tokens.muted; wrap: word-wrap; }
-                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: "下载地址"; width: 80px; } LineEdit { text <=> root.url; height: Tokens.control-height; accessible-label: "下载地址"; } }
+                if root.local-payload: Text { text: @tr("ui" => "这是网页生成的文件。如需更新，请在原网页重新导出。"); color: Tokens.muted; wrap: word-wrap; }
+                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "下载地址"); width: 88px; } LineEdit { text <=> root.url; height: Tokens.control-height; accessible-label: @tr("ui" => "下载地址"); } }
                 if root.source-page-url != "": HorizontalLayout {
                     spacing: 8px;
-                    FieldLabel { label: "来源页面"; width: 80px; }
-                    LineEdit { text: root.source-page-url; read-only: true; height: Tokens.control-height; accessible-label: "来源页面"; }
-                    AppButton { label: "打开"; icon: "network"; width: 76px; clicked => { root.action("open_source_page"); } }
-                    AppButton { label: "复制"; icon: "link"; width: 76px; clicked => { root.action("copy_source_page"); } }
+                    FieldLabel { label: @tr("ui" => "来源页面"); width: 88px; }
+                    LineEdit { text: root.source-page-url; read-only: true; height: Tokens.control-height; accessible-label: @tr("ui" => "来源页面"); }
+                    AppButton { label: @tr("ui" => "打开"); icon: "network"; width: 76px; clicked => { root.action("open_source_page"); } }
+                    AppButton { label: @tr("ui" => "复制"); icon: "link"; width: 76px; clicked => { root.action("copy_source_page"); } }
                 }
-                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: "请求身份"; width: 80px; } LineEdit { text <=> root.cookie; height: Tokens.control-height; input-type: password; placeholder-text: "新 Cookie（可选）"; accessible-label: "新 Cookie"; } AppButton { label: "更新并继续"; icon: "retry"; width: 116px; clicked => { root.action("refresh_url"); } } }
-                HorizontalLayout { spacing: 8px; FieldLabel { label: "限速 KiB/s"; width: 80px; } SpinBox { value <=> root.speed-limit; minimum: 0; maximum: 1000000; height: Tokens.control-height; } AppButton { label: "应用"; icon: "check"; width: 116px; clicked => { root.action("speed"); } } }
+                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "请求身份"); width: 88px; } LineEdit { text <=> root.cookie; height: Tokens.control-height; input-type: password; placeholder-text: @tr("ui" => "新 Cookie（可选）"); accessible-label: @tr("ui" => "新 Cookie"); } AppButton { label: @tr("ui" => "更新并继续"); icon: "retry"; width: 116px; clicked => { root.action("refresh_url"); } } }
+                HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "限速 KiB/s"); width: 88px; } SpinBox { value <=> root.speed-limit; minimum: 0; maximum: 1000000; height: Tokens.control-height; } AppButton { label: @tr("ui" => "应用"); icon: "check"; width: 116px; clicked => { root.action("speed"); } } }
             }
         }
-        HorizontalLayout { Text { text: "任务日志"; color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; } AppButton { label: "刷新日志"; icon: "refresh"; clicked => { root.action("logs"); } } }
-        TextEdit { text: root.logs; placeholder-text: "暂无任务日志"; read-only: true; min-height: 160px; preferred-height: 200px; accessible-label: "任务日志"; }
+        HorizontalLayout { Text { text: @tr("ui" => "任务日志"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; } AppButton { label: @tr("ui" => "刷新日志"); icon: "refresh"; clicked => { root.action("logs"); } } }
+        TextEdit { text: root.logs; placeholder-text: @tr("ui" => "暂无任务日志"); read-only: true; min-height: 160px; preferred-height: 200px; accessible-label: @tr("ui" => "任务日志"); }
         }
         }
         DialogFooter {
             status: root.footer-status;
             tone: root.footer-tone;
-            AppButton { label: "打开位置"; icon: "folder"; enabled: root.can-open-folder; clicked => { root.action("folder"); } }
-            if !root.local-payload: AppButton { label: "保存站点配置"; icon: "save"; clicked => { root.action("profile"); } }
-            AppButton { label: "关闭"; clicked => { root.action("close"); } }
+            AppButton { label: @tr("ui" => "打开位置"); icon: "folder"; enabled: root.can-open-folder; clicked => { root.action("folder"); } }
+            if !root.local-payload: AppButton { label: @tr("ui" => "保存站点配置"); icon: "save"; clicked => { root.action("profile"); } }
+            AppButton { label: @tr("ui" => "关闭"); clicked => { root.action("close"); } }
         }
     }
     }

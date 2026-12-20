@@ -33,7 +33,7 @@ if in_job.value:
     if not kernel.QueryInformationJobObject(None, 9, ctypes.byref(limits), ctypes.sizeof(limits), None):
         raise ctypes.WinError(ctypes.get_last_error())
     report['parent_job_limit_flags'] = hex(limits.BasicLimitInformation.LimitFlags)
-with tempfile.TemporaryDirectory(prefix='hls-start-diagnostic-', dir=test_tmp()) as temporary:
+with tempfile.TemporaryDirectory(prefix='wanguan-start-diagnostic-', dir=test_tmp()) as temporary:
     root = Path(temporary)
     for name in ('WanguanEngine.exe', 'WanguanCli.exe', 'WanguanNativeHost.exe', 'vcruntime140.dll'):
         shutil.copy2(resources / name, root / name)

@@ -9,7 +9,7 @@ from pathlib import Path
 from urllib.parse import urlsplit
 
 
-TOKEN = "Bearer hls-v7-candidate"
+TOKEN = "Bearer wanguan-candidate"
 
 
 class FixtureState:

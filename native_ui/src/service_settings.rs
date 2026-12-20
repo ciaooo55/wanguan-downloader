@@ -96,7 +96,11 @@ impl ServiceSettings {
                 && key.trim().is_empty()
                 && !self.window.get_clear_key()
             {
-                return Err("切换服务时，请输入对应服务的 API Key 或清除旧密钥".into());
+                return Err(tr!(
+                    "切换服务时，请输入对应服务的 API Key 或清除旧密钥",
+                    "Enter the API key for the new service or clear the previous key."
+                )
+                .into());
             }
             let offset = self
                 .window
@@ -105,14 +109,21 @@ impl ServiceSettings {
                 .parse::<f64>()
                 .ok()
                 .filter(|n| n.is_finite() && n.abs() <= 30.0)
-                .ok_or("字幕偏移必须在 -30 至 30 秒之间")?;
+                .ok_or(tr!(
+                    "字幕偏移必须在 -30 至 30 秒之间",
+                    "Subtitle offset must be between -30 and 30 seconds."
+                ))?;
             CorePipeRequest::Subtitle {
                 request_id: id,
                 request: serde_json::json!({"action":"configure","provider":provider.as_str(),"workspace":self.window.get_workspace().trim(),"region":self.window.get_region().as_str(),"api_key":key.as_str(),"clear_key":self.window.get_clear_key(),"preferences":{"enabled":self.window.get_translation_enabled(),"source":self.window.get_source().as_str(),"target":self.window.get_target().as_str(),"offset":offset,"showSource":self.window.get_show_source(),"prefetch":self.window.get_prefetch()}}),
             }
         } else if action == "save" && self.window.get_default_cookie() {
             if !self.window.get_clear_credential() && self.window.get_cookie().trim().is_empty() {
-                return Err("请输入 Cookie，或选择清除凭据".into());
+                return Err(tr!(
+                    "请输入 Cookie，或选择清除凭据",
+                    "Enter a cookie or choose to clear credentials."
+                )
+                .into());
             }
             CorePipeRequest::SetDefaultCookie {
                 request_id: id,
@@ -124,14 +135,14 @@ impl ServiceSettings {
             }
         } else if action == "save" {
             if self.window.get_host().trim().is_empty() {
-                return Err("请输入站点域名".into());
+                return Err(tr!("请输入站点域名", "Enter a site domain.").into());
             }
             if !self.window.get_clear_credential()
                 && self.window.get_cookie().trim().is_empty()
                 && self.window.get_authorization().trim().is_empty()
                 && self.window.get_identity_headers().trim().is_empty()
             {
-                return Err("请输入 Cookie、Authorization 或其他身份请求头，或选择清除凭据".into());
+                return Err(tr!("请输入 Cookie、Authorization 或其他身份请求头，或选择清除凭据", "Enter a cookie, Authorization, or other authentication headers, or clear credentials.").into());
             }
             let mut headers: BTreeMap<String, String> =
                 if self.window.get_identity_headers().trim().is_empty()
@@ -139,8 +150,14 @@ impl ServiceSettings {
                 {
                     BTreeMap::new()
                 } else {
-                    serde_json::from_str(self.window.get_identity_headers().as_str())
-                        .map_err(|_| "其他身份请求头必须是名称和值均为字符串的 JSON 对象")?
+                    serde_json::from_str(self.window.get_identity_headers().as_str()).map_err(
+                        |_| {
+                            tr!(
+                        "其他身份请求头必须是名称和值均为字符串的 JSON 对象",
+                        "Additional headers must be a JSON object with string keys and values."
+                    )
+                        },
+                    )?
                 };
             if headers.len() > 64
                 || headers.iter().any(|(name, value)| {
@@ -151,12 +168,20 @@ impl ServiceSettings {
                         || value.chars().any(|c| c == '\r' || c == '\n' || c == '\0')
                 })
             {
-                return Err("身份请求头过多或含有无效名称、换行符".into());
+                return Err(tr!(
+                    "身份请求头过多或含有无效名称、换行符",
+                    "Too many headers, invalid header names, or line breaks."
+                )
+                .into());
             }
             if headers.keys().any(|name| {
                 name.eq_ignore_ascii_case("cookie") || name.eq_ignore_ascii_case("authorization")
             }) {
-                return Err("Cookie 和 Authorization 请填写在对应的输入框中".into());
+                return Err(tr!(
+                    "Cookie 和 Authorization 请填写在对应的输入框中",
+                    "Use the separate Cookie and Authorization fields."
+                )
+                .into());
             }
             let clear = self.window.get_clear_credential();
             if !clear && !self.window.get_authorization().trim().is_empty() {
@@ -180,7 +205,11 @@ impl ServiceSettings {
             return Ok(());
         };
         if !(self.request)(request) {
-            return Err("命令队列已满，请稍后重试".into());
+            return Err(tr!(
+                "命令队列已满，请稍后重试",
+                "Too many requests. Try again shortly."
+            )
+            .into());
         }
         self.pending.set(Some(id));
         self.window.set_busy(true);
@@ -221,9 +250,9 @@ impl ServiceSettings {
                     .set_region(result["region"].as_str().unwrap_or("cn-beijing").into());
                 self.window.set_key_status(
                     if self.has_key.get() {
-                        "已保存 API Key"
+                        tr!("已保存 API Key", "API key saved")
                     } else {
-                        "尚未保存 API Key"
+                        tr!("尚未保存 API Key", "No API key saved")
                     }
                     .into(),
                 );
@@ -242,7 +271,13 @@ impl ServiceSettings {
                 self.window
                     .set_prefetch(p["prefetch"].as_bool().unwrap_or(false));
                 self.window.set_status_tone("success".into());
-                self.window.set_status("配置已读取，密钥不会回显".into());
+                self.window.set_status(
+                    tr!(
+                        "配置已读取，密钥不会回显",
+                        "Settings loaded. Secrets are hidden."
+                    )
+                    .into(),
+                );
             }
             CorePipeResponse::Error { message, .. } => {
                 self.window.set_status_tone("error".into());
@@ -258,12 +293,16 @@ impl ServiceSettings {
                 });
                 self.window
                     .set_status_tone(if error.is_some() { "error" } else { "success" }.into());
-                self.window
-                    .set_status(error.unwrap_or_else(|| "凭据已保存".into()).into());
+                self.window.set_status(
+                    error
+                        .unwrap_or_else(|| tr!("凭据已保存", "Credentials saved").into())
+                        .into(),
+                );
             }
             _ => {
                 self.window.set_status_tone("success".into());
-                self.window.set_status("凭据已保存".into())
+                self.window
+                    .set_status(tr!("凭据已保存", "Credentials saved").into())
             }
         }
     }
@@ -276,7 +315,10 @@ fn subtitle_result(result: &serde_json::Value) -> Result<(), String> {
         Err(result["error"]
             .as_str()
             .filter(|s| !s.is_empty())
-            .unwrap_or("字幕配置未保存，请重试")
+            .unwrap_or(tr!(
+                "字幕配置未保存，请重试",
+                "Could not save subtitle settings. Try again."
+            ))
             .to_owned())
     }
 }

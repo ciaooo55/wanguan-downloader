@@ -9,7 +9,7 @@ try {
     $exe = Join-Path $candidate 'fixture.exe'
     [IO.File]::WriteAllText($exe, 'evidence-contract-fixture')
     $manifestPath = Join-Path $candidate 'ARTIFACT-MANIFEST.json'
-    $manifest = @{ source_commit = 'a' * 40; source_tree = 'b' * 40; product_version = '7.0.3'; artifacts = @{ exe = @{ path = 'fixture.exe'; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() } } }
+    $manifest = @{ source_commit = 'a' * 40; source_tree = 'b' * 40; product_version = '1.0.3'; artifacts = @{ exe = @{ path = 'fixture.exe'; sha256 = (Get-FileHash $exe -Algorithm SHA256).Hash.ToLowerInvariant() } } }
     Write-Json $manifestPath $manifest
     Write-Json (Join-Path $root 'RECEIPT.json') @{ source_commit = $manifest.source_commit; source_tree = $manifest.source_tree; run_url = 'fixture-only' }
     $common = @('install-baseline-exit', 'baseline-registered', 'real-task-checkpoint-created', 'uninstall-exit', 'product-unregistered')

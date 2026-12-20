@@ -113,7 +113,7 @@ fn legacy_oversized_queued_filename_does_not_block_next_download() {
 #[cfg(windows)]
 #[test]
 fn http_download_publishes_in_a_deep_unicode_directory() {
-    let root = std::env::temp_dir().join(format!("hls-long-http-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-long-http-{}", std::process::id()));
     let mut directory = root.clone();
     for _ in 0..6 {
         directory.push(format!("deep-{}", "测".repeat(35)));
@@ -931,7 +931,7 @@ fn spec() -> TaskSpec {
         // 直接指向 `%TEMP%` 会在共享临时目录根部留下 `.wanguan-tasks` 残留，
         // 且多个测试进程/真实实例之间会互相撞同一个固定路径。
         download_dir: std::env::temp_dir()
-            .join(format!("hls-v7-spec-{}", std::process::id()))
+            .join(format!("wanguan-spec-{}", std::process::id()))
             .to_string_lossy()
             .into_owned(),
         request_method: "GET".into(),
@@ -1077,7 +1077,7 @@ fn task_paths_keep_payload_and_final_output_separate() {
 #[test]
 fn task_paths_prepare_preserves_an_active_pause_or_cancel_request() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-control-race-{}-{}",
+        "wanguan-control-race-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1121,7 +1121,7 @@ fn truncated_filenames_cannot_become_reserved_device_names() {
 
 fn local_source_fixture(label: &str, contents: &[u8]) -> (PathBuf, PathBuf, TaskSpec) {
     let root = std::env::temp_dir().join(format!(
-        "hls-local-source-{label}-{}-{}",
+        "wanguan-local-source-{label}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1202,7 +1202,7 @@ fn canceled_local_source_copy_does_not_publish_or_remove_source() {
 #[test]
 fn local_source_in_output_directory_uses_a_distinct_target_path() {
     let root = std::env::temp_dir().join(format!(
-        "hls-local-collision-{}-{}",
+        "wanguan-local-collision-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1243,7 +1243,7 @@ fn start_like_actions_wait_then_keep_future_tasks_queued() {
         ("canceled", "retry", "cancel"),
     ] {
         let root = std::env::temp_dir().join(format!(
-            "hls-v7-worker-restart-{}-{}-{action}",
+            "wanguan-worker-restart-{}-{}-{action}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1355,7 +1355,7 @@ fn paused_or_canceled_control_blocks_publish() {
 #[test]
 fn illegal_start_like_action_does_not_reset_worker_control() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-illegal-worker-start-{}-{}",
+        "wanguan-illegal-worker-start-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1410,7 +1410,7 @@ fn illegal_start_like_action_does_not_reset_worker_control() {
 #[test]
 fn start_in_a_disabled_queue_stays_queued_without_resetting_control() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-disabled-queue-start-{}-{}",
+        "wanguan-disabled-queue-start-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1481,7 +1481,7 @@ fn start_in_a_disabled_queue_stays_queued_without_resetting_control() {
 #[test]
 fn start_reuses_an_active_worker_without_waiting_for_it() {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-active-start-{}-{}",
+        "wanguan-active-start-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1638,7 +1638,7 @@ fn advanced_defaults_are_applied_and_host_scope_is_enforced() {
     // 隔离的临时工作目录：本用例会真正派发 CreateTask，若用硬编码绝对路径
     // （原为 D:\Wanguan\Cache）就会在本机写出版本库之外的目录，轮转测试时污染磁盘。
     let root =
-        std::env::temp_dir().join(format!("hls-v7-advanced-defaults-{}", std::process::id()));
+        std::env::temp_dir().join(format!("wanguan-advanced-defaults-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&root);
     let work_dir = root.to_string_lossy().into_owned();
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
@@ -1756,7 +1756,7 @@ fn default_cookie_is_protected_and_attached_by_reference_only() {
 #[test]
 fn new_task_paths_use_the_version_neutral_work_directory() {
     let root = std::env::temp_dir().join(format!(
-        "hls-task-path-current-{}-{}",
+        "wanguan-task-path-current-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1883,7 +1883,7 @@ fn direct_multi_connection_task_completes_through_in_memory_control_and_progress
     );
     let address = serve_http_fixture(body);
     let download_dir = std::env::temp_dir().join(format!(
-        "hls-p0-direct-{}-{}",
+        "wanguan-p0-direct-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1958,7 +1958,7 @@ fn direct_task_pause_reaches_a_stalled_worker_through_the_control_token() {
         }
     });
     let download_dir = std::env::temp_dir().join(format!(
-        "hls-p0-pause-{}-{}",
+        "wanguan-p0-pause-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2130,7 +2130,7 @@ fn check_unnamed_http_response_filename(server_name: &str) {
 
 #[test]
 fn response_filename_ignores_missing_and_corrupt_metadata() {
-    let root = std::env::temp_dir().join(format!("hls-response-name-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-response-name-{}", std::process::id()));
     let spec = TaskSpec {
         download_dir: root.to_string_lossy().into_owned(),
         ..Default::default()
@@ -2237,7 +2237,7 @@ fn coordinator_runs_http_task_and_atomically_publishes_output() {
     let address = serve_http_fixture(body);
 
     let download_dir = std::env::temp_dir().join(format!(
-        "hls-v6-worker-{}-{}",
+        "wanguan-worker-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2355,7 +2355,7 @@ fn automatic_http_retry_respects_permanent_failure_and_keeps_queue_running() {
             }
         });
         let download_dir = std::env::temp_dir().join(format!(
-            "hls-http-retry-{}-{status}-{}",
+            "wanguan-http-retry-{}-{status}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -2448,7 +2448,7 @@ fn refreshed_url_resumes_paused_task_and_publishes_new_response() {
     let address = serve_http_fixture(body);
 
     let download_dir = std::env::temp_dir().join(format!(
-        "hls-v7-refresh-{}-{}",
+        "wanguan-refresh-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2652,7 +2652,7 @@ fn checksum_mismatch_does_not_publish_to_download_dir() {
         }
     });
     let download_dir = std::env::temp_dir().join(format!(
-        "hls-v6-checksum-{}-{}",
+        "wanguan-checksum-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2718,25 +2718,10 @@ fn spec_from_url_drops_cross_origin_cookies() {
         .headers
         .insert("Referer".into(), "https://site.test/watch".into());
     template.credential_ref = Some("cred-page".into());
-    let dirs = crate::category::CategoryDirs::default();
-    let same = spec_from_url(
-        &template,
-        "https://site.test/clip.mp4",
-        "clip.mp4",
-        false,
-        &dirs,
-        None,
-    );
+    let same = spec_from_url(&template, "https://site.test/clip.mp4", "clip.mp4", None);
     assert_eq!(same.headers.get("Cookie").unwrap(), "sid=1");
     assert_eq!(same.credential_ref.as_deref(), Some("cred-page"));
-    let other = spec_from_url(
-        &template,
-        "https://cdn.test/clip.mp4",
-        "clip.mp4",
-        false,
-        &dirs,
-        None,
-    );
+    let other = spec_from_url(&template, "https://cdn.test/clip.mp4", "clip.mp4", None);
     assert!(!other.headers.contains_key("Cookie"));
     assert!(!other.headers.contains_key("Authorization"));
     assert_eq!(
@@ -2751,13 +2736,12 @@ fn spec_from_url_recognizes_manifest_files() {
     let mut template = spec();
     template.url = "https://site.test/live/master.m3u8".into();
     template.resource_kind = crate::ResourceKind::File;
-    let dirs = crate::category::CategoryDirs::default();
     let url = template.url.clone();
-    let manual = spec_from_url(&template, &url, "master.m3u8", false, &dirs, None);
+    let manual = spec_from_url(&template, &url, "master.m3u8", None);
     assert_eq!(manual.resource_kind, crate::ResourceKind::Hls);
     template.force_file = true;
     template.mime_type = "application/vnd.apple.mpegurl".into();
-    let raw = spec_from_url(&template, &url, "master.m3u8", false, &dirs, None);
+    let raw = spec_from_url(&template, &url, "master.m3u8", None);
     assert_eq!(raw.resource_kind, crate::ResourceKind::File);
 }
 
@@ -2851,7 +2835,7 @@ fn player_session_reports_play_pause_speed_and_stop() {
 
     let _guard = crate::player::TEST_PLAYER_ENV.lock().unwrap();
     std::env::set_var("WANGUAN_PLAYER_NULL", "1");
-    let dir = std::env::temp_dir().join(format!("hls-player-session-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-player-session-{}", std::process::id()));
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     coordinator
         .dispatch_created(TaskSpec {
@@ -3307,7 +3291,7 @@ fn created_tasks_preserve_explicit_limits_over_site_defaults() {
 #[test]
 fn restored_task_worker_keeps_speed_changed_in_details() {
     let root =
-        std::env::temp_dir().join(format!("hls-v7-site-speed-resume-{}", std::process::id()));
+        std::env::temp_dir().join(format!("wanguan-site-speed-resume-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let db = root.join("tasks.db");
     {
@@ -3642,18 +3626,27 @@ fn create_task_moves_cookie_header_into_credential_ref() {
 }
 
 #[test]
-fn discover_cast_with_null_timeout_emits_devices_event() {
+fn discover_cast_separates_saved_tvbox_from_televisions() {
+    let previous = std::env::var_os("WANGUAN_CAST_NULL");
     std::env::set_var("WANGUAN_CAST_NULL", "1");
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
-    let events = coordinator
-        .dispatch(CoreCommand::DiscoverCastDevices {
-            mode: "cast".into(),
-        })
+    coordinator
+        .set_setting("tvbox_endpoint", serde_json::json!("http://127.0.0.1:9978"))
         .unwrap();
-    assert!(events.iter().any(|envelope| matches!(
-        envelope.event,
-        crate::CoreEvent::CastDevices { .. } | crate::CoreEvent::Error { .. }
-    )));
+    for (mode, expected) in [("tvbox", 1), ("cast", 0)] {
+        let events = coordinator
+            .dispatch(CoreCommand::DiscoverCastDevices { mode: mode.into() })
+            .unwrap();
+        assert!(events.iter().any(|envelope| matches!(
+            &envelope.event, crate::CoreEvent::CastDevices { devices }
+                if devices.len() == expected && devices.iter().all(|device| device.service_type == "tvbox")
+        )));
+    }
+    if let Some(value) = previous {
+        std::env::set_var("WANGUAN_CAST_NULL", value);
+    } else {
+        std::env::remove_var("WANGUAN_CAST_NULL");
+    }
 }
 
 #[test]
@@ -3666,8 +3659,13 @@ fn configured_tvbox_is_preferred_without_duplicating_scan_result() {
         control_url: "http://192.168.2.11:9978".into(),
         service_type: "tvbox".into(),
     }];
-    prepend_configured_tvbox(&mut devices, configured);
-    assert_eq!(devices.len(), 1);
+    let mut other = devices[0].clone();
+    other.control_url = "http://192.168.2.10:9978".into();
+    other.id = format!("tvbox:{}", other.control_url);
+    devices.insert(0, other);
+    prepend_configured_tvbox(&mut devices, &format!("{configured}action"));
+    assert_eq!(devices.len(), 2);
+    assert_eq!(devices[0].id, "tvbox:http://192.168.2.11:9978");
     assert_eq!(devices[0].control_url, "http://192.168.2.11:9978");
 
     let mut empty = Vec::new();
@@ -3702,6 +3700,16 @@ fn browser_media_push_is_persisted_and_resolved_through_core() {
         CoreEvent::MediaPushRequested { request } if request.id == "media-push-test"
     )));
 
+    let wrong_target = share_media(
+        &coordinator,
+        "",
+        &request.url,
+        &request.title,
+        "dlna:living-room",
+        &request.id,
+    )
+    .unwrap_err();
+    assert!(wrong_target.contains("投送方式不匹配"));
     let resolved = coordinator
         .dispatch(CoreCommand::ResolveMediaPush {
             request_id: request.id.clone(),
@@ -4563,7 +4571,7 @@ fn skip_existing_does_not_transfer_or_claim_the_file() {
 #[test]
 fn deleting_task_files_preserves_other_same_named_outputs() {
     let dir = std::env::temp_dir().join(format!(
-        "hls-delete-owned-{}-{}",
+        "wanguan-delete-owned-{}-{}",
         std::process::id(),
         handoff_now_ms()
     ));
@@ -4643,7 +4651,7 @@ fn published_path_outside_download_root_is_ignored() {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|item| item.as_nanos())
         .unwrap_or(0);
-    let dir = std::env::temp_dir().join(format!("hls-pub-root-{}-{stamp}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-pub-root-{}-{stamp}", std::process::id()));
     let _ = fs::create_dir_all(&dir);
     let spec = TaskSpec {
         filename: "clip.bin".into(),
@@ -4653,7 +4661,7 @@ fn published_path_outside_download_root_is_ignored() {
     let paths = TaskPaths::for_task("task-pub", &spec).unwrap();
     paths.prepare().unwrap();
     let outside =
-        std::env::temp_dir().join(format!("hls-pub-escape-{}-{stamp}", std::process::id()));
+        std::env::temp_dir().join(format!("wanguan-pub-escape-{}-{stamp}", std::process::id()));
     fs::write(&outside, b"secret").unwrap();
     fs::write(
         paths.task_dir().join("published.path"),
@@ -4906,22 +4914,21 @@ fn adversarial_rejects_script_data_blob_and_refresh() {
 }
 
 #[test]
-fn adversarial_rejects_helper_interpreters() {
-    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
+fn rejects_external_ffmpeg_and_invalid_network_settings() {
+    let mut core = PersistentCore::in_memory().unwrap();
+    core.store_mut()
+        .set_setting("ffmpeg_path", r"..\missing\ffmpeg.exe")
+        .unwrap();
+    let coordinator = CoreCoordinator::new(core);
+    coordinator
+        .apply_defaults_to_spec(TaskSpec {
+            url: "https://cdn.example.test/file.zip".into(),
+            filename: "file.zip".into(),
+            ..Default::default()
+        })
+        .expect("obsolete FFmpeg paths cannot block ordinary downloads");
     assert!(coordinator
-        .set_setting(
-            "ffmpeg_path",
-            serde_json::json!(r"C:\Windows\System32\cmd.exe")
-        )
-        .is_err());
-    assert!(coordinator
-        .set_setting("ffmpeg_path", serde_json::json!(r"..\ffmpeg.exe"))
-        .is_err());
-    assert!(coordinator
-        .set_setting(
-            "ffmpeg_path",
-            serde_json::json!(r"C:\tools\ffmpeg.exe & calc.exe")
-        )
+        .set_setting("ffmpeg_path", serde_json::json!(r"C:\tools\ffmpeg.exe"))
         .is_err());
     assert!(coordinator
         .set_setting("default_user_agent", serde_json::json!("UA\r\nCookie: x"))
@@ -4929,15 +4936,23 @@ fn adversarial_rejects_helper_interpreters() {
     assert!(coordinator
         .set_setting("proxy_url", serde_json::json!("javascript:alert(1)"))
         .is_err());
-    assert!(coordinator
-        .set_setting("tvbox_endpoint", serde_json::json!("javascript:alert(1)"))
-        .is_err());
-    assert!(coordinator
-        .set_setting(
-            "tvbox_endpoint",
-            serde_json::json!("https://8.8.8.8/action")
-        )
-        .is_err());
+    for endpoint in [
+        "javascript:alert(1)",
+        "https://8.8.8.8/action",
+        "http://8.8.8.8",
+        "http://",
+        "http://127.0.0.1:0",
+        "http://127.0.0.1/?url=a",
+    ] {
+        assert!(coordinator
+            .set_setting("tvbox_endpoint", serde_json::json!(endpoint))
+            .is_err());
+    }
+    for endpoint in ["http://127.0.0.1:9978/action", ""] {
+        coordinator
+            .set_setting("tvbox_endpoint", serde_json::json!(endpoint))
+            .unwrap();
+    }
 }
 
 #[test]
@@ -5098,8 +5113,13 @@ fn create_task_rejects_client_dir_outside_download_root() {
             serde_json::json!(crate::LEGAL_TERMS_VERSION),
         )
         .unwrap();
+    let download_root = coordinator.settings().unwrap().download_dir;
+    // 旧版可直接保存相对缓存位置，重启后新任务不能写到程序工作目录。
     coordinator
-        .set_setting("download_dir", serde_json::json!("downloads"))
+        .lock()
+        .unwrap()
+        .store_mut()
+        .set_setting("temp_dir", "cache")
         .unwrap();
     // 当前平台上的绝对目录（盘符路径在非 Windows 平台只是一个相对目录名，会被合法地放进根目录）。
     #[cfg(windows)]
@@ -5131,6 +5151,7 @@ fn create_task_rejects_client_dir_outside_download_root() {
             spec: TaskSpec {
                 url: "https://cdn.test/b.bin".into(),
                 filename: "b.bin".into(),
+                start_paused: true,
                 ..Default::default()
             },
         })
@@ -5143,7 +5164,14 @@ fn create_task_rejects_client_dir_outside_download_root() {
         })
         .unwrap();
     let spec = coordinator.lock().unwrap().task_spec(&id).cloned().unwrap();
-    assert_eq!(spec.download_dir, "site-cache");
+    assert_eq!(
+        Path::new(&spec.download_dir),
+        Path::new(&download_root).join("site-cache")
+    );
+    assert_eq!(
+        Path::new(&spec.work_dir),
+        Path::new(&download_root).join("cache")
+    );
 }
 
 #[test]
@@ -5195,7 +5223,7 @@ fn coordinator_reimports_its_exported_json_as_new_tasks() {
             filename: "video.mp4".into(),
             speed_limit_kib: 256,
             download_dir: std::env::temp_dir()
-                .join("hls-import-old-computer")
+                .join("wanguan-import-old-computer")
                 .to_string_lossy()
                 .into_owned(),
             scheduled_start_at: "2999-01-01T00:00:00Z".into(),
@@ -5225,14 +5253,15 @@ fn coordinator_reimports_its_exported_json_as_new_tasks() {
             _ => None,
         })
         .unwrap();
-    let path = std::env::temp_dir().join(format!("hls-v7-task-import-{}.json", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("wanguan-task-import-{}.json", std::process::id()));
     fs::write(&path, data.as_bytes()).unwrap();
 
     let target = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     target
         .set_setting("legal_terms_accepted", serde_json::json!(true))
         .unwrap();
-    let download_dir = std::env::temp_dir().join("hls-import-current-computer");
+    let download_dir = std::env::temp_dir().join("wanguan-import-current-computer");
     target
         .set_setting(
             "download_dir",
@@ -5279,7 +5308,7 @@ fn coordinator_reimports_its_exported_json_as_new_tasks() {
 
 #[test]
 fn import_paths_continues_after_a_bad_file_and_reports_partial_success() {
-    let root = std::env::temp_dir().join(format!("hls-v7-batch-import-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-batch-import-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let paths: Vec<_> = ["first.json", "invalid.json", "last.json"]
         .iter()
@@ -5433,7 +5462,7 @@ fn json_task_import_classifies_current_download_protocols() {
 
 #[test]
 fn automatic_batch_urls_are_classified_independently_by_core() {
-    let root = std::env::temp_dir().join(format!("hls-auto-batch-{}", std::process::id()));
+    let root = std::env::temp_dir().join(format!("wanguan-auto-batch-{}", std::process::id()));
     fs::create_dir_all(&root).unwrap();
     let target = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     target
@@ -5483,7 +5512,8 @@ fn automatic_batch_urls_are_classified_independently_by_core() {
 
 #[test]
 fn task_list_import_uses_default_for_a_queue_missing_on_this_computer() {
-    let path = std::env::temp_dir().join(format!("hls-import-queue-{}.json", std::process::id()));
+    let path =
+        std::env::temp_dir().join(format!("wanguan-import-queue-{}.json", std::process::id()));
     fs::write(
         &path,
         serde_json::json!({"schema":"wanguan.tasks.v1", "tasks":[{
@@ -5637,7 +5667,7 @@ fn replay_request_body_is_bounded_materialized_and_removed() {
     assert!(decode_base64_bounded("%%%", 128).is_err());
     assert!(decode_base64_bounded("QUJDRA==", 3).is_err());
 
-    let dir = std::env::temp_dir().join(format!("hls-replay-body-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-replay-body-{}", std::process::id()));
     let spec = TaskSpec {
         url: "https://cdn.test/post".into(),
         filename: "post.bin".into(),
@@ -5854,7 +5884,7 @@ fn stopping_cast_revokes_the_active_media_mount() {
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     let server = shared_media().unwrap();
     let token = crate::playback::random_mount_token();
-    let dir = std::env::temp_dir().join(format!("hls-cast-stop-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-cast-stop-{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
     let file = dir.join("video.bin");
     std::fs::write(&file, b"cast-lifecycle").unwrap();
@@ -5889,7 +5919,7 @@ fn published_task_fixture(
     label: &str,
 ) -> (Arc<Mutex<PersistentCore>>, TaskPaths, PathBuf, PathBuf) {
     let root = std::env::temp_dir().join(format!(
-        "hls-publish-{label}-{}-{}",
+        "wanguan-publish-{label}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -6122,7 +6152,7 @@ fn a_published_payload_is_recorded_not_failed() {
 #[test]
 fn task_deletion_cleans_incomplete_cache_and_preserves_other_tasks_and_outputs() {
     let root = std::env::temp_dir().join(format!(
-        "hls-delete-cache-{}-{}",
+        "wanguan-delete-cache-{}-{}",
         std::process::id(),
         handoff_now_ms()
     ));
@@ -6181,7 +6211,7 @@ fn task_deletion_cleans_incomplete_cache_and_preserves_other_tasks_and_outputs()
 fn completion_persists_renamed_output_before_removing_all_cache_metadata() {
     for keep_temp in [false, true] {
         let root = std::env::temp_dir().join(format!(
-            "hls-finish-cache-{}-{}-{keep_temp}",
+            "wanguan-finish-cache-{}-{}-{keep_temp}",
             std::process::id(),
             handoff_now_ms()
         ));
@@ -6205,9 +6235,8 @@ fn completion_persists_renamed_output_before_removing_all_cache_metadata() {
         fs::write(&paths.output, b"new output").unwrap();
         // 模拟批量收集 ID 后状态已经变化，只清理已完成任务不能触碰下载中的文件。
         assert!(coordinator
-            .dispatch(CoreCommand::TaskAction {
-                task_id: id.clone(),
-                action: "delete_completed".into(),
+            .dispatch(CoreCommand::ClearCompletedTasks {
+                task_ids: vec![id.clone()],
             })
             .unwrap()
             .is_empty());
@@ -6226,6 +6255,11 @@ fn completion_persists_renamed_output_before_removing_all_cache_metadata() {
             "init.progress.json",
             "init.progress.response.json",
             "sftp-resume.json",
+            "payload.ftp-ranges.json",
+            "sftp-resume.json.tmp",
+            ".wanguan-concat-1-203.tmp",
+            ".wanguan-mux-2-105.mkv",
+            ".seg-0001.m4s.part",
             "playback-priority",
             "playback-byte-priority",
         ] {
@@ -6286,9 +6320,8 @@ fn completion_persists_renamed_output_before_removing_all_cache_metadata() {
             .unwrap();
             drop(core);
             coordinator
-                .dispatch(CoreCommand::TaskAction {
-                    task_id: id.clone(),
-                    action: "delete_completed".into(),
+                .dispatch(CoreCommand::ClearCompletedTasks {
+                    task_ids: vec![id.clone()],
                 })
                 .unwrap();
             assert!(!paths.task_dir().exists());
@@ -6309,7 +6342,7 @@ fn completion_persists_renamed_output_before_removing_all_cache_metadata() {
 fn locked_cache_prevents_task_record_deletion() {
     use std::os::windows::fs::OpenOptionsExt;
     let root = std::env::temp_dir().join(format!(
-        "hls-locked-cache-{}-{}",
+        "wanguan-locked-cache-{}-{}",
         std::process::id(),
         handoff_now_ms()
     ));
@@ -6423,20 +6456,23 @@ fn completed_media_cleans_segments_and_keeps_published_files() {
 
 #[test]
 fn publishing_subtitles_preserves_user_edits_and_does_not_repeat_on_cast_release() {
-    let (_, _, published, root) = published_task_fixture("subtitle-conflict");
-    fs::create_dir(root.join("subs")).unwrap();
-    fs::write(root.join("subs/zh.srt"), b"downloaded").unwrap();
-    fs::write(root.join("movie.zh.srt"), b"edited").unwrap();
-    for _ in 0..2 {
-        publish_subtitle_sidecars(&root, &published, false).unwrap();
+    for keep_temp in [false, true] {
+        let (_, _, published, root) = published_task_fixture("subtitle-conflict");
+        fs::create_dir(root.join("subs")).unwrap();
+        fs::write(root.join("subs/zh.srt"), b"downloaded").unwrap();
+        fs::write(root.join("movie.zh.srt"), b"edited").unwrap();
+        for _ in 0..2 {
+            publish_subtitle_sidecars(&root, &published, keep_temp, true).unwrap();
+        }
+        assert_eq!(root.join("subs/zh.srt").exists(), keep_temp);
+        assert_eq!(fs::read(root.join("movie.zh.srt")).unwrap(), b"edited");
+        assert_eq!(
+            fs::read(root.join("movie.zh_1.srt")).unwrap(),
+            b"downloaded"
+        );
+        assert!(!root.join("movie.zh_2.srt").exists());
+        fs::remove_dir_all(root).unwrap();
     }
-    assert_eq!(fs::read(root.join("movie.zh.srt")).unwrap(), b"edited");
-    assert_eq!(
-        fs::read(root.join("movie.zh_1.srt")).unwrap(),
-        b"downloaded"
-    );
-    assert!(!root.join("movie.zh_2.srt").exists());
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -6587,7 +6623,7 @@ fn lifecycle_test_root(name: &str) -> PathBuf {
         .map(PathBuf::from)
         .unwrap_or_else(std::env::temp_dir)
         .join(format!(
-            "hls-lifecycle-{name}-{}-{}",
+            "wanguan-lifecycle-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -7092,6 +7128,13 @@ fn startup_and_clipboard_require_the_original_published_file() {
                 .unwrap();
         }
         remember_published(&paths, &output);
+        fs::create_dir_all(paths.task_dir().join("subs")).unwrap();
+        fs::write(paths.task_dir().join("subs/zh.srt"), b"subtitle").unwrap();
+        fs::write(
+            paths.task_dir().join(".wanguan-mux-1-123.mp4"),
+            b"interrupted",
+        )
+        .unwrap();
         if case == "replaced" {
             fs::rename(&output, root.join("moved")).unwrap();
             fs::write(&output, b"new data").unwrap();
@@ -7110,6 +7153,17 @@ fn startup_and_clipboard_require_the_original_published_file() {
             expected
         );
     }
+    for (i, id) in ids.iter().enumerate() {
+        let dir = TaskPaths::task_dir_for(id, &task_spec_for(&restarted.core, id)).unwrap();
+        if i < 2 {
+            assert!(!dir.exists());
+        } else {
+            assert!(dir.join("subs/zh.srt").is_file());
+            assert!(dir.join("published.path").is_file());
+        }
+    }
+    assert_eq!(fs::read(root.join("first.zh.srt")).unwrap(), b"subtitle");
+    assert!(!root.join("replaced.zh.srt").exists());
     let selected = vec![ids[1].clone(), ids[0].clone(), ids[1].clone()];
     assert_eq!(
         completed_outputs(&restarted, &selected).unwrap(),
@@ -7332,7 +7386,8 @@ fn audit_test_root(label: &str) -> PathBuf {
 }
 
 fn audit_handoff_fixture(label: &str) -> (CoreCoordinator, PathBuf) {
-    let root = audit_test_root(label);
+    let root = lifecycle_test_root(label);
+    fs::create_dir_all(&root).unwrap();
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     coordinator
         .set_setting("legal_terms_accepted", serde_json::json!(true))
@@ -7391,6 +7446,18 @@ fn audit_accept_handoff(
 #[test]
 fn accept_handoff_trusted_ui_preserves_custom_directory_outside_default_and_site_rule() {
     let (coordinator, root) = audit_handoff_fixture("trusted-directory");
+    coordinator
+        .set_setting("auto_category_dirs", serde_json::json!(true))
+        .unwrap();
+    coordinator
+        .set_setting(
+            "browser_category_dirs",
+            serde_json::json!(serde_json::json!({
+                "other": root.join("category")
+            })
+            .to_string()),
+        )
+        .unwrap();
     let selected = root.join("custom").to_string_lossy().into_owned();
     audit_accept_handoff(&coordinator, selected.clone(), true).unwrap();
     assert_eq!(
@@ -7401,6 +7468,105 @@ fn accept_handoff_trusted_ui_preserves_custom_directory_outside_default_and_site
             .unwrap()
             .download_dir,
         selected
+    );
+    drop(coordinator);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn desktop_directory_is_final_and_cannot_be_claimed_by_wire_or_imported_tasks() {
+    let (coordinator, root) = audit_handoff_fixture("desktop-selected-dir");
+    coordinator
+        .set_setting("auto_category_dirs", serde_json::json!(true))
+        .unwrap();
+    let selected = root.join("chosen").to_string_lossy().into_owned();
+    let spec = TaskSpec {
+        url: "https://cdn.test/manual.mp4".into(),
+        download_dir: selected.clone(),
+        start_paused: true,
+        presenter_selected_dir: true,
+        ..Default::default()
+    };
+    let mut wire = serde_json::to_value(&spec).unwrap();
+    assert!(wire.get("presenter_selected_dir").is_none());
+    wire["presenter_selected_dir"] = serde_json::json!(true);
+    let untrusted = serde_json::from_value(wire).unwrap();
+    assert!(coordinator
+        .dispatch(CoreCommand::CreateTask { spec: untrusted })
+        .is_err());
+    coordinator
+        .dispatch(CoreCommand::CreateTask { spec })
+        .unwrap();
+    {
+        let core = coordinator.lock().unwrap();
+        let task = core.task_spec("task-1").unwrap();
+        assert_eq!(task.download_dir, selected);
+        assert!(!task.presenter_selected_dir);
+    }
+    let list = root.join("links.txt");
+    fs::write(&list, "https://cdn.test/episode.mp4\n").unwrap();
+    coordinator
+        .dispatch(CoreCommand::CreateTask {
+            spec: TaskSpec {
+                url: list.to_string_lossy().into_owned(),
+                download_dir: selected.clone(),
+                start_paused: true,
+                presenter_selected_dir: true,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        coordinator
+            .lock()
+            .unwrap()
+            .task_spec("task-2")
+            .unwrap()
+            .download_dir,
+        selected
+    );
+    let json = root.join("tasks.json");
+    fs::write(&json, serde_json::json!({"schema":"wanguan.tasks.v1","tasks":[
+        {"url":"https://cdn.test/json.zip", "resource_kind":"file", "download_dir":root.join("different")}
+    ]}).to_string()).unwrap();
+    coordinator
+        .dispatch(CoreCommand::CreateTask {
+            spec: TaskSpec {
+                url: json.to_string_lossy().into_owned(),
+                download_dir: selected.clone(),
+                start_paused: true,
+                presenter_selected_dir: true,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    assert_eq!(
+        coordinator
+            .lock()
+            .unwrap()
+            .task_spec("task-3")
+            .unwrap()
+            .download_dir,
+        selected
+    );
+    drop(coordinator);
+    fs::remove_dir_all(root).unwrap();
+}
+
+#[test]
+fn relative_handoff_folder_resolves_under_download_root() {
+    let (coordinator, root) = audit_handoff_fixture("relative-directory");
+    audit_accept_handoff(&coordinator, "lessons".into(), true).unwrap();
+    assert_eq!(
+        Path::new(
+            &coordinator
+                .lock()
+                .unwrap()
+                .task_spec("task-1")
+                .unwrap()
+                .download_dir
+        ),
+        root.join("downloads").join("lessons")
     );
     drop(coordinator);
     fs::remove_dir_all(root).unwrap();
@@ -7436,6 +7602,9 @@ fn accept_handoff_untrusted_ui_rejects_custom_directory_outside_default() {
 #[test]
 fn accept_handoff_trusted_ui_empty_directory_uses_site_rule_outside_default() {
     let (coordinator, root) = audit_handoff_fixture("site-rule-directory");
+    coordinator
+        .set_setting("auto_category_dirs", serde_json::json!(true))
+        .unwrap();
     audit_accept_handoff(&coordinator, String::new(), true).unwrap();
     assert_eq!(
         Path::new(
@@ -7511,7 +7680,6 @@ fn scheduler_ticks_do_not_refresh_missing_output_flags_or_emit_updates() {
 #[test]
 fn settings_reject_non_string_values_and_invalid_schedule_or_policy() {
     let string_keys = [
-        "ffmpeg_path",
         "download_dir",
         "temp_dir",
         "proxy_url",
@@ -7581,26 +7749,6 @@ fn settings_reject_non_string_values_and_invalid_schedule_or_policy() {
         .is_err());
     assert_eq!(coordinator.settings().unwrap().proxy_mode, "system");
     assert_eq!(coordinator.latest_sequence().unwrap(), sequence);
-}
-
-#[test]
-fn settings_ffmpeg_path_set_and_clear_take_effect_without_environment_mutation() {
-    let root = audit_test_root("ffmpeg-settings");
-    let path = root.join("ffmpeg.exe");
-    fs::write(&path, b"configured helper fixture").unwrap();
-    let env = std::env::var_os("WANGUAN_FFMPEG");
-    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
-    coordinator
-        .set_setting("ffmpeg_path", serde_json::json!(path))
-        .unwrap();
-    assert_eq!(crate::media::locate_ffmpeg(), Some(path.clone()));
-    coordinator
-        .set_setting("ffmpeg_path", serde_json::json!(""))
-        .unwrap();
-    assert_ne!(crate::media::locate_ffmpeg(), Some(path));
-    assert_eq!(std::env::var_os("WANGUAN_FFMPEG"), env);
-    drop(coordinator);
-    fs::remove_dir_all(root).unwrap();
 }
 
 #[test]
@@ -7717,51 +7865,10 @@ fn untrusted_relative_download_dir_also_constrains_default_work_dir() {
 }
 
 #[test]
-fn coordinator_startup_syncs_persisted_ffmpeg_and_task_defaults_do_not_clobber_it() {
-    let root = audit_test_root("ffmpeg-sync");
-    let persisted = root.join("a").join("ffmpeg.exe");
-    let updated = root.join("b").join("ffmpeg.exe");
-    fs::create_dir_all(persisted.parent().unwrap()).unwrap();
-    fs::create_dir_all(updated.parent().unwrap()).unwrap();
-    fs::write(&persisted, b"ffmpeg a").unwrap();
-    fs::write(&updated, b"ffmpeg b").unwrap();
-
-    let mut core = PersistentCore::in_memory().unwrap();
-    core.store_mut()
-        .set_setting("ffmpeg_path", persisted.to_string_lossy().as_ref())
-        .unwrap();
-    let coordinator = CoreCoordinator::new(core);
-    assert_eq!(crate::media::locate_ffmpeg(), Some(persisted.clone()));
-
-    coordinator
-        .set_setting("ffmpeg_path", serde_json::json!(updated))
-        .unwrap();
-    assert_eq!(crate::media::locate_ffmpeg(), Some(updated.clone()));
-
-    // Overriding the runtime cache directly verifies task preparation never writes it back.
-    crate::media::set_configured_ffmpeg(Some(persisted.clone()));
-    let _ = coordinator
-        .apply_defaults_to_spec(TaskSpec {
-            url: "https://cdn.test/video.m3u8".into(),
-            filename: "video.mp4".into(),
-            ..Default::default()
-        })
-        .unwrap();
-    assert_eq!(crate::media::locate_ffmpeg(), Some(persisted));
-
-    coordinator
-        .set_setting("ffmpeg_path", serde_json::json!(""))
-        .unwrap();
-    assert_ne!(crate::media::locate_ffmpeg(), Some(updated));
-    drop(coordinator);
-    fs::remove_dir_all(root).unwrap();
-}
-
-#[test]
 fn apply_defaults_allows_work_dir_in_settings_download_dir_when_temp_dir_empty_but_rejects_escapes()
 {
     let root = std::env::temp_dir().join(format!(
-        "hls-v7-work-dir-fallback-{}-{}",
+        "wanguan-work-dir-fallback-{}-{}",
         std::process::id(),
         handoff_now_ms()
     ));
@@ -7796,7 +7903,7 @@ fn apply_defaults_allows_work_dir_in_settings_download_dir_when_temp_dir_empty_b
             ..Default::default()
         })
         .is_err());
-    let outside = root.parent().unwrap().join("hls-outside-work-dir");
+    let outside = root.parent().unwrap().join("wanguan-outside-work-dir");
     assert!(coordinator
         .apply_defaults_to_spec(TaskSpec {
             url: "https://cdn.test/a.bin".into(),
@@ -8209,7 +8316,7 @@ fn arm_task_refresh_updates_existing_task_via_offer_resource_without_duplicate()
     use std::net::TcpListener;
 
     let root = std::env::temp_dir().join(format!(
-        "hls-arm-refresh-offer-{}-{}",
+        "wanguan-arm-refresh-offer-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -8342,7 +8449,10 @@ fn arm_task_refresh_updates_existing_task_via_offer_resource_without_duplicate()
         .store_credential(&cred_ref, &protected, "browser_replay")
         .unwrap();
 
-    // Arm task refresh.
+    // Exercise the English notice independently of the build machine’s locale.
+    coordinator
+        .set_setting("ui_language", serde_json::json!("en"))
+        .unwrap();
     let arm_events = coordinator
         .dispatch(CoreCommand::ArmTaskRefresh {
             task_id: task_id.clone(),
@@ -8351,7 +8461,7 @@ fn arm_task_refresh_updates_existing_task_via_offer_resource_without_duplicate()
     assert!(arm_events.iter().any(|envelope| matches!(
         &envelope.event,
         CoreEvent::Toast { level, message }
-            if *level == wanguan_protocol::ToastLevel::Info && message == "已进入刷新地址模式：请在浏览器重新点击该下载链接"
+            if *level == wanguan_protocol::ToastLevel::Info && message == "To refresh the URL, click the download link again in your browser."
     )));
 
     // Subsequent browser OfferResource must refresh this task in place without emitting HandoffOffered.
@@ -10238,8 +10348,7 @@ fn dual_track_sibling_failure_preserves_partial_files_and_pause_returns_paused()
 
 #[test]
 fn rejected_quick_handoff_stays_pending_for_confirmation() {
-    // 1. Coordinator rejection (e.g. missing credential_ref in seal_spec_secrets when headers exist,
-    // or invalid ffmpeg_path) must leave the handoff pending for confirmation.
+    // 自动接管被拒绝时，交接记录必须留在确认队列。
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().expect("in_memory"));
     coordinator
         .set_setting("legal_terms_accepted", serde_json::json!(true))
@@ -10248,12 +10357,8 @@ fn rejected_quick_handoff_stays_pending_for_confirmation() {
         .set_setting("browser_quick_download_enabled", serde_json::json!(true))
         .expect("quick");
     coordinator
-        .lock()
-        .expect("lock")
-        .store_mut()
-        .set_setting("ffmpeg_path", serde_json::json!("not_ffmpeg.exe"))
-        .expect("bad ffmpeg in store");
-    coordinator.invalidate_settings_cache();
+        .set_setting("allowed_hosts", serde_json::json!("allowed.example.test"))
+        .unwrap();
     let handoff = serde_json::json!({
         "id": "h-quick-reject",
         "request_id": "req-quick-reject",
@@ -10983,7 +11088,7 @@ fn accept_handoff_override_and_probe_preserve_explicit_headers_custom_dir_and_du
     });
 
     let root = std::env::temp_dir().join(format!(
-        "hls-t1-t5-probe-override-{}-{}",
+        "wanguan-t1-t5-probe-override-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -13704,7 +13809,7 @@ fn auto_retry_governance_skips_permanent_failures_while_retrying_transient_error
         bad_url.hint
     );
 
-    // Missing-FFmpeg errors must surface the FFmpeg path configuration hint rather than being
+    // Missing-FFmpeg errors must surface the installation repair hint rather than being
     // shadowed by the generic `ffmpeg ` prefix branch, and must match Chinese/ASCII case-insensitively.
     for missing_ffmpeg in [
         "ffmpeg not found",
@@ -13717,7 +13822,7 @@ fn auto_retry_governance_skips_permanent_failures_while_retrying_transient_error
             task_failure_from_error(missing_ffmpeg, "transfer", "https://cdn.test/x", 1, false);
         assert_eq!(failure.code, "MEDIA_MERGE_FAILED", "error={missing_ffmpeg}");
         assert!(
-            failure.hint.contains("FFmpeg 路径"),
+            failure.hint.contains("修复安装"),
             "expected missing-FFmpeg hint for {missing_ffmpeg:?}, got {:?}",
             failure.hint
         );
@@ -13910,7 +14015,7 @@ fn auto_retry_governance_skips_permanent_failures_while_retrying_transient_error
 #[test]
 fn retiring_completed_worker_delete_and_zero_byte_local_offer_and_armed_refresh_guards() {
     let root = std::env::temp_dir().join(format!(
-        "hls-audit-regressions-{}-{}",
+        "wanguan-audit-regressions-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -14059,6 +14164,16 @@ fn retiring_completed_worker_delete_and_zero_byte_local_offer_and_armed_refresh_
 
     // 4. ArmTaskRefresh exposes refresh_armed on GetTask, preserves same-origin auth credentials
     //    when offer carries an empty-cookie browser replay context, and rejects completed tasks.
+    // 换源会请求自动恢复；此处只核对凭据，不启动外部下载线程。
+    coord
+        .set_setting(
+            "queue_profiles",
+            serde_json::json!([QueueProfile {
+                enabled: false,
+                ..Default::default()
+            }]),
+        )
+        .unwrap();
     let auth_ref = "cred-site-auth".to_string();
     let auth_blob = serde_json::json!({"cookie": "sid=keepme"}).to_string();
     let auth_stored = if cfg!(windows) {
@@ -14131,5 +14246,5 @@ fn retiring_completed_worker_delete_and_zero_byte_local_offer_and_armed_refresh_
     );
 
     drop(coord);
-    let _ = fs::remove_dir_all(root);
+    fs::remove_dir_all(root).unwrap();
 }

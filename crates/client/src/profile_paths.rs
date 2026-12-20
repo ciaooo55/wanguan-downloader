@@ -263,7 +263,7 @@ mod tests {
     #[test]
     fn user_shutdown_marker_roundtrips_inside_profile_directory() {
         let unique = format!(
-            "hls-shutdown-marker-test-{}-{}",
+            "wanguan-shutdown-marker-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -295,7 +295,7 @@ mod tests {
     #[test]
     fn portable_v7_root_from_supports_top_level_launcher_and_nested_engine() {
         let unique = format!(
-            "hls-portable-root-test-{}-{}",
+            "wanguan-portable-root-test-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)

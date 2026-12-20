@@ -626,6 +626,23 @@ pub fn normalize_policy(value: &str) -> &'static str {
     }
 }
 
+pub(super) fn renamed_outputs(dest: &Path) -> impl Iterator<Item = PathBuf> + '_ {
+    let stem = dest
+        .file_stem()
+        .and_then(|value| value.to_str())
+        .unwrap_or("download");
+    let ext = dest
+        .extension()
+        .and_then(|value| value.to_str())
+        .map(|value| format!(".{value}"))
+        .unwrap_or_default();
+    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
+    (1..10_000).map(move |index| {
+        let suffix = format!("_{index}{ext}");
+        parent.join(clamp_ntfs_filename_with_suffix(stem, &suffix))
+    })
+}
+
 fn choose_output_path_inner(path: &Path, policy: &str) -> Result<(PathBuf, bool), String> {
     let dest = path.to_path_buf();
     if let Some(parent) = dest.parent() {
@@ -654,19 +671,7 @@ fn choose_output_path_inner(path: &Path, policy: &str) -> Result<(PathBuf, bool)
     if policy == "overwrite" {
         return Ok((dest, true));
     }
-    let stem = dest
-        .file_stem()
-        .and_then(|value| value.to_str())
-        .unwrap_or("download");
-    let ext = dest
-        .extension()
-        .and_then(|value| value.to_str())
-        .map(|value| format!(".{value}"))
-        .unwrap_or_default();
-    let parent = dest.parent().unwrap_or_else(|| Path::new("."));
-    for index in 1..10_000 {
-        let suffix = format!("_{index}{ext}");
-        let candidate = parent.join(clamp_ntfs_filename_with_suffix(stem, &suffix));
+    for candidate in renamed_outputs(&dest) {
         match fs::symlink_metadata(&candidate) {
             Ok(_) => continue,
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
@@ -701,6 +706,28 @@ enum Published {
     CrossDevice,
 }
 
+#[cfg(windows)]
+pub(super) fn set_delete_on_close(file: &fs::File, delete: bool) -> std::io::Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Storage::FileSystem::*;
+    let disposition = FILE_DISPOSITION_INFO {
+        DeleteFile: delete.into(),
+    };
+    // SAFETY: 调用方持有 DELETE 权限的文件句柄，结构和长度与 FileDispositionInfo 匹配。
+    if unsafe {
+        SetFileInformationByHandle(
+            file.as_raw_handle(),
+            FileDispositionInfo,
+            std::ptr::from_ref(&disposition).cast(),
+            std::mem::size_of_val(&disposition) as u32,
+        )
+    } == 0
+    {
+        return Err(std::io::Error::last_os_error());
+    }
+    Ok(())
+}
+
 /// Copies `source` into a fresh, synced staging file beside `dest`. Runs without the
 /// publication lock: a cross-volume copy can take minutes and must respond to
 /// pause/cancel promptly between 1 MiB chunks.
@@ -721,11 +748,20 @@ fn stage_copy(
     ));
     let mut reader =
         fs::File::open(source).map_err(|error| format!("publish completed output: {error}"))?;
-    let mut writer = fs::OpenOptions::new()
-        .write(true)
-        .create_new(true)
+    let mut options = fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::OpenOptionsExt;
+        use windows_sys::Win32::Storage::FileSystem::{DELETE, FILE_GENERIC_WRITE};
+        options.access_mode(FILE_GENERIC_WRITE | DELETE);
+    }
+    let mut writer = options
         .open(&staging)
         .map_err(|error| format!("create output staging file: {error}"))?;
+    // 复制可能耗时数分钟。进程异常退出时由系统释放临时副本，无需按名称扫描用户目录。
+    #[cfg(windows)]
+    let auto_remove = set_delete_on_close(&writer, true).is_ok();
     let mut buf = vec![0u8; 1024 * 1024];
     let copy_result: Result<(), String> = (|| {
         loop {
@@ -743,10 +779,19 @@ fn stage_copy(
         check_control()?;
         writer
             .sync_all()
-            .map_err(|error| format!("publish completed output: {error}"))
+            .map_err(|error| format!("publish completed output: {error}"))?;
+        #[cfg(windows)]
+        if auto_remove {
+            set_delete_on_close(&writer, false).map_err(|error| error.to_string())?;
+        }
+        Ok(())
     })();
     drop(writer);
     if let Err(error) = copy_result {
+        #[cfg(windows)]
+        if auto_remove {
+            return Err(error);
+        }
         let _ = fs::remove_file(&staging);
         return Err(error);
     }
@@ -904,13 +949,13 @@ mod tests {
 
     #[test]
     fn untrusted_download_dir_must_stay_under_configured_root() {
-        let root = std::env::temp_dir().join("hls-v6-dl-root");
+        let root = std::env::temp_dir().join("wanguan-dl-root");
         let root = root.to_string_lossy().into_owned();
         assert!(
             constrain_untrusted_download_dir("", &root)
                 .unwrap()
                 .replace('\\', "/")
-                .ends_with("hls-v6-dl-root")
+                .ends_with("wanguan-dl-root")
                 || constrain_untrusted_download_dir("", &root).unwrap() == root
         );
         assert!(constrain_untrusted_download_dir("nested", &root)
@@ -928,8 +973,8 @@ mod tests {
     fn untrusted_download_dir_rejects_junction_escape() {
         use std::process::Command;
         let stamp = std::process::id();
-        let root = std::env::temp_dir().join(format!("hls-v6-junc-root-{stamp}"));
-        let outside = std::env::temp_dir().join(format!("hls-v6-junc-out-{stamp}"));
+        let root = std::env::temp_dir().join(format!("wanguan-junc-root-{stamp}"));
+        let outside = std::env::temp_dir().join(format!("wanguan-junc-out-{stamp}"));
         let junction = root.join("escape");
         let _ = fs::create_dir_all(&root);
         let _ = fs::create_dir_all(&outside);
@@ -961,7 +1006,7 @@ mod tests {
 
     fn test_dir(name: &str) -> PathBuf {
         std::env::temp_dir().join(format!(
-            "hls-v7-output-{name}-{}-{}",
+            "wanguan-output-{name}-{}-{}",
             std::process::id(),
             std::time::SystemTime::now()
                 .duration_since(std::time::UNIX_EPOCH)
@@ -1464,6 +1509,15 @@ mod tests {
         });
         assert_eq!(aborted.unwrap_err(), "canceled");
         assert!(checks.get() >= 2);
+        #[cfg(windows)]
+        {
+            // 绕过普通错误清理，模拟只剩系统关闭文件句柄的中断。
+            let interrupted = std::panic::catch_unwind(|| {
+                let _ = stage_copy(&src, &dst, &|| panic!("interrupt staging"));
+            });
+            assert!(interrupted.is_err());
+        }
+        assert!(src.is_file() && !dst.exists());
         // No leaked .wanguan-stage-*.tmp file left behind.
         assert!(fs::read_dir(&dir)
             .unwrap()

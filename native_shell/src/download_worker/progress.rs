@@ -45,7 +45,7 @@ pub(super) fn task_failure_from_error(
     } else if is_missing_ffmpeg_error(&lower) {
         (
             "MEDIA_MERGE_FAILED".into(),
-            "未找到可用的 FFmpeg 可执行文件，请在设置中配置正确的 FFmpeg 路径后重试".into(),
+            "缺少随附的 FFmpeg，请修复安装后重试".into(),
         )
     } else if lower.starts_with("ffmpeg ") || lower.contains("local playlist missing for ffmpeg") {
         (

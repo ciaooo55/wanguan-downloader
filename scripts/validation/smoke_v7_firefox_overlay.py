@@ -140,7 +140,7 @@ def run(args):
             assert hashlib.sha256(Path(task["output_path"]).read_bytes()).digest() == hashlib.sha256(media.read_bytes()).digest()
             check("reinstalled-extension-cached-video-download", {"status": task["status"], "bytes": media.stat().st_size})
             driver.uninstall_addon(good_id)
-            driver.install_addon(str(addon_file("rejected.xpi", "hls-overlay-rejection-test@local")), temporary=True)
+            driver.install_addon(str(addon_file("rejected.xpi", "wanguan-overlay-rejection-test@local")), temporary=True)
             open_player()
             error = wait(lambda: driver.execute_script(
                 "return document.querySelector('wanguan-media-panel')?.shadowRoot"

@@ -1,0 +1,1912 @@
+msgid ""
+msgstr ""
+"Project-Id-Version: Wanguan Downloader\n"
+"Language: en\n"
+"MIME-Version: 1.0\n"
+"Content-Type: text/plain; charset=UTF-8\n"
+"Content-Transfer-Encoding: 8bit\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "ui"
+msgid " · 剩余 "
+msgstr " · ETA "
+
+msgctxt "ui"
+msgid " · 缓冲中…"
+msgstr " · Buffering…"
+
+msgctxt "ui"
+msgid " 个任务"
+msgstr " tasks"
+
+msgctxt "ui"
+msgid " 个结果"
+msgstr " results"
+
+msgctxt "ui"
+msgid " 项"
+msgstr " items"
+
+msgctxt "ui"
+msgid "+10 秒"
+msgstr "+10 s"
+
+msgctxt "ui"
+msgid "-30 至 30"
+msgstr "−30 to 30"
+
+msgctxt "ui"
+msgid "0 使用设置中的默认值"
+msgstr "0 for default"
+
+msgctxt "ui"
+msgid "0 沿用设置"
+msgstr "0 for default"
+
+msgctxt "ui"
+msgid "API Key（留空保留已存密钥）"
+msgstr "API key (leave blank to keep the saved key)"
+
+msgctxt "ui"
+msgid "Authorization（留空不设置此头）"
+msgstr "Authorization (leave blank to omit)"
+
+msgctxt "ui"
+msgid "Chrome / Edge 下载页"
+msgstr "Chrome / Edge"
+
+msgctxt "ui"
+msgid "Chrome / Edge：在 GitHub 发布页下载 Chromium.zip 结尾的扩展包，解压后在扩展管理页开启开发者模式，加载解压后的文件夹。\nFirefox：优先从扩展商店安装。如果页面暂不可用，可按临时安装说明加载 Firefox.zip，重启浏览器后需重新加载。"
+msgstr "Chrome / Edge: Download the extension ending in Chromium.zip from GitHub Releases and extract it. Enable developer mode in your browser's extension manager, then load the unpacked folder.\nFirefox: Install from Firefox Add-ons. If unavailable, follow the temporary install instructions for Firefox.zip. Reload it each time Firefox restarts."
+
+msgctxt "ui"
+msgid "Firefox 扩展商店"
+msgstr "Firefox Add-ons"
+
+msgctxt "ui"
+msgid "HH:mm 或 完整日期时间（含时区）"
+msgstr "HH:mm or date and time with time zone"
+
+msgctxt "ui"
+msgid "HTTP、HLS、DASH、FTP 或 SFTP 下载链接"
+msgstr "HTTP, HLS, DASH, FTP or SFTP URL"
+
+msgctxt "ui"
+msgid "POST 等请求的可重放正文文件"
+msgstr "Replayable request body file for POST and other methods"
+
+msgctxt "ui"
+msgid "SHA-256、SHA-1 或 MD5"
+msgstr "SHA-256, SHA-1 or MD5"
+
+msgctxt "ui"
+msgid "TVBox 推送"
+msgstr "Send to TVBox"
+
+msgctxt "ui"
+msgid "Wanguan Downloader 播放器"
+msgstr "Wanguan Downloader Player"
+
+msgctxt "ui"
+msgid "cURL 命令"
+msgstr "cURL command"
+
+msgctxt "ui"
+msgid "example.com 或 *.example.com"
+msgstr "example.com or *.example.com"
+
+msgctxt "ui"
+msgid "http://… 或 socks5://…"
+msgstr "http://… or socks5://…"
+
+msgctxt "ui"
+msgid "−10 秒"
+msgstr "−10 s"
+
+msgctxt "ui"
+msgid "一"
+msgstr "Mon"
+
+msgctxt "ui"
+msgid "三"
+msgstr "Wed"
+
+msgctxt "ui"
+msgid "上一个下载任务"
+msgstr "Previous download"
+
+msgctxt "ui"
+msgid "上移队列"
+msgstr "Move queue up"
+
+msgctxt "ui"
+msgid "下一个下载任务"
+msgstr "Next download"
+
+msgctxt "ui"
+msgid "下移队列"
+msgstr "Move queue down"
+
+msgctxt "ui"
+msgid "下载"
+msgstr "Downloads"
+
+msgctxt "ui"
+msgid "下载任务"
+msgstr "Downloads"
+
+msgctxt "ui"
+msgid "下载地址"
+msgstr "URL"
+
+msgctxt "ui"
+msgid "下载地址  "
+msgstr "URL: "
+
+msgctxt "ui"
+msgid "下载失败"
+msgstr "Download failed"
+
+msgctxt "ui"
+msgid "下载完成"
+msgstr "Download complete"
+
+msgctxt "ui"
+msgid "下载并校验"
+msgstr "Download & verify"
+
+msgctxt "ui"
+msgid "下载引擎已连接"
+msgstr "Download engine connected"
+
+msgctxt "ui"
+msgid "下载设置"
+msgstr "Download settings"
+
+msgctxt "ui"
+msgid "下载速度"
+msgstr "Download speed"
+
+msgctxt "ui"
+msgid "下载链接列表"
+msgstr "URLs"
+
+msgctxt "ui"
+msgid "下载队列"
+msgstr "Queue"
+
+msgctxt "ui"
+msgid "中文"
+msgstr "Chinese"
+
+msgctxt "ui"
+msgid "临时安装说明"
+msgstr "Temporary install"
+
+msgctxt "ui"
+msgid "二"
+msgstr "Tue"
+
+msgctxt "ui"
+msgid "五"
+msgstr "Fri"
+
+msgctxt "ui"
+msgid "仅在队列中的任务全部成功后触发，执行前可取消。"
+msgstr "Runs only after all tasks succeed. You can cancel before it starts."
+
+msgctxt "ui"
+msgid "从剪贴板添加"
+msgstr "Paste link"
+
+msgctxt "ui"
+msgid "代理"
+msgstr "Proxy"
+
+msgctxt "ui"
+msgid "任务完成、失败和系统消息会显示在这里"
+msgstr "Completed downloads, errors and system messages will appear here."
+
+msgctxt "ui"
+msgid "任务日志"
+msgstr "Task log"
+
+msgctxt "ui"
+msgid "任务检视"
+msgstr "Task inspector"
+
+msgctxt "ui"
+msgid "任务详情与日志"
+msgstr "Task details & log"
+
+msgctxt "ui"
+msgid "任务限速 KiB/s"
+msgstr "Task limit (KiB/s)"
+
+msgctxt "ui"
+msgid "休眠"
+msgstr "Hibernate"
+
+msgctxt "ui"
+msgid "优先使用匹配最具体的域名规则。浏览器任务优先沿用实际页面请求。"
+msgstr "The most specific matching domain takes priority. Browser downloads use the original request when available."
+
+msgctxt "ui"
+msgid "优先级 -100 至 100"
+msgstr "Priority (−100 to 100)"
+
+msgctxt "ui"
+msgid "传输概览"
+msgstr "Transfer overview"
+
+msgctxt "ui"
+msgid "俄语"
+msgstr "Russian"
+
+msgctxt "ui"
+msgid "保存"
+msgstr "Save"
+
+msgctxt "ui"
+msgid "保存中…"
+msgstr "Saving…"
+
+msgctxt "ui"
+msgid "保存为  "
+msgstr "Save as: "
+
+msgctxt "ui"
+msgid "保存位置"
+msgstr "Folder"
+
+msgctxt "ui"
+msgid "保存位置、连接、速度与同名文件处理。"
+msgstr "Save location, connections, speed and file conflicts."
+
+msgctxt "ui"
+msgid "保存到"
+msgstr "Folder"
+
+msgctxt "ui"
+msgid "保存并移动所选任务"
+msgstr "Save & move selected tasks"
+
+msgctxt "ui"
+msgid "保存文件"
+msgstr "Save"
+
+msgctxt "ui"
+msgid "保存目录（留空跟随分类）"
+msgstr "Save folder (blank to use category)"
+
+msgctxt "ui"
+msgid "保存站点配置"
+msgstr "Save site rule"
+
+msgctxt "ui"
+msgid "保存网页导出文件"
+msgstr "Save web export"
+
+msgctxt "ui"
+msgid "保存设置"
+msgstr "Save"
+
+msgctxt "ui"
+msgid "保存队列"
+msgstr "Save queue"
+
+msgctxt "ui"
+msgid "修改地址、请求方式、校验值或媒体轨道"
+msgstr "Edit URL, method, checksum or tracks"
+
+msgctxt "ui"
+msgid "停止 HH:mm"
+msgstr "Stop HH:mm"
+
+msgctxt "ui"
+msgid "停止分享 / 投屏"
+msgstr "Stop sharing"
+
+msgctxt "ui"
+msgid "停止字幕翻译"
+msgstr "Stop translating subtitles"
+
+msgctxt "ui"
+msgid "允许重复下载"
+msgstr "Allow duplicates"
+
+msgctxt "ui"
+msgid "全局限速：关"
+msgstr "Speed limit off"
+
+msgctxt "ui"
+msgid "全屏 · F"
+msgstr "Full screen · F"
+
+msgctxt "ui"
+msgid "全选"
+msgstr "Select all"
+
+msgctxt "ui"
+msgid "全选当前列表"
+msgstr "Select all listed tasks"
+
+msgctxt "ui"
+msgid "全部任务"
+msgstr "All tasks"
+
+msgctxt "ui"
+msgid "六"
+msgstr "Sat"
+
+msgctxt "ui"
+msgid "关于"
+msgstr "About"
+
+msgctxt "ui"
+msgid "关于 Wanguan Downloader"
+msgstr "About Wanguan Downloader"
+
+msgctxt "ui"
+msgid "关机"
+msgstr "Shut down"
+
+msgctxt "ui"
+msgid "关闭"
+msgstr "Close"
+
+msgctxt "ui"
+msgid "关闭下载完成窗口"
+msgstr "Close completion window"
+
+msgctxt "ui"
+msgid "关闭失败提示"
+msgstr "Dismiss error"
+
+msgctxt "ui"
+msgid "关闭提示"
+msgstr "Dismiss"
+
+msgctxt "ui"
+msgid "关闭窗口"
+msgstr "Close"
+
+msgctxt "ui"
+msgid "关闭进度窗口，下载继续"
+msgstr "Hide progress and keep downloading"
+
+msgctxt "ui"
+msgid "其他"
+msgstr "Other"
+
+msgctxt "ui"
+msgid "其他身份请求头"
+msgstr "Other authentication headers"
+
+msgctxt "ui"
+msgid "其他身份请求头（JSON 对象，留空不设置）"
+msgstr "Other authentication headers (JSON object, optional)"
+
+msgctxt "ui"
+msgid "分段"
+msgstr "Part"
+
+msgctxt "ui"
+msgid "分段连接状态"
+msgstr "Segment connections"
+
+msgctxt "ui"
+msgid "分类"
+msgstr "Type"
+
+msgctxt "ui"
+msgid "切换为浅色"
+msgstr "Switch to light"
+
+msgctxt "ui"
+msgid "切换为深色"
+msgstr "Switch to dark"
+
+msgctxt "ui"
+msgid "切换主题（浅色 / 深色 / 系统）"
+msgstr "Theme: light / dark / system"
+
+msgctxt "ui"
+msgid "切换浅色 / 深色；跟随系统可在设置 → 通用中选择"
+msgstr "Toggle light or dark mode. Choose system mode in Settings → General."
+
+msgctxt "ui"
+msgid "删除"
+msgstr "Delete"
+
+msgctxt "ui"
+msgid "删除队列"
+msgstr "Delete queue"
+
+msgctxt "ui"
+msgid "刷新接管状态"
+msgstr "Refresh status"
+
+msgctxt "ui"
+msgid "刷新日志"
+msgstr "Refresh log"
+
+msgctxt "ui"
+msgid "前进 10 秒 · →"
+msgstr "Forward 10 seconds · →"
+
+msgctxt "ui"
+msgid "剩余 "
+msgstr "ETA "
+
+msgctxt "ui"
+msgid "剪切"
+msgstr "Cut"
+
+msgctxt "ui"
+msgid "包含筛选外的任务"
+msgstr "Includes tasks outside this filter"
+
+msgctxt "ui"
+msgid "包含筛选外的任务和可重试的任务"
+msgstr "Includes hidden and retryable tasks"
+
+msgctxt "ui"
+msgid "华北 2（北京）"
+msgstr "China North 2 (Beijing)"
+
+msgctxt "ui"
+msgid "单连接顺序传输"
+msgstr "Single connection"
+
+msgctxt "ui"
+msgid "印尼语"
+msgstr "Indonesian"
+
+msgctxt "ui"
+msgid "即将{}"
+msgstr "{} soon"
+
+msgctxt "ui"
+msgid "压缩包"
+msgstr "Archives"
+
+msgctxt "ui"
+msgid "发布局域网播放地址"
+msgstr "Share LAN link"
+
+msgctxt "ui"
+msgid "取消"
+msgstr "Cancel"
+
+msgctxt "ui"
+msgid "取消{}"
+msgstr "Cancel {}"
+
+msgctxt "ui"
+msgid "取消下载"
+msgstr "Cancel download"
+
+msgctxt "ui"
+msgid "取消保留原件，导入成功后移除浏览器副本"
+msgstr "Cancel keeps the original. Import removes the browser copy."
+
+msgctxt "ui"
+msgid "取消完成动作"
+msgstr "Cancel completion action"
+
+msgctxt "ui"
+msgid "取消录制"
+msgstr "Stop recording"
+
+msgctxt "ui"
+msgid "取消操作"
+msgstr "Cancel action"
+
+msgctxt "ui"
+msgid "取消时，忽略本站同类下载提示"
+msgstr "On cancel, skip similar prompts for this site"
+
+msgctxt "ui"
+msgid "取消这次浏览器推送"
+msgstr "Cancel browser request"
+
+msgctxt "ui"
+msgid "取消选择"
+msgstr "Clear selection"
+
+msgctxt "ui"
+msgid "取消静音 · M"
+msgstr "Unmute · M"
+
+msgctxt "ui"
+msgid "另存为新文件"
+msgstr "Save as new file"
+
+msgctxt "ui"
+msgid "另有 {} 个分段已在上方汇总"
+msgstr "Includes {} more segments summarized above"
+
+msgctxt "ui"
+msgid "合并中"
+msgstr "Merging"
+
+msgctxt "ui"
+msgid "同时显示原文"
+msgstr "Show original text too"
+
+msgctxt "ui"
+msgid "后退 10 秒 · ←"
+msgstr "Back 10 seconds · ←"
+
+msgctxt "ui"
+msgid "启动、通知与外观。"
+msgstr "Startup, notifications and appearance."
+
+msgctxt "ui"
+msgid "启用在线字幕翻译"
+msgstr "Enable online subtitle translation"
+
+msgctxt "ui"
+msgid "启用时间表"
+msgstr "Enable schedule"
+
+msgctxt "ui"
+msgid "启用站点规则"
+msgstr "Enable site rule"
+
+msgctxt "ui"
+msgid "启用队列"
+msgstr "Enable queue"
+
+msgctxt "ui"
+msgid "周{}"
+msgstr "{}"
+
+msgctxt "ui"
+msgid "四"
+msgstr "Thu"
+
+msgctxt "ui"
+msgid "在主窗口查看"
+msgstr "View in app"
+
+msgctxt "ui"
+msgid "处理中"
+msgstr "Processing"
+
+msgctxt "ui"
+msgid "复制"
+msgstr "Copy"
+
+msgctxt "ui"
+msgid "复制链接后从剪贴板添加、按 Ctrl+N 新建，或将链接文件拖入窗口"
+msgstr "Paste a link, press Ctrl+N or drop a link file here."
+
+msgctxt "ui"
+msgid "多个地址使用 | 分隔"
+msgstr "Separate URLs with |"
+
+msgctxt "ui"
+msgid "媒体"
+msgstr "Media"
+
+msgctxt "ui"
+msgid "媒体链接"
+msgstr "Media URL"
+
+msgctxt "ui"
+msgid "字幕"
+msgstr "Subtitles"
+
+msgctxt "ui"
+msgid "字幕偏移（秒）"
+msgstr "Subtitle offset (s)"
+
+msgctxt "ui"
+msgid "字幕偏移（秒，-30 至 30）"
+msgstr "Subtitle offset in seconds (−30 to 30)"
+
+msgctxt "ui"
+msgid "字幕翻译服务设置"
+msgstr "Subtitle translation settings"
+
+msgctxt "ui"
+msgid "字幕翻译设置"
+msgstr "Subtitle translation"
+
+msgctxt "ui"
+msgid "安装更新"
+msgstr "Install update"
+
+msgctxt "ui"
+msgid "完整编辑器"
+msgstr "Full editor"
+
+msgctxt "ui"
+msgid "实时日志"
+msgstr "Live log"
+
+msgctxt "ui"
+msgid "导入 cURL"
+msgstr "Import cURL"
+
+msgctxt "ui"
+msgid "导入任务…"
+msgstr "Import tasks…"
+
+msgctxt "ui"
+msgid "导入文件"
+msgstr "Import"
+
+msgctxt "ui"
+msgid "导入时从命令读取请求方法和正文。探测链接时不会使用命令中的请求头和正文。"
+msgstr "Import reads the request method and body. Probing omits the command's headers and body."
+
+msgctxt "ui"
+msgid "导入浏览器已下载的文件"
+msgstr "Import browser download"
+
+msgctxt "ui"
+msgid "导出全部任务…"
+msgstr "Export all…"
+
+msgctxt "ui"
+msgid "导出所选任务…"
+msgstr "Export selected…"
+
+msgctxt "ui"
+msgid "将临时播放链接推送给 TVBox。播放期间请保持本程序运行，播放控制请使用盒子遥控器。"
+msgstr "TVBox receives a temporary link. Keep this app running during playback and use the TVBox remote for controls."
+
+msgctxt "ui"
+msgid "将在 {} 秒后{}"
+msgstr "{1} in {0} s"
+
+msgctxt "ui"
+msgid "尚无站点规则，使用全局下载设置"
+msgstr "No site rules. Using global download settings."
+
+msgctxt "ui"
+msgid "尚未保存登录信息"
+msgstr "No saved credentials"
+
+msgctxt "ui"
+msgid "尚未检查更新"
+msgstr "No update check yet"
+
+msgctxt "ui"
+msgid "局域网播放地址"
+msgstr "LAN playback URL"
+
+msgctxt "ui"
+msgid "展开或收起分类"
+msgstr "Expand or collapse categories"
+
+msgctxt "ui"
+msgid "展开或收起队列"
+msgstr "Expand or collapse queues"
+
+msgctxt "ui"
+msgid "峰值速度"
+msgstr "Peak"
+
+msgctxt "ui"
+msgid "已写入"
+msgstr "Written"
+
+msgctxt "ui"
+msgid "已填写自定义参数"
+msgstr "Custom options set"
+
+msgctxt "ui"
+msgid "已安全保存登录信息"
+msgstr "Credentials saved securely"
+
+msgctxt "ui"
+msgid "已建立连接 / 连接上限（运行中任务合计）：{}"
+msgstr "Active connections / limit across running tasks: {}"
+
+msgctxt "ui"
+msgid "已设置"
+msgstr "Configured"
+
+msgctxt "ui"
+msgid "已选 {} 项"
+msgstr "Selected: {}"
+
+msgctxt "ui"
+msgid "常用"
+msgstr "Recent"
+
+msgctxt "ui"
+msgid "常用保存位置 "
+msgstr "Recent folder: "
+
+msgctxt "ui"
+msgid "平均速度"
+msgstr "Average"
+
+msgctxt "ui"
+msgid "并发连接"
+msgstr "Connections"
+
+msgctxt "ui"
+msgid "并发连接（0 跟随全局）"
+msgstr "Connections (0 for default)"
+
+msgctxt "ui"
+msgid "应用"
+msgstr "Apply"
+
+msgctxt "ui"
+msgid "开启字幕翻译"
+msgstr "Translate subtitles"
+
+msgctxt "ui"
+msgid "开始"
+msgstr "Start"
+
+msgctxt "ui"
+msgid "开始 HH:mm"
+msgstr "Start HH:mm"
+
+msgctxt "ui"
+msgid "开始下载"
+msgstr "Download"
+
+msgctxt "ui"
+msgid "开始任务"
+msgstr "Start task"
+
+msgctxt "ui"
+msgid "开始录制"
+msgstr "Record"
+
+msgctxt "ui"
+msgid "开始所有任务（{}）"
+msgstr "Start all ({})"
+
+msgctxt "ui"
+msgid "开始投屏"
+msgstr "Start casting"
+
+msgctxt "ui"
+msgid "当前会话"
+msgstr "Current session"
+
+msgctxt "ui"
+msgid "当前媒体没有可用音轨"
+msgstr "No audio tracks available"
+
+msgctxt "ui"
+msgid "当前没有投屏会话"
+msgstr "No active session"
+
+msgctxt "ui"
+msgid "当前速度"
+msgstr "Speed"
+
+msgctxt "ui"
+msgid "德语"
+msgstr "German"
+
+msgctxt "ui"
+msgid "总速度 "
+msgstr "Total speed: "
+
+msgctxt "ui"
+msgid "总速度 {} · 已建立连接 / 上限 {}"
+msgstr "Total speed {} · Connections / limit {}"
+
+msgctxt "ui"
+msgid "意大利语"
+msgstr "Italian"
+
+msgctxt "ui"
+msgid "手动代理"
+msgstr "Manual"
+
+msgctxt "ui"
+msgid "打开"
+msgstr "Open"
+
+msgctxt "ui"
+msgid "打开位置"
+msgstr "Open folder"
+
+msgctxt "ui"
+msgid "打开发布页"
+msgstr "View release"
+
+msgctxt "ui"
+msgid "打开文件"
+msgstr "Open file"
+
+msgctxt "ui"
+msgid "打开日志目录"
+msgstr "Open log folder"
+
+msgctxt "ui"
+msgid "打开目录"
+msgstr "Open folder"
+
+msgctxt "ui"
+msgid "批量添加"
+msgstr "Add in bulk"
+
+msgctxt "ui"
+msgid "批量添加链接"
+msgstr "Add in bulk"
+
+msgctxt "ui"
+msgid "投屏 / TVBox"
+msgstr "Cast / TVBox"
+
+msgctxt "ui"
+msgid "投屏与媒体推送"
+msgstr "Cast & share media"
+
+msgctxt "ui"
+msgid "投屏到电视"
+msgstr "Cast to TV"
+
+msgctxt "ui"
+msgid "投送媒体名称"
+msgstr "Media title"
+
+msgctxt "ui"
+msgid "投送媒体路径"
+msgstr "Media path to share"
+
+msgctxt "ui"
+msgid "投送媒体链接"
+msgstr "Media URL to share"
+
+msgctxt "ui"
+msgid "拖动调整队列顺序"
+msgstr "Drag to reorder the queue"
+
+msgctxt "ui"
+msgid "按时段限速、定时开始或停止队列、全部完成后的动作。"
+msgstr "Schedule speed limits, start and stop queues, and choose what happens when all tasks finish."
+
+msgctxt "ui"
+msgid "按站点下载规则"
+msgstr "Site rules"
+
+msgctxt "ui"
+msgid "按队列顺序排列"
+msgstr "Sort by queue order"
+
+msgctxt "ui"
+msgid "换个关键词，或清除当前筛选"
+msgstr "Try another search or clear your filters."
+
+msgctxt "ui"
+msgid "探测链接"
+msgstr "Probe URL"
+
+msgctxt "ui"
+msgid "接收设备"
+msgstr "Device"
+
+msgctxt "ui"
+msgid "推送到 TVBox"
+msgstr "Send to TVBox"
+
+msgctxt "ui"
+msgid "推送链接"
+msgstr "Send link"
+
+msgctxt "ui"
+msgid "插件"
+msgstr "Extensions"
+
+msgctxt "ui"
+msgid "搜索"
+msgstr "Search"
+
+msgctxt "ui"
+msgid "搜索 TVBox"
+msgstr "Find TVBox"
+
+msgctxt "ui"
+msgid "搜索任务"
+msgstr "Search tasks"
+
+msgctxt "ui"
+msgid "搜索任务或链接"
+msgstr "Search tasks or URLs"
+
+msgctxt "ui"
+msgid "搜索电视"
+msgstr "Find TVs"
+
+msgctxt "ui"
+msgid "播放"
+msgstr "Play"
+
+msgctxt "ui"
+msgid "播放 · 空格"
+msgstr "Play · Space"
+
+msgctxt "ui"
+msgid "播放进度"
+msgstr "Playback progress"
+
+msgctxt "ui"
+msgid "播放速度"
+msgstr "Speed"
+
+msgctxt "ui"
+msgid "播放预览"
+msgstr "Preview"
+
+msgctxt "ui"
+msgid "支持 .txt、.json、.url、.metalink、.m3u8 等文件"
+msgstr "Supports .txt, .json, .url, .metalink, .m3u8 and more"
+
+msgctxt "ui"
+msgid "支持通配符：[001-050]、[1-100:2]、[a-z]"
+msgstr "Wildcards: [001-050], [1-100:2], [a-z]"
+
+msgctxt "ui"
+msgid "收起"
+msgstr "Less"
+
+msgctxt "ui"
+msgid "收起任务检视"
+msgstr "Hide inspector"
+
+msgctxt "ui"
+msgid "收起任务检视 (Alt+I)"
+msgstr "Hide inspector (Alt+I)"
+
+msgctxt "ui"
+msgid "收起检视"
+msgstr "Collapse"
+
+msgctxt "ui"
+msgid "收起检视抽屉 (Alt+I)"
+msgstr "Hide inspector (Alt+I)"
+
+msgctxt "ui"
+msgid "收起规则"
+msgstr "Collapse rule"
+
+msgctxt "ui"
+msgid "文件名"
+msgstr "File name"
+
+msgctxt "ui"
+msgid "文件范围"
+msgstr "Byte range"
+
+msgctxt "ui"
+msgid "新 Cookie"
+msgstr "New cookie"
+
+msgctxt "ui"
+msgid "新 Cookie（可选）"
+msgstr "New cookie (optional)"
+
+msgctxt "ui"
+msgid "新下载地址"
+msgstr "New URL"
+
+msgctxt "ui"
+msgid "新加坡"
+msgstr "Singapore"
+
+msgctxt "ui"
+msgid "新建下载"
+msgstr "New download"
+
+msgctxt "ui"
+msgid "新建下载 (Ctrl+N)；Ctrl+V 直接粘贴链接"
+msgstr "New download (Ctrl+N). Paste a link with Ctrl+V"
+
+msgctxt "ui"
+msgid "新建队列"
+msgstr "New queue"
+
+msgctxt "ui"
+msgid "新站点规则"
+msgstr "New site rule"
+
+msgctxt "ui"
+msgid "无操作"
+msgstr "Do nothing"
+
+msgctxt "ui"
+msgid "日"
+msgstr "Sun"
+
+msgctxt "ui"
+msgid "日语"
+msgstr "Japanese"
+
+msgctxt "ui"
+msgid "时间与完成动作"
+msgstr "Schedule & completion"
+
+msgctxt "ui"
+msgid "显示"
+msgstr "Show"
+
+msgctxt "ui"
+msgid "显示任务检视"
+msgstr "Show inspector"
+
+msgctxt "ui"
+msgid "显示任务检视 (Alt+I)"
+msgstr "Show inspector (Alt+I)"
+
+msgctxt "ui"
+msgid "显示名称（可选）"
+msgstr "Display name (optional)"
+
+msgctxt "ui"
+msgid "显示密码"
+msgstr "Show password"
+
+msgctxt "ui"
+msgid "显示详情"
+msgstr "Show details"
+
+msgctxt "ui"
+msgid "普通文件"
+msgstr "File"
+
+msgctxt "ui"
+msgid "暂停"
+msgstr "Pause"
+
+msgctxt "ui"
+msgid "暂停 · 空格"
+msgstr "Pause · Space"
+
+msgctxt "ui"
+msgid "暂停任务"
+msgstr "Pause task"
+
+msgctxt "ui"
+msgid "暂停所有任务（{}）"
+msgstr "Pause all ({})"
+
+msgctxt "ui"
+msgid "暂无任务日志"
+msgstr "No log entries yet"
+
+msgctxt "ui"
+msgid "暂无通知"
+msgstr "No notifications"
+
+msgctxt "ui"
+msgid "更多"
+msgstr "More"
+
+msgctxt "ui"
+msgid "更多操作："
+msgstr "More actions for "
+
+msgctxt "ui"
+msgid "更多：批量添加、导入导出、队列、投屏与设置"
+msgstr "More: batch, import, export, queues, casting and settings"
+
+msgctxt "ui"
+msgid "更新"
+msgstr "Update"
+
+msgctxt "ui"
+msgid "更新并继续"
+msgstr "Resume"
+
+msgctxt "ui"
+msgid "服务区域"
+msgstr "Region"
+
+msgctxt "ui"
+msgid "服务提供方"
+msgstr "Provider"
+
+msgctxt "ui"
+msgid "未找到 TVBox。请确认电脑与盒子在同一局域网，并开启推送接收。也可在「设置 → 媒体」填写备用地址。"
+msgstr "No TVBox found. Connect both devices to the same network and enable push on the box. You can also enter its address in Settings → Media."
+
+msgctxt "ui"
+msgid "未找到电视。请确认电视和电脑在同一局域网，并开启 DLNA 或 Chromecast。"
+msgstr "No TV found. Connect your TV and computer to the same network and enable DLNA or Chromecast."
+
+msgctxt "ui"
+msgid "未选中任务"
+msgstr "No task selected"
+
+msgctxt "ui"
+msgid "本机媒体路径"
+msgstr "Local media path"
+
+msgctxt "ui"
+msgid "本机文件"
+msgstr "Local file"
+
+msgctxt "ui"
+msgid "本次下载"
+msgstr "This download"
+
+msgctxt "ui"
+msgid "来源与设备"
+msgstr "Source & device"
+
+msgctxt "ui"
+msgid "来源与请求"
+msgstr "Source & request"
+
+msgctxt "ui"
+msgid "来源网页  "
+msgstr "Source: "
+
+msgctxt "ui"
+msgid "来源页面"
+msgstr "Source"
+
+msgctxt "ui"
+msgid "松开鼠标即可导入链接文件或批量任务"
+msgstr "Drop to import links or batch tasks"
+
+msgctxt "ui"
+msgid "查看任务"
+msgstr "View task"
+
+msgctxt "ui"
+msgid "查看全部"
+msgstr "Show all"
+
+msgctxt "ui"
+msgid "查看协议与隐私"
+msgstr "Terms & privacy"
+
+msgctxt "ui"
+msgid "查看失败任务"
+msgstr "View failed task"
+
+msgctxt "ui"
+msgid "查看已有任务"
+msgstr "View existing task"
+
+msgctxt "ui"
+msgid "校验中"
+msgstr "Verifying"
+
+msgctxt "ui"
+msgid "校验值"
+msgstr "Checksum"
+
+msgctxt "ui"
+msgid "检查更新"
+msgstr "Check for updates"
+
+msgctxt "ui"
+msgid "正在下载"
+msgstr "Downloading"
+
+msgctxt "ui"
+msgid "正在保存"
+msgstr "Saving"
+
+msgctxt "ui"
+msgid "正在加入"
+msgstr "Adding"
+
+msgctxt "ui"
+msgid "正在取消"
+msgstr "Canceling"
+
+msgctxt "ui"
+msgid "正在开始"
+msgstr "Starting"
+
+msgctxt "ui"
+msgid "正在打开"
+msgstr "Opening"
+
+msgctxt "ui"
+msgid "正在执行"
+msgstr "Running"
+
+msgctxt "ui"
+msgid "正在提交"
+msgstr "Sending"
+
+msgctxt "ui"
+msgid "正在搜索"
+msgstr "Searching"
+
+msgctxt "ui"
+msgid "正在搜索局域网接收端…"
+msgstr "Searching your local network…"
+
+msgctxt "ui"
+msgid "正在添加"
+msgstr "Adding"
+
+msgctxt "ui"
+msgid "正在读取版本信息…"
+msgstr "Reading version information…"
+
+msgctxt "ui"
+msgid "正在重连下载引擎…"
+msgstr "Reconnecting to the download engine…"
+
+msgctxt "ui"
+msgid "正文文件"
+msgstr "Body file"
+
+msgctxt "ui"
+msgid "每行一个，格式 Name: Value"
+msgstr "One per line: Name: Value"
+
+msgctxt "ui"
+msgid "没有匹配的任务"
+msgstr "No matching tasks"
+
+msgctxt "ui"
+msgid "法语"
+msgstr "French"
+
+msgctxt "ui"
+msgid "泰语"
+msgstr "Thai"
+
+msgctxt "ui"
+msgid "活动任务 1 至 64"
+msgstr "Active tasks (1–64)"
+
+msgctxt "ui"
+msgid "浏览…"
+msgstr "Browse…"
+
+msgctxt "ui"
+msgid "浏览器"
+msgstr "Browser"
+
+msgctxt "ui"
+msgid "浏览器媒体推送 · 请选择接收端"
+msgstr "Browser media · Choose a device"
+
+msgctxt "ui"
+msgid "浏览器已连接"
+msgstr "Connected"
+
+msgctxt "ui"
+msgid "浏览器扩展与下载接管。"
+msgstr "Browser extensions and download interception."
+
+msgctxt "ui"
+msgid "浏览器扩展管理"
+msgstr "Manage browser extensions"
+
+msgctxt "ui"
+msgid "浏览器插件"
+msgstr "Browser extensions"
+
+msgctxt "ui"
+msgid "浏览器未连接"
+msgstr "Not connected"
+
+msgctxt "ui"
+msgid "添加任务"
+msgstr "Add task"
+
+msgctxt "ui"
+msgid "添加后暂不开始"
+msgstr "Add paused"
+
+msgctxt "ui"
+msgid "添加规则"
+msgstr "Add rule"
+
+msgctxt "ui"
+msgid "清晰度"
+msgstr "Quality"
+
+msgctxt "ui"
+msgid "清空通知"
+msgstr "Clear alerts"
+
+msgctxt "ui"
+msgid "清除已存 API Key"
+msgstr "Clear saved API key"
+
+msgctxt "ui"
+msgid "清除当前列表已完成记录…"
+msgstr "Clear finished tasks…"
+
+msgctxt "ui"
+msgid "清除搜索"
+msgstr "Clear search"
+
+msgctxt "ui"
+msgid "清除该站点或默认 Cookie 凭据"
+msgstr "Clear this site's credentials or the default cookie"
+
+msgctxt "ui"
+msgid "源语言"
+msgstr "Source"
+
+msgctxt "ui"
+msgid "点击「检查更新」查看可用版本"
+msgstr "Select Check for updates to see available versions."
+
+msgctxt "ui"
+msgid "点击关闭全局限速"
+msgstr "Turn off the global speed limit"
+
+msgctxt "ui"
+msgid "点击开启全局限速（数值在设置中调整）"
+msgstr "Click to enable the speed limit. Set the limit in Settings."
+
+msgctxt "ui"
+msgid "点击查看或安装浏览器扩展"
+msgstr "View or install browser extensions"
+
+msgctxt "ui"
+msgid "状态"
+msgstr "Status"
+
+msgctxt "ui"
+msgid "生效星期"
+msgstr "Active days"
+
+msgctxt "ui"
+msgid "电脑通过局域网向电视提供媒体。播放期间请保持本程序运行，播放控制取决于电视支持的功能。"
+msgstr "Your computer streams media to the TV over the local network. Keep this app running during playback. Controls vary by TV."
+
+msgctxt "ui"
+msgid "电视投屏"
+msgstr "Cast to TV"
+
+msgctxt "ui"
+msgid "留空使用设置"
+msgstr "Leave blank for default"
+
+msgctxt "ui"
+msgid "留空自动确定"
+msgstr "Leave blank to detect"
+
+msgctxt "ui"
+msgid "百炼业务空间 ID"
+msgstr "Model Studio workspace ID"
+
+msgctxt "ui"
+msgid "目标语言"
+msgstr "Target"
+
+msgctxt "ui"
+msgid "直播"
+msgstr "Live"
+
+msgctxt "ui"
+msgid "直连"
+msgstr "Direct"
+
+msgctxt "ui"
+msgid "睡眠"
+msgstr "Sleep"
+
+msgctxt "ui"
+msgid "确认下载"
+msgstr "Confirm download"
+
+msgctxt "ui"
+msgid "确认录制直播"
+msgstr "Confirm live recording"
+
+msgctxt "ui"
+msgid "移除规则"
+msgstr "Remove rule"
+
+msgctxt "ui"
+msgid "程序"
+msgstr "Apps"
+
+msgctxt "ui"
+msgid "稍后下载"
+msgstr "Later"
+
+msgctxt "ui"
+msgid "稍后保存"
+msgstr "Save later"
+
+msgctxt "ui"
+msgid "稍后导入"
+msgstr "Import later"
+
+msgctxt "ui"
+msgid "稍后录制"
+msgstr "Record later"
+
+msgctxt "ui"
+msgid "立即执行"
+msgstr "Run now"
+
+msgctxt "ui"
+msgid "站点凭据"
+msgstr "Site credentials"
+
+msgctxt "ui"
+msgid "站点域名"
+msgstr "Site domain"
+
+msgctxt "ui"
+msgid "站点域名（例如 media.example.com）"
+msgstr "Site domain (e.g. media.example.com)"
+
+msgctxt "ui"
+msgid "等待采样"
+msgstr "Waiting for data"
+
+msgctxt "ui"
+msgid "管理手动下载的请求头、站点规则和登录信息。"
+msgstr "Manage headers, site rules and credentials for manual downloads."
+
+msgctxt "ui"
+msgid "管理登录信息"
+msgstr "Manage credentials"
+
+msgctxt "ui"
+msgid "管理队列…"
+msgstr "Manage queues…"
+
+msgctxt "ui"
+msgid "管理默认 Cookie"
+msgstr "Manage default cookie"
+
+msgctxt "ui"
+msgid "类型"
+msgstr "Type"
+
+msgctxt "ui"
+msgid "粘贴"
+msgstr "Paste"
+
+msgctxt "ui"
+msgid "粘贴新下载地址"
+msgstr "Paste new download URL"
+
+msgctxt "ui"
+msgid "系统代理"
+msgstr "System proxy"
+
+msgctxt "ui"
+msgid "结束并保存"
+msgstr "Finish & save"
+
+msgctxt "ui"
+msgid "继续"
+msgstr "Resume"
+
+msgctxt "ui"
+msgid "继续任务"
+msgstr "Resume task"
+
+msgctxt "ui"
+msgid "编辑规则"
+msgstr "Edit rule"
+
+msgctxt "ui"
+msgid "网络代理与 HTTP 分段大小。"
+msgstr "Network proxy and HTTP chunk size."
+
+msgctxt "ui"
+msgid "网页下载规则"
+msgstr "Web download rules"
+
+msgctxt "ui"
+msgid "网页下载规则…"
+msgstr "Web download rules…"
+
+msgctxt "ui"
+msgid "自动 · "
+msgstr "Auto · "
+
+msgctxt "ui"
+msgid "自动按站点和分类选择目录，默认 {}"
+msgstr "Choose by site and category. Default: {}"
+
+msgctxt "ui"
+msgid "自动检测"
+msgstr "Detect automatically"
+
+msgctxt "ui"
+msgid "自动识别"
+msgstr "Auto"
+
+msgctxt "ui"
+msgid "自动选择保存位置"
+msgstr "Choose folder automatically"
+
+msgctxt "ui"
+msgid "英语"
+msgstr "English"
+
+msgctxt "ui"
+msgid "葡萄牙语"
+msgstr "Portuguese"
+
+msgctxt "ui"
+msgid "西班牙语"
+msgstr "Spanish"
+
+msgctxt "ui"
+msgid "规则 Origin"
+msgstr "Rule Origin"
+
+msgctxt "ui"
+msgid "规则 Referer"
+msgstr "Rule Referer"
+
+msgctxt "ui"
+msgid "规则 User-Agent"
+msgstr "Rule User-Agent"
+
+msgctxt "ui"
+msgid "规则上移"
+msgstr "Move rule up"
+
+msgctxt "ui"
+msgid "规则下移"
+msgstr "Move rule down"
+
+msgctxt "ui"
+msgid "规则代理地址"
+msgstr "Rule proxy URL"
+
+msgctxt "ui"
+msgid "规则保存目录"
+msgstr "Rule save folder"
+
+msgctxt "ui"
+msgid "规则域名"
+msgstr "Rule domain"
+
+msgctxt "ui"
+msgid "规则并发连接"
+msgstr "Rule connections"
+
+msgctxt "ui"
+msgid "规则限速"
+msgstr "Rule speed limit"
+
+msgctxt "ui"
+msgid "视频封装、字幕、直播录制与 TVBox。"
+msgstr "Media packaging, subtitles, live recording and TVBox."
+
+msgctxt "ui"
+msgid "计划"
+msgstr "Schedule"
+
+msgctxt "ui"
+msgid "计划停止"
+msgstr "Stop time"
+
+msgctxt "ui"
+msgid "计划开始"
+msgstr "Start time"
+
+msgctxt "ui"
+msgid "记住此分类的位置"
+msgstr "Remember for this category"
+
+msgctxt "ui"
+msgid "设置"
+msgstr "Settings"
+
+msgctxt "ui"
+msgid "设置 (Ctrl+,)"
+msgstr "Settings (Ctrl+,)"
+
+msgctxt "ui"
+msgid "设置… (Ctrl+,)"
+msgstr "Settings… (Ctrl+,)"
+
+msgctxt "ui"
+msgid "设置分组"
+msgstr "Settings categories"
+
+msgctxt "ui"
+msgid "设置手动默认 Cookie"
+msgstr "Set a default cookie manually"
+
+msgctxt "ui"
+msgid "识别 / 探测"
+msgstr "Detect"
+
+msgctxt "ui"
+msgid "识别网页音视频、HLS、DASH 和播放器；接管下载并保留请求身份。\n安装或重载扩展后，请刷新正在播放的网页。"
+msgstr "Detect web media, HLS, DASH and players, and intercept downloads with the original request credentials.\nRefresh the media page after installing or reloading the extension."
+
+msgctxt "ui"
+msgid "试听"
+msgstr "Preview"
+
+msgctxt "ui"
+msgid "详情与日志"
+msgstr "Details & log"
+
+msgctxt "ui"
+msgid "语言或音轨标识，留空自动选择"
+msgstr "Language or track ID (blank for auto)"
+
+msgctxt "ui"
+msgid "请先在「网页下载规则」中保存该站点。默认 Cookie 只用于已允许的站点。\n浏览器实际请求身份优先；已存凭据不会在界面、导出或配置中回显。"
+msgstr "Save this site under Web download rules first. The default cookie applies only to allowed sites.\nBrowser credentials take priority. Saved credentials are hidden in the UI, exports and settings."
+
+msgctxt "ui"
+msgid "请求头"
+msgstr "Headers"
+
+msgctxt "ui"
+msgid "请求头、Cookie、代理、限速、校验与计划"
+msgstr "Headers, cookies, proxy, speed, checksum and schedule"
+
+msgctxt "ui"
+msgid "请求方法"
+msgstr "Method"
+
+msgctxt "ui"
+msgid "请求身份"
+msgstr "Credentials"
+
+msgctxt "ui"
+msgid "越南语"
+msgstr "Vietnamese"
+
+msgctxt "ui"
+msgid "跟随全局"
+msgstr "Use default"
+
+msgctxt "ui"
+msgid "软件更新"
+msgstr "Software update"
+
+msgctxt "ui"
+msgid "返回关于"
+msgstr "Back to About"
+
+msgctxt "ui"
+msgid "返回播放控制"
+msgstr "Back to controls"
+
+msgctxt "ui"
+msgid "还没有下载任务"
+msgstr "No downloads yet"
+
+msgctxt "ui"
+msgid "这是网页生成的文件。如需更新，请在原网页重新导出。"
+msgstr "This file was generated by a website. Export it again on the original page to update it."
+
+msgctxt "ui"
+msgid "连接"
+msgstr "Connections"
+
+msgctxt "ui"
+msgid "连接 "
+msgstr "Links: "
+
+msgctxt "ui"
+msgid "连接与分段"
+msgstr "Connections & segments"
+
+msgctxt "ui"
+msgid "退出全屏 · F / Esc"
+msgstr "Exit full screen · F / Esc"
+
+msgctxt "ui"
+msgid "选中一个任务，在这里查看进度、分段连接和日志"
+msgstr "Select a task to see progress, connections and logs."
+
+msgctxt "ui"
+msgid "选择"
+msgstr "Browse"
+
+msgctxt "ui"
+msgid "选择 "
+msgstr "Select "
+
+msgctxt "ui"
+msgid "选择保存位置"
+msgstr "Choose folder"
+
+msgctxt "ui"
+msgid "选择其他位置"
+msgstr "Choose another folder"
+
+msgctxt "ui"
+msgid "选择媒体来源"
+msgstr "Choose media"
+
+msgctxt "ui"
+msgid "选择字幕"
+msgstr "Choose subtitles"
+
+msgctxt "ui"
+msgid "选择文件"
+msgstr "Choose file"
+
+msgctxt "ui"
+msgid "选择音轨"
+msgstr "Choose audio"
+
+msgctxt "ui"
+msgid "通用"
+msgstr "General"
+
+msgctxt "ui"
+msgid "通知"
+msgstr "Alerts"
+
+msgctxt "ui"
+msgid "通知中心"
+msgstr "Notifications"
+
+msgctxt "ui"
+msgid "速度"
+msgstr "Speed"
+
+msgctxt "ui"
+msgid "部分选中"
+msgstr "Partially selected"
+
+msgctxt "ui"
+msgid "重新读取"
+msgstr "Reload"
+
+msgctxt "ui"
+msgid "重置筛选"
+msgstr "Reset filters"
+
+msgctxt "ui"
+msgid "重试"
+msgstr "Retry"
+
+msgctxt "ui"
+msgid "重试下载"
+msgstr "Retry"
+
+msgctxt "ui"
+msgid "重试任务"
+msgstr "Retry task"
+
+msgctxt "ui"
+msgid "重试字幕翻译"
+msgstr "Retry subtitle translation"
+
+msgctxt "ui"
+msgid "重试翻译"
+msgstr "Retry"
+
+msgctxt "ui"
+msgid "镜像地址"
+msgstr "Mirrors"
+
+msgctxt "ui"
+msgid "队列"
+msgstr "Queue"
+
+msgctxt "ui"
+msgid "队列全部完成后"
+msgstr "When the queue finishes"
+
+msgctxt "ui"
+msgid "队列名称"
+msgstr "Queue name"
+
+msgctxt "ui"
+msgid "队列总限速 KiB/s（0 不限制）"
+msgstr "Queue limit in KiB/s (0 for unlimited)"
+
+msgctxt "ui"
+msgid "队列管理"
+msgstr "Queues"
+
+msgctxt "ui"
+msgid "队列设置"
+msgstr "Queue settings"
+
+msgctxt "ui"
+msgid "阿拉伯语"
+msgstr "Arabic"
+
+msgctxt "ui"
+msgid "阿里云百炼"
+msgstr "Alibaba Cloud Model Studio"
+
+msgctxt "ui"
+msgid "限速 KiB/s"
+msgstr "KiB/s limit"
+
+msgctxt "ui"
+msgid "限速 KiB/s（0 不限制）"
+msgstr "Limit in KiB/s (0 for unlimited)"
+
+msgctxt "ui"
+msgid "隐藏"
+msgstr "Hide"
+
+msgctxt "ui"
+msgid "隐藏密码"
+msgstr "Hide password"
+
+msgctxt "ui"
+msgid "隐藏详情"
+msgstr "Hide details"
+
+msgctxt "ui"
+msgid "隐藏进度窗口"
+msgstr "Hide progress"
+
+msgctxt "ui"
+msgid "隐藏进度窗口，录制继续"
+msgstr "Hide progress and keep recording"
+
+msgctxt "ui"
+msgid "静音 · M"
+msgstr "Mute · M"
+
+msgctxt "ui"
+msgid "韩语"
+msgstr "Korean"
+
+msgctxt "ui"
+msgid "音轨"
+msgstr "Audio"
+
+msgctxt "ui"
+msgid "音轨与字幕"
+msgstr "Audio & subtitles"
+
+msgctxt "ui"
+msgid "音轨标识"
+msgstr "Audio track ID"
+
+msgctxt "ui"
+msgid "音量"
+msgstr "Volume"
+
+msgctxt "ui"
+msgid "预取可独立读取的音轨"
+msgstr "Prefetch standalone audio tracks"
+
+msgctxt "ui"
+msgid "高级"
+msgstr "Advanced"
+
+msgctxt "ui"
+msgid "高级选项"
+msgstr "Advanced"
+
+msgctxt "ui"
+msgid "默认队列"
+msgstr "Default queue"
+
+msgctxt "ui"
+msgid "（点击关闭）"
+msgstr " (click to turn off)"
+
+msgctxt "ui"
+msgid "（点击开启）"
+msgstr " (click to turn on)"
+
+msgctxt "ui"
+msgid "，升序"
+msgstr ", ascending"
+
+msgctxt "ui"
+msgid "，点击管理浏览器扩展"
+msgstr ". Click to manage browser extensions"
+
+msgctxt "ui"
+msgid "，降序"
+msgstr ", descending"

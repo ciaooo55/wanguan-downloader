@@ -754,9 +754,21 @@ pub(super) fn handle_pipe_stream(
             idle_timeout,
             frame_timeout,
         ) {
-            Ok(Some(request)) => {
+            Ok(Some(mut request)) => {
                 if stop.load(Ordering::SeqCst) || stop_handle.is_signaled() {
                     break;
+                }
+                if let CorePipeRequest::Command {
+                    command:
+                        CoreCommand::CreateTask { spec } | CoreCommand::ImportCurl { options: spec, .. },
+                    ..
+                } = &mut request
+                {
+                    spec.presenter_selected_dir = std::path::Path::new(spec.download_dir.trim())
+                        .is_absolute()
+                        && spec.work_dir.is_empty()
+                        && spec.local_source_path.is_none()
+                        && stream.client_is_presenter();
                 }
                 let result = dispatch_and_reply(&mut stream, request, handler, stop);
                 if stop.load(Ordering::SeqCst) {

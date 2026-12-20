@@ -104,24 +104,7 @@ fn remove_published_file(path: &Path, expected: Option<&str>) -> Result<(), Stri
         return Err("成品已更改或缺少归属记录，已保留文件。可选择“删除任务”只移除记录。".into());
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::io::AsRawHandle;
-        use windows_sys::Win32::Storage::FileSystem::*;
-        // 在已核对的句柄上删除，避免校验后按路径重新查找时删到另一个文件。
-        let disposition = FILE_DISPOSITION_INFO { DeleteFile: 1 };
-        // SAFETY: file 在调用期间持有有效的 DELETE 句柄，缓冲区类型和长度与 FileDispositionInfo 一致。
-        if unsafe {
-            SetFileInformationByHandle(
-                file.as_raw_handle(),
-                FileDispositionInfo,
-                std::ptr::from_ref(&disposition).cast(),
-                std::mem::size_of_val(&disposition) as u32,
-            )
-        } == 0
-        {
-            return Err(std::io::Error::last_os_error().to_string());
-        }
-    }
+    crate::output_path::set_delete_on_close(&file, true).map_err(|error| error.to_string())?;
     #[cfg(unix)]
     fs::remove_file(path).map_err(|error| error.to_string())?;
     Ok(())
@@ -385,16 +368,9 @@ pub(super) fn finish_published_task(
     };
     remember_published(paths, published);
     let keep_temp = keep_temp_files(core);
-    let mut keep_subtitles = false;
-    if download_subtitles {
-        if let Err(error) = publish_subtitle_sidecars(&paths.task_dir(), published, keep_temp) {
-            keep_subtitles = true;
-            let _ = writeln!(
-                std::io::stderr(),
-                "v7 task {task_id} subtitle copy failed: {error}"
-            );
-        }
-    }
+    let subtitle_error = download_subtitles
+        .then(|| publish_subtitle_sidecars(&paths.task_dir(), published, keep_temp, false).err())
+        .flatten();
     // 与开始播放串行，避免播放器刚挂载分片就被收尾删除。
     let mut player_state = player_ui_state()
         .lock()
@@ -453,6 +429,13 @@ pub(super) fn finish_published_task(
     // 递归清理可能被慢盘或杀毒扫描拖住，不能继续占用所有播放控制共用的锁。
     drop(player_state);
     drop(thumbnail_guard);
+    if let Some(error) = &subtitle_error {
+        report_cache_error(
+            core,
+            task_id,
+            &format!("字幕未能保存，已保留原字幕。{error}"),
+        );
+    }
     if !keep_temp {
         let cleanup = playback_released.and_then(|_| {
             if !recorded {
@@ -469,25 +452,10 @@ pub(super) fn finish_published_task(
             if cast_cache_retained {
                 return Ok(());
             }
-            cleanup_completed_media(paths, published, keep_subtitles)?;
-            if !keep_subtitles {
-                cleanup_task_metadata(paths)?;
-            }
-            Ok(())
+            cleanup_completed_media(paths, published, subtitle_error.is_some())
         });
         if let Err(error) = cleanup {
-            let _ = writeln!(
-                std::io::stderr(),
-                "v7 task {task_id} cache cleanup failed: {error}"
-            );
-            if let Ok(mut guard) = core.lock() {
-                let _ = guard.emit(CoreEvent::Toast {
-                    level: wanguan_protocol::ToastLevel::Warning,
-                    message: format!(
-                        "下载已完成，但缓存未完全清理：{error}。可用“清理已完成”重试。"
-                    ),
-                });
-            }
+            report_cache_error(core, task_id, &error);
         }
     }
     if let Err(error) = maybe_schedule_power(core, task_id) {
@@ -497,6 +465,16 @@ pub(super) fn finish_published_task(
         );
     }
     Ok(())
+}
+
+pub(super) fn report_cache_error(core: &Arc<Mutex<PersistentCore>>, task_id: &str, error: &str) {
+    eprintln!("任务 {task_id} 缓存清理失败: {error}");
+    if let Ok(mut guard) = core.lock() {
+        let _ = guard.emit(CoreEvent::Toast {
+            level: wanguan_protocol::ToastLevel::Warning,
+            message: format!("下载已完成，部分过程文件已保留。{error}"),
+        });
+    }
 }
 
 pub(super) fn cleanup_task_metadata(paths: &TaskPaths) -> Result<(), String> {
@@ -595,7 +573,37 @@ pub(super) fn remove_owned_task_directory(
     Ok(())
 }
 
+pub(super) fn numeric_pair(value: &str, separator: char) -> bool {
+    value.split_once(separator).is_some_and(|(first, second)| {
+        [first, second]
+            .iter()
+            .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+    })
+}
+
+pub(super) fn is_merge_stage(name: &str) -> bool {
+    if let Some(suffix) = name.strip_prefix(".wanguan-concat-") {
+        return suffix
+            .strip_suffix(".tmp")
+            .is_some_and(|id| numeric_pair(id, '-'));
+    }
+    if let Some(suffix) = name.strip_prefix(".wanguan-mux-") {
+        return suffix.rsplit_once('.').is_some_and(|(id, ext)| {
+            numeric_pair(id, '-') && matches!(ext, "mp4" | "mkv" | "ts" | "m4a" | "mka" | "vtt")
+        });
+    }
+    false
+}
+
 pub(super) fn is_generated_artifact(name: &str) -> bool {
+    if is_merge_stage(name) {
+        return true;
+    }
+    let name = name
+        .strip_prefix('.')
+        .and_then(|s| s.strip_suffix(".part"))
+        .filter(|file| file.starts_with("seg-") || *file == "init.mp4")
+        .unwrap_or(name);
     matches!(
         name,
         "segments"
@@ -636,7 +644,14 @@ pub(super) fn is_generated_artifact(name: &str) -> bool {
             | "payload.progress.response.json"
             | "init.progress.json"
             | "init.progress.response.json"
+            | "payload.ftp-state.json"
+            | "payload.ftp-state.json.tmp"
+            | "payload.ftp-ranges.json"
+            | "payload.ftp-ranges.json.tmp"
             | "sftp-resume.json"
+            | "sftp-resume.json.tmp"
+            | "track.sha256"
+            | ".live_subtitles.json.tmp"
             | "ffmpeg-merge.log"
             | "muxed.ffmpeg.log"
             | "merged.ffmpeg.log"
@@ -725,10 +740,13 @@ pub(super) fn cleanup_completed_media(
             first_error.get_or_insert(error);
         }
     }
-    match first_error {
-        Some(error) => Err(error),
-        None => Ok(()),
+    if let Some(error) = first_error {
+        return Err(error);
     }
+    if !keep_subtitles {
+        cleanup_task_metadata(paths)?;
+    }
+    Ok(())
 }
 
 pub(super) fn ensure_publish_allowed(control: &Path) -> Result<(), String> {
@@ -886,12 +904,64 @@ pub(super) fn published_path_allowed(candidate: &Path, paths: &TaskPaths) -> boo
         .any(|root| canon != *root && canon.starts_with(root))
 }
 
+pub(super) fn finish_deferred_cache(
+    paths: &TaskPaths,
+    published: &Path,
+    download_subtitles: bool,
+    keep_temp: bool,
+) -> Result<(), String> {
+    validate_owned_task_directory(&paths.task_dir())?;
+    let subtitles = if download_subtitles {
+        publish_subtitle_sidecars(&paths.task_dir(), published, keep_temp, true)
+    } else {
+        Ok(())
+    };
+    if !keep_temp {
+        cleanup_completed_media(paths, published, subtitles.is_err())?;
+    }
+    subtitles
+}
+
+fn subtitle_already_published(source: &Path, dest: &Path) -> Result<bool, String> {
+    use crate::checksum::{hash_file, Algorithm::Sha256};
+    let size = fs::metadata(source)
+        .map_err(|error| error.to_string())?
+        .len();
+    let mut source_hash = None;
+    // 与实际另存规则一致，只检查首个空位前已存在的同名候选。
+    for candidate in
+        std::iter::once(dest.to_owned()).chain(crate::output_path::renamed_outputs(dest))
+    {
+        let meta = match fs::symlink_metadata(&candidate) {
+            Ok(meta) => meta,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => break,
+            Err(error) => return Err(error.to_string()),
+        };
+        if meta.is_file() && !is_link_metadata(&meta) && meta.len() == size {
+            if source_hash.is_none() {
+                source_hash = Some(hash_file(source, Sha256)?);
+            }
+            if Some(hash_file(&candidate, Sha256)?) == source_hash {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
 pub(super) fn publish_subtitle_sidecars(
     task_dir: &Path,
     published: &Path,
     keep_temp: bool,
+    recovering: bool,
 ) -> Result<(), String> {
     let subs = task_dir.join("subs");
+    match fs::symlink_metadata(&subs) {
+        Ok(meta) if is_link_metadata(&meta) => return Err("拒绝读取重解析路径中的字幕".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+        Err(error) => return Err(error.to_string()),
+        _ => {}
+    }
     let entries = match fs::read_dir(subs) {
         Ok(entries) => entries,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
@@ -936,6 +1006,10 @@ pub(super) fn publish_subtitle_sidecars(
             || dest.is_dir()
         {
             return Err(format!("字幕路径不是普通文件: {}", dest.display()));
+        }
+        // 保留缓存时源字幕在成功复制后仍存在，重启不能再生成一份同名副本。
+        if recovering && keep_temp && subtitle_already_published(&path, &dest)? {
+            continue;
         }
         // 外挂字幕可能由用户编辑过，即便视频允许覆盖也始终保留已有字幕。
         crate::output_path::publish_file(&path, &dest, "rename", keep_temp)?;

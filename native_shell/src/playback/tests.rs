@@ -82,7 +82,7 @@ fn download_cast_range_reads_survive_publication_and_cache_removal() {
 #[test]
 fn slow_readers_fill_connection_limit_then_time_out_and_release_slots() {
     let root = std::env::temp_dir().join(format!(
-        "hls-slow-readers-{}-{}",
+        "wanguan-slow-readers-{}-{}",
         std::process::id(),
         random_mount_token()
     ));
@@ -182,7 +182,7 @@ fn trickled_headers_cannot_extend_the_absolute_deadline() {
 #[test]
 fn dropping_server_closes_pending_download_clients_and_listener() {
     let root = std::env::temp_dir().join(format!(
-        "hls-server-drop-{}-{}",
+        "wanguan-server-drop-{}-{}",
         std::process::id(),
         random_mount_token()
     ));
@@ -251,7 +251,7 @@ fn media_connections_are_bounded_and_release_slots_after_concurrent_use() {
 #[test]
 fn thumbnails_do_not_download_missing_segments_or_sparse_ranges() {
     let root = std::env::temp_dir().join(format!(
-        "hls-thumbnail-readonly-{}-{}",
+        "wanguan-thumbnail-readonly-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -294,7 +294,7 @@ fn thumbnails_do_not_download_missing_segments_or_sparse_ranges() {
 #[test]
 fn downloading_segment_waits_for_verified_completion_and_requests_priority() {
     let root = std::env::temp_dir().join(format!(
-        "hls-pending-fragment-{}-{}",
+        "wanguan-pending-fragment-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -341,7 +341,7 @@ fn downloading_segment_waits_for_verified_completion_and_requests_priority() {
 #[test]
 fn sparse_file_playback_never_returns_undownloaded_holes() {
     let root = std::env::temp_dir().join(format!(
-        "hls-sparse-playback-{}-{}",
+        "wanguan-sparse-playback-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -406,7 +406,7 @@ use std::io::{Read, Write};
 #[test]
 fn serves_range_from_local_file() {
     let server = MediaServer::start().unwrap();
-    let dir = std::env::temp_dir().join(format!("hls-play-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-play-{}", std::process::id()));
     fs_create(&dir);
     let file = dir.join("a.bin");
     std::fs::write(&file, b"0123456789").unwrap();
@@ -436,7 +436,7 @@ fn serves_range_from_local_file() {
 #[test]
 fn fragmented_mixed_case_range_is_served() {
     let server = MediaServer::start().unwrap();
-    let dir = std::env::temp_dir().join(format!("hls-play-split-range-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-play-split-range-{}", std::process::id()));
     fs_create(&dir);
     let file = dir.join("a.bin");
     std::fs::write(&file, b"0123456789").unwrap();
@@ -460,7 +460,7 @@ fn fragmented_mixed_case_range_is_served() {
 #[test]
 fn unmount_revokes_media_url() {
     let server = MediaServer::start().unwrap();
-    let dir = std::env::temp_dir().join(format!("hls-play-unmount-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-play-unmount-{}", std::process::id()));
     fs_create(&dir);
     let file = dir.join("a.bin");
     std::fs::write(&file, b"0123456789").unwrap();
@@ -500,7 +500,7 @@ fn ranges_require_unsigned_decimal_bounds() {
 #[test]
 fn unsatisfiable_range_is_416() {
     let server = MediaServer::start().unwrap();
-    let dir = std::env::temp_dir().join(format!("hls-play-416-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-play-416-{}", std::process::id()));
     fs_create(&dir);
     let file = dir.join("a.bin");
     std::fs::write(&file, b"0123456789").unwrap();
@@ -518,7 +518,7 @@ fn unsatisfiable_range_is_416() {
 #[test]
 fn serves_playlist_siblings_and_rejects_traversal() {
     let server = MediaServer::start().unwrap();
-    let dir = std::env::temp_dir().join(format!("hls-play-dir-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-play-dir-{}", std::process::id()));
     fs_create(&dir);
     std::fs::write(dir.join("preview.m3u8"), b"#EXTM3U\nseg-0000.m4s\n").unwrap();
     std::fs::write(dir.join("seg-0000.m4s"), b"frag").unwrap();
@@ -579,7 +579,7 @@ fn mount_tokens_are_not_sequential_task_ids() {
 #[test]
 fn downloading_mount_allows_audio_preview_and_multi_period_init_and_unblocks_on_unmount() {
     let server = MediaServer::start_local().unwrap();
-    let dir = std::env::temp_dir().join(format!("hls-play-downloading-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-play-downloading-{}", std::process::id()));
     let _ = std::fs::remove_dir_all(&dir);
     fs_create(&dir.join("audio"));
     std::fs::write(dir.join("control"), "run").unwrap();

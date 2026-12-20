@@ -6543,17 +6543,18 @@ dependencies = [
 
 [[package]]
 name = "wanguan-client"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "sys-locale",
  "wanguan-protocol",
  "windows-sys 0.59.0",
 ]
 
 [[package]]
 name = "wanguan-native-clients"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "serde",
@@ -6565,7 +6566,7 @@ dependencies = [
 
 [[package]]
 name = "wanguan-native-shell"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "aes",
  "base64 0.23.1",
@@ -6596,7 +6597,7 @@ dependencies = [
 
 [[package]]
 name = "wanguan-native-ui"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "base64 0.23.1",
  "image",
@@ -6613,7 +6614,7 @@ dependencies = [
 
 [[package]]
 name = "wanguan-protocol"
-version = "1.0.0"
+version = "1.1.0"
 dependencies = [
  "serde",
  "serde_json",

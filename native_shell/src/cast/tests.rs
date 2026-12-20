@@ -116,25 +116,25 @@ fn tvbox_sweep_keeps_targets_when_no_physical_interface_qualifies() {
 }
 
 #[test]
-fn cast_and_default_modes_keep_the_full_scan() {
+fn discovery_separates_televisions_and_tvboxes_unless_both_are_requested() {
     assert_eq!(
         discovery_scan_plan("cast"),
         DiscoveryPlan {
-            chromecast: true,
+            television: true,
             tvbox_sweep: false
         }
     );
     assert_eq!(
         discovery_scan_plan(""),
         DiscoveryPlan {
-            chromecast: true,
+            television: true,
             tvbox_sweep: true
         }
     );
     assert_eq!(
         discovery_scan_plan(" TVBox "),
         DiscoveryPlan {
-            chromecast: false,
+            television: false,
             tvbox_sweep: true
         }
     );
@@ -488,7 +488,7 @@ fn the_chromecast_handshake_does_not_blanket_accept_certificates() {
 #[test]
 fn chromecast_pins_survive_a_restart_and_reject_corruption() {
     let dir = std::env::temp_dir().join(format!(
-        "hls-cast-pins-{}-{}",
+        "wanguan-cast-pins-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -527,11 +527,13 @@ fn parses_cast_actions_and_playback_durations() {
 
 #[test]
 fn rejects_explicit_tvbox_failure_bodies() {
-    assert!(validate_tvbox_response(&TvboxHttpResponse {
-        status: 500,
-        body: String::new()
-    })
-    .is_err());
+    for status in [302, 500] {
+        assert!(validate_tvbox_response(&TvboxHttpResponse {
+            status,
+            body: String::new()
+        })
+        .is_err());
+    }
     assert!(validate_tvbox_response(&TvboxHttpResponse {
         status: 200,
         body: r#"{"ok":false,"message":"busy"}"#.into()
@@ -1021,7 +1023,7 @@ fn tvbox_probe_reports_a_known_tvbox_port_without_a_marker() {
     );
     let device = device.unwrap();
     assert_eq!(device.service_type, "tvbox");
-    assert_eq!(device.label, "局域网设备");
+    assert_eq!(device.label, format!("局域网设备 · {address}"));
     assert!(device.id.starts_with("tvbox:"));
     worker.join().unwrap();
 }

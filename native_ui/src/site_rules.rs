@@ -2,20 +2,7 @@ use crate::SiteRuleRow;
 use serde_json::{Map, Value};
 use std::collections::HashSet;
 
-// Core treats a wildcard, a terminal DNS dot, and alternate IPv6 spellings
-// as aliases when matching the same site credential.
-pub(crate) fn host_identity(host: &str) -> String {
-    let host = host.trim();
-    let host = host.strip_prefix("*.").unwrap_or(host).trim_matches('.');
-    if let Some(ip) = host
-        .strip_prefix('[')
-        .and_then(|s| s.strip_suffix(']'))
-        .and_then(|s| s.parse::<std::net::Ipv6Addr>().ok())
-    {
-        return format!("[{ip}]");
-    }
-    host.to_ascii_lowercase()
-}
+pub(crate) use wanguan_client::site_rules::site_rule_match_host as host_identity;
 
 // Keep unedited fields and vault references when converting JSON to a form.
 // This module never handles plaintext secrets.
@@ -80,8 +67,13 @@ impl SiteRuleDraft {
         if raw.is_empty() {
             return Ok(Vec::new());
         }
-        let objects: Vec<Map<String, Value>> = serde_json::from_str(raw)
-            .map_err(|_| "站点规则 JSON 格式无效，原配置已保留".to_owned())?;
+        let objects: Vec<Map<String, Value>> = serde_json::from_str(raw).map_err(|_| {
+            tr!(
+                "站点规则 JSON 格式无效，原配置已保留",
+                "Invalid site rules JSON. Existing settings kept."
+            )
+            .to_owned()
+        })?;
         Ok(objects.into_iter().map(Self::from_object).collect())
     }
 
@@ -110,14 +102,26 @@ pub fn encode(rules: &[SiteRuleDraft], latest: &str) -> Result<String, String> {
         let row = &draft.row;
         let host = row.host.trim().to_ascii_lowercase();
         if host.is_empty() {
-            return Err(format!("第 {} 条规则请填写域名", index + 1));
+            return Err(tr_format!(
+                "第 {} 条规则请填写域名",
+                "Enter a domain for rule {}.",
+                index + 1
+            ));
         }
         let identity = host_identity(&host);
         if identity.is_empty() {
-            return Err(format!("第 {} 条规则的域名无效", index + 1));
+            return Err(tr_format!(
+                "第 {} 条规则的域名无效",
+                "Invalid domain in rule {}.",
+                index + 1
+            ));
         }
         if !hosts.insert(identity.clone()) {
-            return Err("站点规则不能包含重复域名".into());
+            return Err(tr!(
+                "站点规则不能包含重复域名",
+                "Duplicate domains are not allowed."
+            )
+            .into());
         }
         let number = |value: &str, maximum: u32, label: &str| {
             value
@@ -125,25 +129,39 @@ pub fn encode(rules: &[SiteRuleDraft], latest: &str) -> Result<String, String> {
                 .parse::<u32>()
                 .ok()
                 .filter(|n| *n <= maximum)
-                .ok_or_else(|| format!("第 {} 条规则的{label}应为 0 至 {maximum}", index + 1))
+                .ok_or_else(|| {
+                    tr_format!(
+                        "第 {} 条规则的{label}应为 0 至 {maximum}",
+                        "Rule {}: {label} must be between 0 and {maximum}.",
+                        index + 1
+                    )
+                })
         };
         let mut object = draft.original.clone();
         object.insert("host".into(), host.clone().into());
         object.insert("enabled".into(), row.enabled.into());
         object.insert(
             "concurrency".into(),
-            number(&row.concurrency, 128, "并发数")?.into(),
+            number(&row.concurrency, 128, tr!("并发数", "connections"))?.into(),
         );
         object.insert(
             "speed_limit_kib".into(),
-            number(&row.speed, u32::MAX, "限速")?.into(),
+            number(&row.speed, u32::MAX, tr!("限速", "speed limit"))?.into(),
         );
         let normalized_mode = row.proxy_mode.trim();
         if !matches!(normalized_mode, "inherit" | "direct" | "system" | "manual") {
-            return Err(format!("第 {} 条规则的代理模式无效", index + 1));
+            return Err(tr_format!(
+                "第 {} 条规则的代理模式无效",
+                "Invalid proxy mode in rule {}.",
+                index + 1
+            ));
         }
         if normalized_mode == "manual" && row.proxy.trim().is_empty() {
-            return Err(format!("第 {} 条规则请填写手动代理地址", index + 1));
+            return Err(tr_format!(
+                "第 {} 条规则请填写手动代理地址",
+                "Enter a proxy address for rule {}.",
+                index + 1
+            ));
         }
         let effective_proxy = if normalized_mode == "manual" {
             row.proxy.trim()

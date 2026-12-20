@@ -9,6 +9,7 @@ pub(crate) struct PresenterRuntimeSettings {
     pub(crate) open_folder_on_complete: bool,
     pub(crate) sound_enabled: bool,
     pub(crate) dark: bool,
+    pub(crate) english: bool,
     pub(crate) theme_mode: theme::ThemeMode,
     pub(crate) reduce_motion: bool,
     pub(crate) workbench_visible: bool,
@@ -29,12 +30,14 @@ impl PresenterRuntimeSettings {
                 show_complete: *complete_popup_enabled,
                 open_folder_on_complete: *open_folder_on_complete,
                 sound_enabled: *completion_sound_enabled,
+                english: language::english_for(response),
                 dark: theme::ThemeMode::from_response(response).is_dark(),
                 theme_mode: theme::ThemeMode::from_response(response),
                 reduce_motion: *reduce_motion || os_reduce_motion(),
                 workbench_visible: false,
             },
             _ => Self {
+                english: language::english_for(response),
                 dark: theme::ThemeMode::System.is_dark(),
                 reduce_motion: os_reduce_motion(),
                 ..Self::default()
@@ -49,6 +52,9 @@ pub(crate) fn apply_runtime_settings(
     complete: &CompleteWindow,
     settings: PresenterRuntimeSettings,
 ) {
+    language::apply(settings.english);
+    confirm.set_window_title(tr!("确认下载", "Confirm download").into());
+    complete.set_window_title(tr!("下载完成", "Download complete").into());
     native_window::apply_appearance(confirm, settings.dark, settings.reduce_motion);
     native_window::apply_appearance(progress, settings.dark, settings.reduce_motion);
     native_window::apply_appearance(complete, settings.dark, settings.reduce_motion);
@@ -86,7 +92,10 @@ pub(crate) fn runtime_settings_for_workbench(
     workbench: Option<&Rc<workbench::Workbench>>,
 ) -> PresenterRuntimeSettings {
     PresenterRuntimeSettings {
-        workbench_visible: workbench.is_some_and(|w| w.window.window().is_visible()),
+        workbench_visible: workbench.is_some_and(|w| {
+            let window = w.window.window();
+            window.is_visible() && !window.is_minimized()
+        }),
         ..base
     }
 }
@@ -109,8 +118,15 @@ pub(crate) fn handle_settings_response(
     response: &CorePipeResponse,
     presenter_settings: &Mutex<PresenterSettings>,
     runtime_settings: &RefCell<PresenterRuntimeSettings>,
+    confirm: Option<&ConfirmWindow>,
 ) -> Option<PresenterRuntimeSettings> {
-    presenter_settings.lock().ok().and_then(|mut settings| {
-        update_presenter_settings(response, &mut settings, &mut runtime_settings.borrow_mut())
-    })
+    let mut settings = presenter_settings.lock().ok()?;
+    // 队列优先级变化时，同一个下标可能已经对应另一条队列。
+    let selection = confirm.map(|item| (item, settings.queue_id_at(item.get_queue_index())));
+    let next =
+        update_presenter_settings(response, &mut settings, &mut runtime_settings.borrow_mut())?;
+    if let Some((item, id)) = selection {
+        sync_confirm_selectors(item, &settings, &item.get_download_dir(), Some(&id));
+    }
+    Some(next)
 }

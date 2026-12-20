@@ -40,17 +40,20 @@ pub(crate) fn bind_confirm_commands(
                 | "accept_long_path"
                 | "accept_paused_long_path"
                 | "copy_long_path" => {
-                    let copy = matches!(command.as_str(), "rename_copy" | "copy_long_path");
+                    let copy = command == "rename_copy";
                     let start_paused = matches!(
                         command.as_str(),
                         "accept_paused" | "accept_paused_long_path" | "save_here_paused"
                     );
                     // 「另存为副本」只会在目标校验通过后出现，编辑路径或文件名会清除此操作。
-                    let save_here = matches!(command.as_str(), "save_here" | "save_here_paused");
+                    let save_here = matches!(
+                        command.as_str(),
+                        "save_here" | "save_here_paused" | "copy_long_path"
+                    );
                     let allow_long = save_here
                         || matches!(
                             command.as_str(),
-                            "accept_long_path" | "accept_paused_long_path" | "copy_long_path"
+                            "accept_long_path" | "accept_paused_long_path"
                         );
                     let Some(offer) = pending.lock().ok().and_then(|items| items.front().cloned())
                     else {
@@ -62,6 +65,20 @@ pub(crate) fn bind_confirm_commands(
                     if item.get_busy() {
                         return;
                     }
+                    let spec_override = if item.get_has_transfer() && !item.get_is_local_payload() {
+                        match item.get_transfer().task_options() {
+                            Ok(spec) => Some(Box::new(spec)),
+                            Err(error) => {
+                                if !item.get_details_expanded() {
+                                    toggle_confirm_details(&item);
+                                }
+                                set_confirm_issue(&item, &error, [("", ""), ("", "")]);
+                                return;
+                            }
+                        }
+                    } else {
+                        None
+                    };
                     let filename = item.get_filename().to_string();
                     let download_dir = item.get_download_dir().trim().to_string();
                     let category = item.get_category().to_string();
@@ -77,7 +94,14 @@ pub(crate) fn bind_confirm_commands(
                                 tasks
                                     .tasks()
                                     .iter()
-                                    .map(|task| task.filename.clone())
+                                    .filter(|task| !is_cancelled_task(&task.status))
+                                    .flat_map(|task| task_target_path_keys(task, false))
+                                    .filter_map(|path| {
+                                        let (dir, name) = path.rsplit_once('\\')?;
+                                        (normalized_dir_key(dir)
+                                            == normalized_dir_key(&download_dir))
+                                        .then(|| name.to_owned())
+                                    })
                                     .collect()
                             })
                             .unwrap_or_default()
@@ -117,8 +141,10 @@ pub(crate) fn bind_confirm_commands(
                             }
                             (text, actions)
                         };
-                        let retry_command = if copy {
-                            "rename_copy"
+                        let retry_command = if start_paused && save_here {
+                            "save_here_paused"
+                        } else if copy || save_here {
+                            "save_here"
                         } else if start_paused {
                             "accept_paused"
                         } else {
@@ -131,7 +157,7 @@ pub(crate) fn bind_confirm_commands(
                                 let unique =
                                     target_check::unique_name(&download_dir, filename, &taken)
                                         .map_err(|error| {
-                                            (error, [("选择其他位置", "browse"), ("", "")])
+                                            (error, [(tr!("选择其他位置", "Choose folder"), "browse"), ("", "")])
                                         })?;
                                 renamed_filename = Some(unique.clone());
                                 unique
@@ -142,10 +168,11 @@ pub(crate) fn bind_confirm_commands(
                                 .map_err(map_issue)?;
                             let retry = |error: String| {
                                 (
-                                    format!("未能开始下载：{error}"),
-                                    [("重试", retry_command), ("选择其他位置", "browse")],
+                                    tr_format!("未能开始下载：{error}", "Could not start download: {error}"),
+                                    [(tr!("重试", "Retry"), retry_command), (tr!("选择其他位置", "Choose folder"), "browse")],
                                 )
                             };
+                            let has_options = spec_override.is_some();
                             let events = CoreIpcClient::connect()
                                 .and_then(|mut client| {
                                     client.command(CoreCommand::AcceptHandoff {
@@ -156,7 +183,7 @@ pub(crate) fn bind_confirm_commands(
                                         trusted_ui: true,
                                         start_paused,
                                         queue_id,
-                                        spec_override: None,
+                                        spec_override,
                                     })
                                 })
                                 .map_err(retry)?;
@@ -164,7 +191,9 @@ pub(crate) fn bind_confirm_commands(
                                 events.iter().find_map(|event| match &event.event {
                                     CoreEvent::DuplicateOffered {
                                         action, message, ..
-                                    } if action == "save_as" => Some(message.clone()),
+                                    } if has_options || action == "save_as" => {
+                                        Some(message.clone())
+                                    }
                                     _ => None,
                                 })
                             {
@@ -173,7 +202,7 @@ pub(crate) fn bind_confirm_commands(
                                 } else {
                                     "save_here"
                                 };
-                                return Err((message, [("另存为副本", confirm), ("", "")]));
+                                return Err((message, [(tr!("另存为副本", "Save a copy"), confirm), ("", "")]));
                             }
                             for envelope in &events {
                                 update_known_tasks(
@@ -198,7 +227,7 @@ pub(crate) fn bind_confirm_commands(
                             {
                                 let _ = weak.upgrade_in_event_loop(|item| {
                                     item.invoke_open_workbench(true, "".into());
-                                    item.invoke_notice("下载已提交，但无法保存分类目录".into());
+                                    item.invoke_notice(tr!("下载已提交，但无法保存分类目录", "Download submitted. Could not save the category folder.").into());
                                 });
                             }
                             Ok(())
@@ -266,8 +295,8 @@ pub(crate) fn bind_confirm_commands(
                                         item.set_busy_action("".into());
                                         set_confirm_issue(
                                             &item,
-                                            &format!("取消未送达主程序：{error}"),
-                                            [("重试取消", "reject"), ("", "")],
+                                            &tr_format!("取消未送达主程序：{error}", "Could not send cancellation to the app: {error}"),
+                                            [(tr!("重试取消", "Retry cancel"), "reject"), ("", "")],
                                         );
                                     }
                                 });
@@ -319,11 +348,18 @@ pub(crate) fn bind_confirm_commands(
                         if command == "dir_edited" {
                             sync_recent_dir_index(&item, &item.get_download_dir());
                         } else if command == "default_dir" {
-                            let dir = wanguan_client::default_v7_download_dir()
-                                .to_string_lossy()
-                                .into_owned();
-                            item.set_download_dir(dir.clone().into());
                             if let Ok(settings) = presenter_settings.lock() {
+                                let dir = if settings.download_dir.trim().is_empty()
+                                    || normalized_dir_key(&settings.download_dir)
+                                        == normalized_dir_key(&item.get_download_dir())
+                                {
+                                    wanguan_client::default_v7_download_dir()
+                                        .to_string_lossy()
+                                        .into_owned()
+                                } else {
+                                    settings.download_dir.clone()
+                                };
+                                item.set_download_dir(dir.clone().into());
                                 sync_confirm_selectors(&item, &settings, &dir, None);
                             }
                         }
@@ -350,23 +386,22 @@ pub(crate) fn bind_confirm_commands(
                         ) else {
                             set_confirm_issue(
                                 &item,
-                                "目录太长，无法保留文件类型。请选择较短的保存位置。",
-                                [("选择其他位置", "browse"), ("", "")],
+                                tr!("目录太长，无法保留文件类型。请选择较短的保存位置。", "The path is too long to keep the file extension. Choose a shorter folder path."),
+                                [(tr!("选择其他位置", "Choose folder"), "browse"), ("", "")],
                             );
                             return;
                         };
                         item.set_filename(short.into());
                     }
-                    let resource_kind = pending
-                        .lock()
-                        .ok()
-                        .and_then(|items| items.front().map(|offer| offer.resource_kind))
-                        .unwrap_or(ResourceKind::File);
+                    let Some(offer) = pending.lock().ok().and_then(|items| items.front().cloned())
+                    else {
+                        return;
+                    };
                     if let Ok(settings) = presenter_settings.lock() {
                         sync_confirm_filename_category(
                             &item,
                             &settings,
-                            resource_kind,
+                            &offer,
                             offer_state
                                 .confirm_dir_overridden
                                 .load(std::sync::atomic::Ordering::Relaxed),
@@ -401,7 +436,7 @@ pub(crate) fn bind_confirm_commands(
                         .as_ref()
                         .is_some_and(|wb| wb.activate_existing_editor())
                     {
-                        item.invoke_notice("已有下载正在编辑，请先完成或关闭后再编辑此任务".into());
+                        item.invoke_notice(tr!("已有下载正在编辑，请先完成或关闭后再编辑此任务", "Finish or close the other download editor before editing this task.").into());
                         return;
                     }
                     let Some(taken) = take_offer_for_workbench_editor(
@@ -423,6 +458,7 @@ pub(crate) fn bind_confirm_commands(
                                     &download_dir,
                                     &queue_id,
                                     remember_category,
+                                    item.get_transfer(),
                                 )
                             } else {
                                 false

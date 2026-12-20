@@ -75,7 +75,10 @@ impl Workbench {
                     Ok((profiles, queue_id)) => {
                         let Ok(encoded_profiles) = serde_json::to_value(&profiles) else {
                             editor.window.set_status_tone("error".into());
-                            editor.window.set_status("无法序列化队列配置".into());
+                            editor.window.set_status(
+                                tr!("无法序列化队列配置", "Could not encode queue settings.")
+                                    .into(),
+                            );
                             return;
                         };
                         let id = this.id();
@@ -101,7 +104,13 @@ impl Workbench {
                             editor.window.set_busy(true);
                         } else {
                             editor.window.set_status_tone("error".into());
-                            editor.window.set_status("命令队列已满，请稍后重试".into());
+                            editor.window.set_status(
+                                tr!(
+                                    "命令队列已满，请稍后重试",
+                                    "The command queue is full. Try again later."
+                                )
+                                .into(),
+                            );
                         }
                     }
                     Err(error) => {
@@ -124,16 +133,25 @@ impl Workbench {
         *self.queues.borrow_mut() = Some(editor);
     }
 
-    pub(super) fn open_settings(self: &Rc<Self>, response: &CorePipeResponse) {
-        self.settings_open_id.set(None);
-        if self.settings_save_id.get().is_some() {
+    pub(super) fn open_settings(
+        self: &Rc<Self>,
+        response: &CorePipeResponse,
+        group: SettingsGroup,
+    ) {
+        let saving = self.settings_save_id.get().is_some();
+        if saving
+            || self.settings.borrow().as_ref().is_some_and(|editor| {
+                editor.window.window().is_visible()
+                    && (editor.has_unsaved_changes() || editor.has_validation_errors())
+            })
+        {
             let pending = self
                 .settings
                 .borrow()
                 .as_ref()
                 .map(|editor| editor.window.clone_strong());
             if let Some(window) = pending {
-                window.set_busy(true);
+                window.set_busy(saving);
                 let _ = window.show();
                 native_window::prepare_dialog(
                     &window,
@@ -147,14 +165,14 @@ impl Workbench {
         if let Some(previous) = self.settings.borrow().as_ref() {
             let _ = previous.window.hide();
         }
-        let Ok(editor) = SettingsEditor::new(response, &self.window) else {
+        let Ok(editor) = SettingsEditor::new(response, &self.window, group) else {
             return;
         };
         let weak = Rc::downgrade(self);
-        editor.window.on_group_selected(move |group| {
+        editor.window.on_group_selected(move |index| {
             if let Some(this) = weak.upgrade() {
                 if let Some(editor) = this.settings.borrow().as_ref() {
-                    if let Some(group) = crate::settings_editor::SettingsGroup::from_label(&group) {
+                    if let Some(&group) = SettingsGroup::ALL.get(index as usize) {
                         editor.render(group);
                     }
                 }
@@ -267,9 +285,13 @@ impl Workbench {
                         .is_some_and(|service| service.window.get_busy())
                     {
                         editor.window.set_status_tone("warning".into());
-                        editor
-                            .window
-                            .set_status("请等待服务配置或登录信息保存完成".into());
+                        editor.window.set_status(
+                            tr!(
+                                "请等待服务配置或登录信息保存完成",
+                                "Wait for service settings or credentials to finish saving."
+                            )
+                            .into(),
+                        );
                         return;
                     }
                     match editor.storage_changes() {
@@ -283,7 +305,13 @@ impl Workbench {
                                 editor.window.set_busy(true);
                             } else {
                                 editor.window.set_status_tone("error".into());
-                                editor.window.set_status("命令队列已满，请稍后重试".into());
+                                editor.window.set_status(
+                                    tr!(
+                                        "命令队列已满，请稍后重试",
+                                        "The command queue is full. Try again later."
+                                    )
+                                    .into(),
+                                );
                             }
                         }
                         Err(error) => {

@@ -283,7 +283,7 @@ pub(crate) fn run_visual_fixture(kind: &str, dark: bool) -> Result<(), Box<dyn s
                     }
                 }
             });
-            window.set_window_title(CONFIRM.into());
+            window.set_window_title(tr!("确认下载", "Confirm download").into());
             crate::native_window::apply_theme(&window, dark);
             window
                 .global::<Tokens>()
@@ -458,7 +458,7 @@ pub(crate) fn run_visual_fixture(kind: &str, dark: bool) -> Result<(), Box<dyn s
                     }
                 }
             });
-            window.set_window_title(COMPLETE.into());
+            window.set_window_title(tr!("下载完成", "Download complete").into());
             window.set_task_id("fixture-complete".into());
             crate::native_window::apply_theme(&window, dark);
             window

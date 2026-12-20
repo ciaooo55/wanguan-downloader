@@ -303,8 +303,6 @@ pub enum CorePipeResponse {
         #[serde(default)]
         proxy_url: String,
         #[serde(default)]
-        ffmpeg_path: String,
-        #[serde(default)]
         clipboard_watch: bool,
         #[serde(default)]
         completion_sound_enabled: bool,
@@ -336,6 +334,8 @@ pub enum CorePipeResponse {
         tvbox_endpoint: String,
         #[serde(default)]
         theme_mode: String,
+        #[serde(default)]
+        ui_language: String,
         #[serde(default)]
         allow_duplicate: bool,
         #[serde(default)]

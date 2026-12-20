@@ -170,7 +170,7 @@ def visible_handoff_smoke(
 ) -> dict[str, object]:
     temp_root = Path(__file__).resolve().parents[2] / ".tool-cache" / "test-tmp"
     temp_root.mkdir(parents=True, exist_ok=True)
-    root = Path(tempfile.mkdtemp(prefix="hls-v7-presenter-visible-", dir=temp_root))
+    root = Path(tempfile.mkdtemp(prefix="wanguan-presenter-visible-", dir=temp_root))
     presenter = root / "WanguanPresenter.exe"
     host = root / "WanguanNativeHost.exe"
     engine = root / "WanguanEngine.exe"

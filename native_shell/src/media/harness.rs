@@ -77,7 +77,7 @@ pub fn run_hls_vod_fixture() -> Result<Vec<u8>, String> {
     files.insert("/a.ts".into(), b"AAA".to_vec());
     files.insert("/b.ts".into(), b"BBB".to_vec());
     let origin = serve_files(files);
-    let dir = std::env::temp_dir().join(format!("hls-harness-vod-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-harness-vod-{}", std::process::id()));
     let control = dir.join("control");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(&control, "run").map_err(|error| error.to_string())?;
@@ -119,7 +119,7 @@ pub fn run_hls_live_fixture() -> Result<(Vec<u8>, String), String> {
             Some(b"L1".to_vec())
         }
     }));
-    let dir = std::env::temp_dir().join(format!("hls-harness-live-{}", std::process::id()));
+    let dir = std::env::temp_dir().join(format!("wanguan-harness-live-{}", std::process::id()));
     let control = dir.join("control");
     std::fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
     std::fs::write(&control, "run").map_err(|error| error.to_string())?;

@@ -655,10 +655,10 @@ export component HotLineEdit inherits Rectangle {
         ContextMenuArea {
             enabled: root.enabled;
             Menu {
-                MenuItem { title: "剪切"; enabled: !root.read-only && (!root.password || root.revealed); activated => { input.cut(); } }
-                MenuItem { title: "复制"; enabled: root.text != "" && (!root.password || root.revealed); activated => { input.copy(); } }
-                MenuItem { title: "粘贴"; enabled: !root.read-only; activated => { input.paste(); } }
-                MenuItem { title: "全选"; enabled: root.text != ""; activated => { input.select-all(); } }
+                MenuItem { title: @tr("ui" => "剪切"); enabled: !root.read-only && (!root.password || root.revealed); activated => { input.cut(); } }
+                MenuItem { title: @tr("ui" => "复制"); enabled: root.text != "" && (!root.password || root.revealed); activated => { input.copy(); } }
+                MenuItem { title: @tr("ui" => "粘贴"); enabled: !root.read-only; activated => { input.paste(); } }
+                MenuItem { title: @tr("ui" => "全选"); enabled: root.text != ""; activated => { input.select-all(); } }
             }
             input := TextInput {
                 private property <length> scroll-offset: 0px;
@@ -694,10 +694,10 @@ export component HotLineEdit inherits Rectangle {
     }
     if root.password: Rectangle {
         x: root.width - 40px; width: 36px; height: root.height;
-        accessible-role: button; accessible-label: root.revealed ? "隐藏密码" : "显示密码";
+        accessible-role: button; accessible-label: root.revealed ? @tr("ui" => "隐藏密码") : @tr("ui" => "显示密码");
         accessible-enabled: root.enabled;
         accessible-action-default => { if root.enabled { root.revealed = !root.revealed; input.focus(); } }
-        Text { width: parent.width; height: parent.height; text: root.revealed ? "隐藏" : "显示"; color: Tokens.accent; font-size: Tokens.text-caption; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
+        Text { width: parent.width; height: parent.height; text: root.revealed ? @tr("ui" => "隐藏") : @tr("ui" => "显示"); color: Tokens.accent; font-size: Tokens.text-caption; horizontal-alignment: center; vertical-alignment: center; accessible-role: none; }
         TouchArea { enabled: root.enabled; clicked => { root.revealed = !root.revealed; input.focus(); } }
     }
 }
@@ -722,7 +722,7 @@ export component HotCheckBox inherits Rectangle {
     accessible-checked: root.checked;
     accessible-label: root.text;
     accessible-enabled: root.enabled;
-    accessible-description: root.indeterminate ? "部分选中" : "";
+    accessible-description: root.indeterminate ? @tr("ui" => "部分选中") : "";
     accessible-action-default => { if root.enabled { root.checked = !root.checked; root.toggled(); } }
     forward-focus: focus;
     layout := HorizontalLayout {
@@ -1329,10 +1329,10 @@ export component HotTextEdit inherits Rectangle {
             width: parent.width;
             height: max(flick.height, input.preferred-height);
             Menu {
-                MenuItem { title: "剪切"; enabled: !root.read-only && root.text != ""; activated => { input.cut(); } }
-                MenuItem { title: "复制"; enabled: root.text != ""; activated => { input.copy(); } }
-                MenuItem { title: "粘贴"; enabled: !root.read-only; activated => { input.paste(); } }
-                MenuItem { title: "全选"; enabled: root.text != ""; activated => { input.select-all(); } }
+                MenuItem { title: @tr("ui" => "剪切"); enabled: !root.read-only && root.text != ""; activated => { input.cut(); } }
+                MenuItem { title: @tr("ui" => "复制"); enabled: root.text != ""; activated => { input.copy(); } }
+                MenuItem { title: @tr("ui" => "粘贴"); enabled: !root.read-only; activated => { input.paste(); } }
+                MenuItem { title: @tr("ui" => "全选"); enabled: root.text != ""; activated => { input.select-all(); } }
             }
             input := TextInput {
                 width: parent.width;

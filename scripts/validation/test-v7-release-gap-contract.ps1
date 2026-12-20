@@ -8,13 +8,13 @@ $ErrorActionPreference = 'Stop'
 $repo = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
 $assertScript = Join-Path $repo 'scripts\release\assert-v7-release-gaps.ps1'
 $shellPath = (Get-Command $Shell -ErrorAction Stop).Source
-$tempRoot = Join-Path (Join-Path $repo '.tool-cache\test-tmp') ('hls-v7-gap-contract-' + [guid]::NewGuid().ToString('n'))
+$tempRoot = Join-Path (Join-Path $repo '.tool-cache\test-tmp') ('wanguan-gap-contract-' + [guid]::NewGuid().ToString('n'))
 New-Item -ItemType Directory -Force -Path $tempRoot | Out-Null
 
 function Write-Fixture([string]$Path, [bool]$WithGap) {
     $feature = [ordered]@{
         schema = 1
-        product_version = '7.0.2'
+        product_version = '1.0.2'
         release_ready = $false
         audit_state = 'test'
         features = @(
@@ -37,7 +37,7 @@ function Write-Empty-Fixture([string]$Path) {
     # emit passed=true for a matrix that verifies nothing at all.
     $feature = [ordered]@{
         schema = 1
-        product_version = '7.0.2'
+        product_version = '1.0.2'
         release_ready = $false
         audit_state = 'test'
         features = @()
@@ -93,7 +93,7 @@ try {
     $fetch = @([regex]::Matches($workflow, '(?m)^\s+git fetch[^\r\n]+'))
     if ($fetch.Count -ne 1) { throw 'Expected one release tag fetch command.' }
     $fetchCommand = [scriptblock]::Create($fetch[0].Value.Trim())
-    foreach ($tag in @('v7.0.4', 'v7.0.5-rc1')) {
+    foreach ($tag in @('v1.0.4', 'v1.0.5-rc1')) {
         $arguments = @(& {
             function git { $args }
             & $fetchCommand
@@ -110,7 +110,7 @@ try {
     if ($queries.Count -ne 3 -or $selectors.Count -ne 3) { throw 'Expected three draft-aware release lookups.' }
     $previousTag = $env:WANGUAN_TAG
     try {
-        $env:WANGUAN_TAG = 'v7.0.5'
+        $env:WANGUAN_TAG = 'v1.0.5'
         foreach ($index in 0..2) {
             $lookup = [scriptblock]::Create($queries[$index].Value.Trim() + "`n" + $selectors[$index].Value.Trim())
             $found = @(& {
@@ -119,9 +119,9 @@ try {
                         '--paginate' -notin $args -or '--slurp' -notin $args) {
                         throw 'Draft lookup must query the authenticated paginated release inventory.'
                     }
-                    '[[{"tag_name":"v7.0.4","draft":false}],[{"tag_name":"v7.0.5","draft":true,"id":123}]]'
+                    '[[{"tag_name":"v1.0.4","draft":false}],[{"tag_name":"v1.0.5","draft":true,"id":123}]]'
                 }
-                $tag = 'v7.0.5'
+                $tag = 'v1.0.5'
                 . $lookup
                 $release
             })

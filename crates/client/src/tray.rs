@@ -10,6 +10,7 @@ const DEFAULT_TRAY_TOOLTIP: &str = "Wanguan Downloader";
 const FLAG_SPEED_LIMITED: u8 = 1 << 0;
 const FLAG_TAKEOVER_ENABLED: u8 = 1 << 1;
 const FLAG_CLIPBOARD_WATCH: u8 = 1 << 2;
+const FLAG_ENGLISH: u8 = 1 << 3;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TrayAction {
@@ -28,6 +29,7 @@ pub struct TrayMenuState {
     pub speed_limited: bool,
     pub takeover_enabled: bool,
     pub clipboard_watch: bool,
+    pub english: bool,
 }
 
 impl TrayMenuState {
@@ -42,6 +44,9 @@ impl TrayMenuState {
         if self.clipboard_watch {
             bits |= FLAG_CLIPBOARD_WATCH;
         }
+        if self.english {
+            bits |= FLAG_ENGLISH;
+        }
         bits
     }
 
@@ -50,6 +55,7 @@ impl TrayMenuState {
             speed_limited: (bits & FLAG_SPEED_LIMITED) != 0,
             takeover_enabled: (bits & FLAG_TAKEOVER_ENABLED) != 0,
             clipboard_watch: (bits & FLAG_CLIPBOARD_WATCH) != 0,
+            english: (bits & FLAG_ENGLISH) != 0,
         }
     }
 }
@@ -509,10 +515,14 @@ unsafe extern "system" fn tray_wnd_proc(
         return 0;
     }
     if msg == WM_TRAY_MINIMIZED_HINT {
-        show_notification(
-            "Wanguan Downloader 仍在后台运行",
-            "主窗口已收起到系统托盘，正在进行的下载与浏览器接管不会中断。",
-        );
+        if current_menu_state().english {
+            show_notification("Wanguan Downloader is still running", "Downloads and browser integration continue in the background. Open the app from the system tray.");
+        } else {
+            show_notification(
+                "Wanguan Downloader 仍在后台运行",
+                "主窗口已收起到系统托盘，正在进行的下载与浏览器接管不会中断。",
+            );
+        }
         return 0;
     }
     if msg == WM_TRAY {
@@ -533,7 +543,8 @@ unsafe extern "system" fn tray_wnd_proc(
                 return 0;
             }
             let state = current_menu_state();
-            let append_item = |id: usize, label: &str, checked: Option<bool>| {
+            let append_item = |id: usize, zh: &str, en: &str, checked: Option<bool>| {
+                let label = if state.english { en } else { zh };
                 let wide: Vec<u16> = label.encode_utf16().chain(std::iter::once(0)).collect();
                 let flags = match checked {
                     Some(true) => MF_STRING | MF_CHECKED,
@@ -546,21 +557,36 @@ unsafe extern "system" fn tray_wnd_proc(
                     AppendMenuW(menu, flags, id, wide.as_ptr());
                 }
             };
-            append_item(ID_SHOW, "打开工作台", None);
+            append_item(ID_SHOW, "打开工作台", "Open Wanguan Downloader", None);
             // SAFETY: `menu` is a live popup menu handle and `hwnd` is the live window receiving
             // this `WM_TRAY` callback; `DestroyMenu(menu)` releases the menu unconditionally.
             unsafe {
                 SetMenuDefaultItem(menu, ID_SHOW as u32, 0);
-                append_item(ID_NEW, "新建下载", None);
+                append_item(ID_NEW, "新建下载", "New download", None);
                 AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                append_item(ID_PAUSE_ALL, "全部暂停", None);
-                append_item(ID_RESUME_ALL, "全部开始", None);
+                append_item(ID_PAUSE_ALL, "全部暂停", "Pause all", None);
+                append_item(ID_RESUME_ALL, "全部开始", "Resume all", None);
                 AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                append_item(ID_SPEED_LIMIT, "速度限制", Some(state.speed_limited));
-                append_item(ID_TAKEOVER, "浏览器接管", Some(state.takeover_enabled));
-                append_item(ID_CLIPBOARD, "监视剪贴板", Some(state.clipboard_watch));
+                append_item(
+                    ID_SPEED_LIMIT,
+                    "速度限制",
+                    "Speed limit",
+                    Some(state.speed_limited),
+                );
+                append_item(
+                    ID_TAKEOVER,
+                    "浏览器接管",
+                    "Browser integration",
+                    Some(state.takeover_enabled),
+                );
+                append_item(
+                    ID_CLIPBOARD,
+                    "监视剪贴板",
+                    "Monitor clipboard",
+                    Some(state.clipboard_watch),
+                );
                 AppendMenuW(menu, MF_SEPARATOR, 0, std::ptr::null());
-                append_item(ID_QUIT, "退出下载引擎", None);
+                append_item(ID_QUIT, "退出下载引擎", "Quit download engine", None);
                 SetForegroundWindow(hwnd);
                 TrackPopupMenu(
                     menu,
@@ -676,6 +702,7 @@ mod tests {
             speed_limited: true,
             takeover_enabled: false,
             clipboard_watch: true,
+            english: true,
         };
         super::update_tray_state("Wanguan Downloader · 2 下载中 · 5.4 MB/s", state);
         assert_eq!(super::current_menu_state(), state);
@@ -687,6 +714,7 @@ mod tests {
             speed_limited: false,
             takeover_enabled: true,
             clipboard_watch: false,
+            english: false,
         };
         super::update_tray_state("", idle);
         assert_eq!(super::current_menu_state(), idle);

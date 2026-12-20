@@ -54,7 +54,7 @@ if ($portableSha256 -ne ([string]$portableEntry.sha256).ToLowerInvariant()) {
     throw "Candidate portable artifact SHA-256 mismatch: $portableSha256"
 }
 
-$tempRoot = Join-Path $env:RUNNER_TEMP ('hls-v7-native-host-provenance-' + [guid]::NewGuid().ToString('n'))
+$tempRoot = Join-Path $env:RUNNER_TEMP ('wanguan-native-host-provenance-' + [guid]::NewGuid().ToString('n'))
 $packageResources = Join-Path $repo 'artifacts\v7-productization\media-push-input'
 $tempRootOwned = $false
 $packageResourcesOwned = $false

@@ -1,6 +1,6 @@
 //! Current settings, their validation and persisted updates.
 
-use super::{load_queue_profiles, proxy_url_allowed, validate_helper_executable, CoreCoordinator};
+use super::{load_queue_profiles, proxy_url_allowed, CoreCoordinator};
 use crate::output_path::reject_path_escape;
 use crate::{PersistentCore, QueueProfile};
 use serde_json::Value;
@@ -39,7 +39,6 @@ pub struct CoreSettings {
     pub temp_dir: String,
     pub default_concurrency: u64,
     pub proxy_url: String,
-    pub ffmpeg_path: String,
     pub clipboard_watch: bool,
     pub completion_sound_enabled: bool,
     pub progress_window_enabled: bool,
@@ -56,6 +55,7 @@ pub struct CoreSettings {
     pub default_user_agent: String,
     pub tvbox_endpoint: String,
     pub theme_mode: String,
+    pub ui_language: String,
     pub allow_duplicate: bool,
     pub queue_auto_start_enabled: bool,
     pub queue_auto_start_time: String,
@@ -163,7 +163,6 @@ impl CoreCoordinator {
                 .setting_u64("default_concurrency", 12)?
                 .clamp(1, 64),
             proxy_url: core.store().setting_string("proxy_url", "")?,
-            ffmpeg_path: core.store().setting_string("ffmpeg_path", "")?,
             clipboard_watch: core.store().setting_bool("clipboard_watch", false)?,
             completion_sound_enabled: core
                 .store()
@@ -192,6 +191,7 @@ impl CoreCoordinator {
             default_user_agent: core.store().setting_string("default_user_agent", "")?,
             tvbox_endpoint: core.store().setting_string("tvbox_endpoint", "")?,
             theme_mode: core.store().theme_mode()?,
+            ui_language: core.store().setting_string("ui_language", "system")?,
             allow_duplicate: core.store().setting_bool("allow_duplicate", false)?,
             queue_auto_start_enabled: core
                 .store()
@@ -439,9 +439,6 @@ impl CoreCoordinator {
             return Err(error);
         }
         self.invalidate_settings_cache();
-        if values.contains_key("ffmpeg_path") {
-            super::sync_configured_ffmpeg(core.store());
-        }
         if values.keys().any(|key| {
             matches!(
                 key.as_str(),
@@ -553,8 +550,7 @@ impl CoreCoordinator {
         }
         if matches!(
             key,
-            "ffmpeg_path"
-                | "download_dir"
+            "download_dir"
                 | "temp_dir"
                 | "proxy_url"
                 | "tvbox_endpoint"
@@ -604,18 +600,24 @@ impl CoreCoordinator {
         {
             return Err("限速计划时间必须使用有效的 HH:mm（00:00 到 23:59）".into());
         }
+        if key == "ui_language" && !matches!(value.as_str(), Some("system" | "zh-CN" | "en")) {
+            return Err("不支持的界面语言 / Unsupported display language".into());
+        }
         if key == "theme_mode" && !matches!(value.as_str(), Some("system" | "light" | "dark")) {
             return Err("主题必须为 System / Light / Dark".into());
-        }
-        if key == "ffmpeg_path" {
-            if let Some(path) = value.as_str() {
-                validate_helper_executable(path, &["ffmpeg", "ffmpeg.exe"])?;
-            }
         }
         if key == "download_dir" || key == "temp_dir" {
             if let Some(path) = value.as_str() {
                 if !path.trim().is_empty() {
                     reject_path_escape(path)?;
+                    if !Path::new(path).is_absolute() {
+                        return Err(if key == "temp_dir" {
+                            "临时文件位置请填写完整路径，或留空跟随保存位置"
+                        } else {
+                            "下载位置请填写完整路径，或留空使用默认目录"
+                        }
+                        .into());
+                    }
                 }
             }
         }
@@ -646,11 +648,11 @@ impl CoreCoordinator {
             if let Some(url) = value.as_str() {
                 let url = url.trim();
                 if !url.is_empty()
-                    && (!url.to_ascii_lowercase().starts_with("http://")
-                        || url.chars().any(|ch| ch.is_control())
-                        || url.contains('\\'))
+                    && (url.contains(['\\', '?', '#']) || !crate::cast::is_lan_url(url))
                 {
-                    return Err("TVBox 地址必须是局域网 HTTP 地址".into());
+                    return Err(
+                        "请填写同一局域网内的 TVBox 地址，例如 http://192.168.1.10:9978".into(),
+                    );
                 }
             }
         }
@@ -664,7 +666,6 @@ impl CoreCoordinator {
                 | "tvbox_endpoint"
                 | "download_dir"
                 | "temp_dir"
-                | "ffmpeg_path"
                 | "proxy_mode"
                 | "proxy_bypass"
                 | "queue_active_days"
@@ -856,7 +857,6 @@ pub const PUBLIC_SETTING_KEYS: &[&str] = &[
     "temp_dir",
     "default_concurrency",
     "proxy_url",
-    "ffmpeg_path",
     "clipboard_watch",
     "completion_sound_enabled",
     "download_progress_window_enabled",
@@ -873,6 +873,7 @@ pub const PUBLIC_SETTING_KEYS: &[&str] = &[
     "default_user_agent",
     "tvbox_endpoint",
     "theme_mode",
+    "ui_language",
     "allow_duplicate",
     "queue_auto_start_enabled",
     "queue_auto_start_time",
@@ -922,6 +923,9 @@ mod tests {
             ("download_speed_schedule_kib", json!("128")),
             ("default_concurrency", json!(1_u64 << 32)),
             ("temp_dir", json!("temp\u{0}dir")),
+            ("temp_dir", json!("cache")),
+            ("temp_dir", json!("E:cache")),
+            ("download_dir", json!("downloads")),
             ("queue_active_days", json!(123)),
         ] {
             assert!(

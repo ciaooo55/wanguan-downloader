@@ -47,7 +47,9 @@ Active downloads run inside an independent background **Rust Core** — **closin
    - If you have another download-handoff extension installed, disable it first so you don't get two download prompts. See the [extension guide](extension/README.md).
 3. **Start downloading**: paste a link into the workbench, or hover over a web video and click a quality pill.
 
-Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so they survive upgrades and reinstalls. See the [local upgrade guide](docs/guides/v7-local-upgrade.md) for upgrading and uninstalling.
+In-place upgrades keep your tasks and settings. If you uninstall before reinstalling, clear the option to delete local data to keep your download progress. Finished files are preserved. See the [local upgrade guide](docs/guides/v7-local-upgrade.md).
+
+**The current source build** supports English and Simplified Chinese. By default, it uses Simplified Chinese for Chinese system display languages and English otherwise. Change this under *Settings → General → Language*.
 
 ---
 
@@ -61,7 +63,7 @@ Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so th
     </td>
     <td width="50%" valign="top">
       <strong>🎬 HLS, DASH &amp; Dual-Track Muxing</strong><br />
-      <sub>VOD/live HLS (<code>.m3u8</code>), DASH (<code>.mpd</code>), and split video+audio streams (such as Bilibili <code>.m4s</code>) with quality/track picking and lossless FFmpeg <code>.mp4</code> muxing.</sub>
+      <sub>VOD/live HLS (<code>.m3u8</code>), DASH (<code>.mpd</code>), and split video+audio streams (such as Bilibili <code>.m4s</code>) with quality/track picking and lossless <code>.mp4</code> muxing with bundled FFmpeg.</sub>
     </td>
   </tr>
   <tr>
@@ -153,7 +155,7 @@ Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so th
     <img alt="Settings Window" src="assets/screenshots/settings-light.png" width="76%" />
   </picture>
   <br />
-  <sub>Organized settings · Save paths, schedules, browser handoff, media muxing, and site rules</sub>
+  <sub>Download settings · Save folders, file categories, and speed limits</sub>
 </div>
 
 </details>
@@ -187,6 +189,9 @@ Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so th
 | The extension says the desktop app isn't detected | Start the desktop app first, then click *Detect again* or *Retry connection* in the extension popup. |
 | The same file triggers two download prompts | Another download-handoff extension is probably active. Disable one of them. |
 | Can't find a finished file | Right-click the task and choose *Open containing folder*. Files go to your Windows *Downloads* folder by default; you can change this in Settings. |
+| Where are temporary files stored? | The current source build uses `.wanguan-tasks` in the download folder by default. Choose *Settings → Downloads → Temporary files* to change this for new tasks. Leave it blank to follow the download folder. |
+| Where do I manage site rules and cookies? | In the current source build, open *More → Web download rules* to manage request headers, site rules, and credentials. |
+| How do I cast to a TV or send a link to TVBox? | Connect both devices to the same LAN. Under *More*, choose *Cast to TV* to find DLNA or Chromecast devices, or *Send to TVBox* to find a box and send a temporary playback link. Keep the app running during playback. |
 | I want to remove the task but keep the file | *Delete task* only clears temporary data and keeps the finished file. *Delete task and file* removes the local file too. |
 
 </details>

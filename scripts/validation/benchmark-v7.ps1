@@ -22,7 +22,7 @@ New-Item -ItemType Directory -Force $runtime | Out-Null
 # 实测运行目录所在磁盘的完整用户耗时；不另在系统盘暂存以掩盖慢盘表现。
 $systemTemp = Join-Path $repo '.tool-cache\test-tmp'
 $env:TEMP = $systemTemp; $env:TMP = $systemTemp
-$stageRoot = Join-Path $systemTemp 'hls-v7-performance-stage'
+$stageRoot = Join-Path $systemTemp 'wanguan-performance-stage'
 New-Item -ItemType Directory -Force $stageRoot | Out-Null
 Expand-Archive $portable $runtime -Force
 $candidate = Join-Path $runtime 'Wanguan'

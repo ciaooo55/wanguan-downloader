@@ -18,7 +18,7 @@ $targetVersion = [string](Get-Content -LiteralPath $featureParitySource -Raw -En
 if ([String]::IsNullOrWhiteSpace($targetVersion)) {
     throw "Unable to read product_version from $featureParitySource"
 }
-$baseVersion = if ($targetVersion -eq '10.0.0') { '7.0.10' } else { '10.0.0' }
+$baseVersion = if ($targetVersion -eq '1.0.0') { '0.9.0' } else { '1.0.0' }
 
 $cargoCmd = Get-Command cargo -ErrorAction SilentlyContinue
 $cargo = if ($cargoCmd) { $cargoCmd.Source } else { Join-Path $env:USERPROFILE '.cargo\bin\cargo.exe' }
@@ -26,7 +26,7 @@ if (-not (Test-Path -LiteralPath $cargo)) {
     throw "cargo not found at $cargo"
 }
 
-$work = Join-Path ([System.IO.Path]::GetTempPath()) ("hls-portable-test-" + [Guid]::NewGuid().ToString('N'))
+$work = Join-Path ([System.IO.Path]::GetTempPath()) ("wanguan-portable-test-" + [Guid]::NewGuid().ToString('N'))
 $binDir = Join-Path $work 'bin'
 New-Item -ItemType Directory -Path $binDir -Force | Out-Null
 
