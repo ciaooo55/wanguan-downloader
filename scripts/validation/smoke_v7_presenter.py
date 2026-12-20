@@ -62,13 +62,24 @@ def process_windows(pid: int) -> list[tuple[str, bool, tuple[int, int, int, int]
     return windows
 
 
+def presenter_title_matches(actual: str, expected: str) -> bool:
+    if expected == "确认下载":
+        return actual in ("确认下载", "Confirm download")
+    if expected == "下载完成":
+        return actual in ("下载完成", "Download complete")
+    if expected == "下载进度":
+        # The progress HUD uses its live status and optional percentage as its title.
+        return actual.partition(" · ")[0] in ("正在下载", "Downloading", "已暂停", "Paused", "正在录制", "Recording")
+    return actual == expected
+
+
 def visible_window(pid: int, title: str) -> bool:
     virtual_left = ctypes.windll.user32.GetSystemMetrics(76)
     virtual_top = ctypes.windll.user32.GetSystemMetrics(77)
     virtual_right = virtual_left + ctypes.windll.user32.GetSystemMetrics(78)
     virtual_bottom = virtual_top + ctypes.windll.user32.GetSystemMetrics(79)
     return any(
-        window_title == title
+        presenter_title_matches(window_title, title)
         and visible
         and rect[2] > virtual_left
         and rect[0] < virtual_right

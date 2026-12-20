@@ -217,18 +217,21 @@ def run(args):
             raise AssertionError(f"{name}: {actual}")
 
     def check_transient_taskbar(title):
+        from smoke_v7_presenter_visual import find_window
+
         user = ctypes.windll.user32
-        user.FindWindowW.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR]
-        user.FindWindowW.restype = wintypes.HWND
         user.GetWindowLongPtrW.argtypes = [wintypes.HWND, ctypes.c_int]
         user.GetWindowLongPtrW.restype = ctypes.c_ssize_t
 
         def styled_window():
-            hwnd = user.FindWindowW(None, title)
-            if not hwnd or not user.IsWindowVisible(hwnd):
-                return None
-            style = user.GetWindowLongPtrW(hwnd, -20)
-            return {"hwnd": hwnd, "extended_style": hex(style)} if style & 0x80 and not style & 0x40000 else None
+            for process in runtime_processes(root):
+                if process["name"] == "WanguanPresenter.exe":
+                    hwnd = find_window(process["pid"], title)
+                    if hwnd:
+                        style = user.GetWindowLongPtrW(hwnd, -20)
+                        if style & 0x80 and not style & 0x40000:
+                            return {"hwnd": hwnd, "extended_style": hex(style)}
+            return None
 
         state = wait(styled_window, f"{title} remained a separate taskbar window", 15)
         check("transient-taskbar-" + title, True, state)

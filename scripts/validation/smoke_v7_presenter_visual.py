@@ -9,6 +9,8 @@ from pathlib import Path
 import subprocess
 import time
 
+from smoke_v7_presenter import presenter_title_matches
+
 user32 = ctypes.windll.user32
 try:
     # GetWindowRect and ImageGrab must speak the same physical-pixel coordinate
@@ -138,7 +140,7 @@ def find_window(pid: int, title: str) -> int | None:
         length = user32.GetWindowTextLengthW(hwnd)
         buffer = ctypes.create_unicode_buffer(length + 1)
         user32.GetWindowTextW(hwnd, buffer, length + 1)
-        if buffer.value == title:
+        if presenter_title_matches(buffer.value, title):
             found.append(hwnd)
             return False
         return True
