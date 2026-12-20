@@ -290,6 +290,10 @@ impl Workbench {
         reduce_motion: bool,
     ) -> Result<Rc<Self>, slint::PlatformError> {
         let window = WorkbenchWindow::new()?;
+        // Offscreen tests construct the workbench without presenter startup.
+        // Keep Slint's initial OS locale in sync with the test's Rust strings.
+        #[cfg(test)]
+        crate::language::apply(crate::language::is_english());
         window.set_product_version(env!("CARGO_PKG_VERSION").into());
         window.set_browser_connected(browser_connected);
         native_window::apply_appearance(&window, dark, reduce_motion);

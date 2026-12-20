@@ -2555,6 +2555,9 @@ fn refreshed_url_resumes_paused_task_and_publishes_new_response() {
 fn structured_request_refresh_vaults_cookie_and_never_puts_it_in_snapshot() {
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
     coordinator
+        .set_setting("ui_language", serde_json::json!("zh-CN"))
+        .unwrap();
+    coordinator
         .set_setting("legal_terms_accepted", serde_json::json!(true))
         .unwrap();
     coordinator
