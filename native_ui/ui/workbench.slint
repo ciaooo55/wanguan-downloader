@@ -221,9 +221,8 @@ export component WorkbenchWindow inherits Window {
     in-out property <bool> inspector-open: false;
     out property <bool> inspector-docked: root.inspector-open && root.viewport-width >= 900px;
     // 与侧栏品牌行同高（56px），标题和产品名在同一水平线上，顶部不再贴边。
-    private property <length> titlebar-height: 56px;
     private property <bool> show-tool-shortcuts: root.viewport-width >= 1100px && root.viewport-height >= 500px;
-    out property <length> command-height: root.titlebar-height + (root.show-tool-shortcuts ? 24px : 0px);
+    out property <length> command-height: 56px;
     out property <length> inspector-width: root.inspector-docked ? 316px : 0px;
     callback inspector-opened();
     in property <string> inspector-title;
@@ -310,6 +309,120 @@ export component WorkbenchWindow inherits Window {
         VerticalLayout {
             min-width: 0px;
             spacing: 0px;
+            // 标题、快捷工具和搜索共用一行，窄窗的工具仍可从「更多」访问。
+            Rectangle {
+                height: root.command-height;
+                HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: root.content-inset;
+                    spacing: 8px;
+                    HorizontalLayout {
+                        spacing: 8px;
+                        alignment: start;
+                        horizontal-stretch: 1;
+                        min-width: 0px;
+                        Text {
+                            text: root.heading;
+                            color: Tokens.ink;
+                            font-size: root.viewport-width >= 1100px ? 22px : Tokens.text-title;
+                            font-weight: 700;
+                            vertical-alignment: center;
+                            max-width: root.viewport-width < 1080px ? 150px : 220px;
+                            // 标题至少保留 4 个字，挤不下时先收旁边的计数和状态胶囊。
+                            min-width: min(self.preferred-width, 4 * Tokens.text-title);
+                            overflow: elide;
+                        }
+                        // 计数只在侧栏看不到时出现：搜索中（匹配条数）或窄侧栏（侧栏不显示数字）。
+                        if root.viewport-width >= 1000px || (root.viewport-width >= 720px && (root.query != "" || root.compact-sidebar)): Text {
+                            text: root.query != "" ? root.visible-count + @tr("ui" => " 个结果") : root.visible-count + @tr("ui" => " 个任务");
+                            color: Tokens.faint;
+                            font-size: Tokens.text-body;
+                            vertical-alignment: center;
+                        }
+                        // 引擎离线：标题旁琥珀色状态胶囊（窄窗只留圆点，文字在提示里）；侧栏不再重复标记。
+                        if !root.engine-online: offline-pill := Rectangle {
+                            private property <bool> dot-only: root.viewport-width < 900px || (root.inspector-docked && root.viewport-width < 1200px);
+                            y: (parent.height - self.height) / 2;
+                            height: 22px;
+                            width: self.dot-only ? 22px : offline-row.preferred-width;
+                            border-radius: self.height / 2;
+                            background: Tokens.warn-surface;
+                            border-width: 1px; border-color: Tokens.warn.with-alpha(Tokens.dark ? 0.36 : 0.24);
+                            accessible-role: text; accessible-label: root.connection;
+                            Tooltip { text: @markdown("\{root.connection}"); }
+                            offline-row := HorizontalLayout {
+                                padding-left: 8px; padding-right: 10px; spacing: 6px;
+                                Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: self.height / 2; background: Tokens.warn; } }
+                                Text { text: root.connection; visible: !offline-pill.dot-only; color: Tokens.warn; font-size: Tokens.text-caption; vertical-alignment: center; max-width: 220px; overflow: elide; }
+                            }
+                        }
+                    }
+                    if root.show-tool-shortcuts: HorizontalLayout {
+                        spacing: 2px; horizontal-stretch: 0;
+                        for tool in [
+                            { id: "new:batch", label: @tr("ui" => "批量添加"), icon: "batch" },
+                            { id: "new:curl", label: @tr("ui" => "导入 cURL"), icon: "import" },
+                            { id: "queues", label: @tr("ui" => "队列管理"), icon: "queue" },
+                            { id: "tool:cast", label: @tr("ui" => "投屏 / TVBox"), icon: "cast" },
+                            { id: "system:browser", label: @tr("ui" => "插件"), icon: "extension" },
+                        ]: AppButton {
+                            label: tool.label; icon: tool.icon; subtle: true; height: 32px;
+                            y: (parent.height - self.height) / 2;
+                            icon-only: root.viewport-width < 1360px || !root.engine-online;
+                            hint: tool.label;
+                            clicked => { root.action(tool.id); }
+                        }
+                    }
+
+                    search := SearchField {
+                        height: 32px;
+                        width: root.viewport-width < 760px ? 140px : root.viewport-width < 1080px ? 180px : 220px;
+                        y: (parent.height - self.height) / 2;
+                        text <=> root.query;
+                        placeholder: root.viewport-width < 1080px ? @tr("ui" => "搜索") : @tr("ui" => "搜索任务或链接");
+                        edited(text) => { root.query-edited(text); }
+                    }
+                    AppButton {
+                        y: (parent.height - self.height) / 2;
+                        label: @tr("ui" => "新建下载"); icon: "new"; primary: true; height: 32px;
+                        icon-only: root.viewport-width < 620px;
+                        hint: @tr("ui" => "新建下载 (Ctrl+N)；Ctrl+V 直接粘贴链接");
+                        clicked => { root.action("new"); }
+                    }
+                    if root.viewport-width >= 820px: AppButton { subtle: true;
+                        label: root.inspector-open ? @tr("ui" => "收起任务检视") : @tr("ui" => "显示任务检视");
+                        hint: self.label + " (Alt+I)";
+                        icon: "panel-right";
+                        checked: root.inspector-open;
+                        icon-only: true;
+                        y: (parent.height - self.height) / 2;
+                        clicked => {
+                            root.inspector-open = !root.inspector-open;
+                            if (root.inspector-open) { root.inspector-opened(); }
+                            root.viewport-resized(root.viewport-width / 1px);
+                        }
+                    }
+                    if root.viewport-width >= 1100px: AppButton {
+                        label: @tr("ui" => "设置"); hint: @tr("ui" => "设置 (Ctrl+,)"); icon: "settings";
+                        height: 32px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.action("settings"); }
+                    }
+                    if root.viewport-width >= 720px: AppButton {
+                        label: Tokens.dark ? @tr("ui" => "切换为浅色") : @tr("ui" => "切换为深色"); hint: @tr("ui" => "切换浅色 / 深色；跟随系统可在设置 → 通用中选择");
+                        icon: Tokens.dark ? "sun" : "theme"; icon-only: true; height: 32px; width: 32px;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.action(Tokens.dark ? "theme:light" : "theme:dark"); }
+                    }
+                    tools-button := AppButton { subtle: true;
+                        label: @tr("ui" => "更多"); hint: @tr("ui" => "更多：批量添加、导入导出、队列、投屏与设置"); icon: "more"; open: root.tools-open;
+                        icon-only: true;
+                        y: (parent.height - self.height) / 2;
+                        clicked => { root.context-open = false; root.tools-x = self.absolute-position.x + self.width - 244px; root.tools-y = self.absolute-position.y + self.height + 4px; root.tools-open = !root.tools-open; }
+                    }
+                }
+            }
+
             HorizontalLayout {
                 spacing: 0px;
                 vertical-stretch: 1;
@@ -321,23 +434,10 @@ export component WorkbenchWindow inherits Window {
                     animate width { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
                     VerticalLayout {
                         spacing: 0px;
-                        HorizontalLayout {
-                            height: 56px; spacing: 8px;
-                            padding-left: root.compact-sidebar ? 0px : 14px;
-                            padding-right: root.compact-sidebar ? 0px : 10px;
-                            alignment: root.compact-sidebar ? center : start;
-                            Image { source: @image-url("../../assets/app-icon.png"); width: 28px; height: 28px; y: (parent.height - self.height) / 2; }
-                            // 品牌两行排：衬线 Wanguan + 小号 Downloader，侧栏 200px 内留足右侧余量。
-                            if !root.compact-sidebar: VerticalLayout {
-                                alignment: center; spacing: 0px; horizontal-stretch: 1; min-width: 0px;
-                                Text { text: "Wanguan"; font-family: Tokens.display-face; font-size: Tokens.text-subtitle; font-weight: 600; color: Tokens.ink; overflow: elide; }
-                                Text { text: "Downloader"; font-size: 11px; color: Tokens.faint; overflow: elide; }
-                            }
-                        }
                         // 导航分组列表
                         VerticalLayout {
                             // 紧凑侧栏右侧给滚动条留出 12px，滚动条不压在选中项上。
-                            padding-left: root.compact-sidebar ? 5px : 7px; padding-right: root.compact-sidebar ? 0px : 2px; padding-top: 2px; padding-bottom: 10px; spacing: 8px;
+                            padding-left: root.compact-sidebar ? 5px : 7px; padding-right: root.compact-sidebar ? 0px : 2px; padding-top: root.content-inset; padding-bottom: 10px; spacing: 8px;
                             vertical-stretch: 1;
                             nav-scroll := HotScrollView {
                                 vertical-stretch: 1;
@@ -454,121 +554,10 @@ export component WorkbenchWindow inherits Window {
                 }
                 Rectangle { width: 1px; background: Tokens.line; }
 
-                // 右侧工作区：标题操作、宽窗工具捷径、任务卡片与检视抽屉。
+                // 右侧工作区：任务卡片与检视抽屉。
                 VerticalLayout {
                     spacing: 0px;
                     horizontal-stretch: 1;
-
-                    // 标题与常用操作保持一条基线；工具入口单独一行，不再全部藏进「更多」。
-                    Rectangle {
-                        height: root.titlebar-height;
-                        HorizontalLayout {
-                            padding-left: root.content-inset;
-                            padding-right: root.content-inset;
-                            spacing: 8px;
-                            HorizontalLayout {
-                                spacing: 8px;
-                                alignment: start;
-                                horizontal-stretch: 1;
-                                min-width: 0px;
-                                Text {
-                                    text: root.heading;
-                                    color: Tokens.ink;
-                                    font-size: root.viewport-width >= 1100px ? 26px : Tokens.text-title;
-                                    font-weight: 700;
-                                    vertical-alignment: center;
-                                    max-width: root.viewport-width < 1080px ? 150px : 220px;
-                                    // 标题至少保留 4 个字，挤不下时先收旁边的计数和状态胶囊。
-                                    min-width: min(self.preferred-width, 4 * Tokens.text-title);
-                                    overflow: elide;
-                                }
-                                // 计数只在侧栏看不到时出现：搜索中（匹配条数）或窄侧栏（侧栏不显示数字）。
-                                if root.viewport-width >= 1000px || (root.viewport-width >= 720px && (root.query != "" || root.compact-sidebar)): Text {
-                                    text: root.query != "" ? root.visible-count + @tr("ui" => " 个结果") : root.visible-count + @tr("ui" => " 个任务");
-                                    color: Tokens.faint;
-                                    font-size: Tokens.text-body;
-                                    vertical-alignment: center;
-                                }
-                                // 引擎离线：标题旁琥珀色状态胶囊（窄窗只留圆点，文字在提示里）；侧栏不再重复标记。
-                                if !root.engine-online: offline-pill := Rectangle {
-                                    private property <bool> dot-only: root.viewport-width < 900px || (root.inspector-docked && root.viewport-width < 1200px);
-                                    y: (parent.height - self.height) / 2;
-                                    height: 22px;
-                                    width: self.dot-only ? 22px : offline-row.preferred-width;
-                                    border-radius: self.height / 2;
-                                    background: Tokens.warn-surface;
-                                    border-width: 1px; border-color: Tokens.warn.with-alpha(Tokens.dark ? 0.36 : 0.24);
-                                    accessible-role: text; accessible-label: root.connection;
-                                    Tooltip { text: @markdown("\{root.connection}"); }
-                                    offline-row := HorizontalLayout {
-                                        padding-left: 8px; padding-right: 10px; spacing: 6px;
-                                        Rectangle { width: 6px; Rectangle { width: 6px; height: 6px; y: (parent.height - self.height) / 2; border-radius: self.height / 2; background: Tokens.warn; } }
-                                        Text { text: root.connection; visible: !offline-pill.dot-only; color: Tokens.warn; font-size: Tokens.text-caption; vertical-alignment: center; max-width: 220px; overflow: elide; }
-                                    }
-                                }
-                            }
-                            search := SearchField {
-                                height: 32px;
-                                width: root.viewport-width < 760px ? 140px : root.viewport-width < 1080px ? 180px : 220px;
-                                y: (parent.height - self.height) / 2;
-                                text <=> root.query;
-                                placeholder: root.viewport-width < 1080px ? @tr("ui" => "搜索") : @tr("ui" => "搜索任务或链接");
-                                edited(text) => { root.query-edited(text); }
-                            }
-                            AppButton {
-                                y: (parent.height - self.height) / 2;
-                                label: @tr("ui" => "新建下载"); icon: "new"; primary: true; height: 32px;
-                                icon-only: root.viewport-width < 620px;
-                                hint: @tr("ui" => "新建下载 (Ctrl+N)；Ctrl+V 直接粘贴链接");
-                                clicked => { root.action("new"); }
-                            }
-                            if root.viewport-width >= 820px: AppButton { subtle: true;
-                                label: root.inspector-open ? @tr("ui" => "收起任务检视") : @tr("ui" => "显示任务检视");
-                                hint: self.label + " (Alt+I)";
-                                icon: "panel-right";
-                                checked: root.inspector-open;
-                                icon-only: true;
-                                y: (parent.height - self.height) / 2;
-                                clicked => {
-                                    root.inspector-open = !root.inspector-open;
-                                    if (root.inspector-open) { root.inspector-opened(); }
-                                    root.viewport-resized(root.viewport-width / 1px);
-                                }
-                            }
-                            if root.viewport-width >= 1100px: AppButton {
-                                label: @tr("ui" => "设置"); hint: @tr("ui" => "设置 (Ctrl+,)"); icon: "settings";
-                                height: 32px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.action("settings"); }
-                            }
-                            if root.viewport-width >= 720px: AppButton {
-                                label: Tokens.dark ? @tr("ui" => "切换为浅色") : @tr("ui" => "切换为深色"); hint: @tr("ui" => "切换浅色 / 深色；跟随系统可在设置 → 通用中选择");
-                                icon: Tokens.dark ? "sun" : "theme"; icon-only: true; height: 32px; width: 32px;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.action(Tokens.dark ? "theme:light" : "theme:dark"); }
-                            }
-                            tools-button := AppButton { subtle: true;
-                                label: @tr("ui" => "更多"); hint: @tr("ui" => "更多：批量添加、导入导出、队列、投屏与设置"); icon: "more"; open: root.tools-open;
-                                icon-only: true;
-                                y: (parent.height - self.height) / 2;
-                                clicked => { root.context-open = false; root.tools-x = self.absolute-position.x + self.width - 244px; root.tools-y = self.absolute-position.y + self.height + 4px; root.tools-open = !root.tools-open; }
-                            }
-                        }
-                    }
-
-                    if root.show-tool-shortcuts: HorizontalLayout {
-                        height: 24px; padding-left: root.content-inset; padding-right: root.content-inset; spacing: 2px; alignment: start;
-                        for tool in [
-                            { id: "new:batch", label: @tr("ui" => "批量添加"), icon: "batch" },
-                            { id: "new:curl", label: @tr("ui" => "导入 cURL"), icon: "import" },
-                            { id: "queues", label: @tr("ui" => "队列管理"), icon: "queue" },
-                            { id: "tool:cast", label: @tr("ui" => "投屏 / TVBox"), icon: "cast" },
-                            { id: "system:browser", label: @tr("ui" => "插件"), icon: "extension" },
-                        ]: AppButton {
-                            label: tool.label; icon: tool.icon; subtle: true; height: 24px;
-                            clicked => { root.action(tool.id); }
-                        }
-                    }
 
                     // 主内容画布：悬浮任务表格卡片 + 右侧检视抽屉；批量操作条与通知浮在卡片上。
                     Rectangle {
