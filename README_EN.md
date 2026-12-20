@@ -88,7 +88,7 @@ Tasks and settings are stored separately in `%LOCALAPPDATA%\Wanguan Data`, so th
 
 ---
 
-## 🖼️ Screenshots
+## 📸 Screenshots
 
 <table>
   <tr>
