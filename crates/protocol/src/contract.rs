@@ -626,6 +626,11 @@ pub enum CoreCommand {
     ArmTaskRefresh {
         task_id: String,
     },
+    /// Desktop live search. A missing mode cancels only the matching scan.
+    SetCastDiscovery {
+        scan_id: u64,
+        mode: Option<String>,
+    },
     DiscoverCastDevices {
         mode: String,
     },
@@ -724,6 +729,7 @@ impl std::fmt::Debug for CoreCommand {
             Self::ProbeUrl { .. } => "ProbeUrl",
             Self::RefreshTaskRequest { .. } => "RefreshTaskRequest",
             Self::ArmTaskRefresh { .. } => "ArmTaskRefresh",
+            Self::SetCastDiscovery { .. } => "SetCastDiscovery",
             Self::DiscoverCastDevices { .. } => "DiscoverCastDevices",
             Self::CastToDevice { .. } => "CastToDevice",
             Self::ShareMedia { .. } => "ShareMedia",
@@ -824,6 +830,11 @@ pub enum CoreEvent {
         resource_kind: ResourceKind,
         label: String,
         variants: Vec<StreamVariant>,
+    },
+    /// One receiver candidate, or None when the scan ends.
+    CastDiscovery {
+        scan_id: u64,
+        device: Option<CastDeviceInfo>,
     },
     CastDevices {
         devices: Vec<CastDeviceInfo>,

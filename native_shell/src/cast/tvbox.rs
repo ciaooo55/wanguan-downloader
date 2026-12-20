@@ -284,9 +284,9 @@ pub(super) fn tvbox_scan_targets(
     networks: &[(Ipv4Addr, u8)],
     max_hosts: usize,
 ) -> VecDeque<SocketAddr> {
-    let mut targets = VecDeque::new();
+    let mut hosts = Vec::new();
     if max_hosts == 0 {
-        return targets;
+        return VecDeque::new();
     }
 
     let local_addresses = networks
@@ -311,9 +311,7 @@ pub(super) fn tvbox_scan_targets(
                 if local_addresses.contains(&host) || !seen.insert(host) {
                     continue;
                 }
-                for port in TVBOX_PORTS {
-                    targets.push_back(SocketAddr::from((host, port)));
-                }
+                hosts.push(host);
                 remaining_hosts -= 1;
                 progressed = true;
                 break;
@@ -326,7 +324,16 @@ pub(super) fn tvbox_scan_targets(
             break;
         }
     }
-    targets
+    // Check the default TVBox port across adapters before spending the
+    // remaining time on alternate ports for the same receivers.
+    TVBOX_PORTS
+        .into_iter()
+        .flat_map(|port| {
+            hosts
+                .iter()
+                .map(move |&host| SocketAddr::from((host, port)))
+        })
+        .collect()
 }
 
 pub(super) fn tvbox_remaining_timeout(deadline: Instant, cap: Duration) -> Option<Duration> {
@@ -338,67 +345,58 @@ pub(super) fn tvbox_remaining_timeout(deadline: Instant, cap: Duration) -> Optio
     }
 }
 
-pub(super) fn discover_tvboxes(timeout: Duration) -> Vec<CastDeviceInfo> {
-    if timeout.is_zero() {
-        return Vec::new();
-    }
-    // 走 discovery_scan_networks()：物理网卡地址枚举不到时退回路由探测拿到的本机
-    // 地址并假定 /24。以前这里用的是 lan_ipv4_networks()，空表就整个放弃扫描——
-    // 一个 TCP 连接都不发，和"TUN 一开就关掉组播兜底"是同一个病根。
+pub(super) fn discover_tvboxes(scan: &Discovery, devices: mpsc::Sender<CastDeviceInfo>) {
+    use futures_util::{stream, StreamExt};
     let networks = discovery_scan_networks();
-    if networks.is_empty() {
-        return Vec::new();
+    if networks.is_empty() || !scan.active() {
+        return;
     }
-    let Some(deadline) = Instant::now().checked_add(timeout) else {
-        return Vec::new();
-    };
     let targets = tvbox_scan_targets(&networks, 512);
-    let queue = Arc::new(Mutex::new(targets));
-    let found = Arc::new(Mutex::new(Vec::new()));
-    // 单个探测的上限对齐 v5 的 0.45s：电视这类慢设备回一个根页面经常超过 140ms。
-    // 之前不敢放宽是因为幻影主机会把这个上限整个吃光；现在非局域网连接在读之前就被
-    // 放弃，扫描预算已经花在真实主机上，2500ms 的共享截止仍然由 tvbox_remaining_timeout 把关。
-    let probe_cap = timeout.min(Duration::from_millis(450));
-    // 只有从本机自己的局域网地址出去的连接才可能真的到达局域网接收端。
-    let lan_sources: Arc<Vec<Ipv4Addr>> =
-        Arc::new(networks.iter().map(|(item, _)| *item).collect());
-    let workers = (0..64)
-        .map(|_| {
-            let queue = Arc::clone(&queue);
-            let found = Arc::clone(&found);
-            let lan_sources = Arc::clone(&lan_sources);
-            thread::spawn(move || loop {
-                if tvbox_remaining_timeout(deadline, probe_cap).is_none() {
-                    break;
-                }
-                let address = queue.lock().ok().and_then(|mut items| items.pop_front());
-                let Some(address) = address else { break };
-                if let Some(device) = probe_tvbox_until(address, &lan_sources, deadline, probe_cap)
-                {
-                    if let Ok(mut devices) = found.lock() {
-                        devices.push(device);
+    let sources: Vec<_> = networks.iter().map(|(ip, _)| *ip).collect();
+    // One event loop for the existing bounded set of outstanding receiver requests.
+    let Ok(runtime) = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+    else {
+        return;
+    };
+    runtime.block_on(async {
+        let mut responses = stream::iter(targets)
+            .map(|address| {
+                probe_tvbox_until(address, &sources, scan.deadline, Duration::from_millis(450))
+            })
+            .buffer_unordered(64);
+        while scan.active() {
+            match tokio::time::timeout(Duration::from_millis(60), responses.next()).await {
+                Ok(Some(Some(device))) => {
+                    if devices.send(device).is_err() {
+                        break;
                     }
                 }
-            })
-        })
-        .collect::<Vec<_>>();
-    for worker in workers {
-        let _ = worker.join();
-    }
-    Arc::try_unwrap(found)
-        .ok()
-        .and_then(|items| items.into_inner().ok())
-        .unwrap_or_default()
+                Ok(None) => break,
+                _ => {}
+            }
+        }
+    });
 }
 
-pub(super) fn probe_tvbox_until(
+pub(super) async fn probe_tvbox_until(
     address: SocketAddr,
     lan_sources: &[Ipv4Addr],
     deadline: Instant,
     probe_cap: Duration,
 ) -> Option<CastDeviceInfo> {
-    let connect_timeout = tvbox_remaining_timeout(deadline, probe_cap)?;
-    let mut stream = TcpStream::connect_timeout(&address, connect_timeout).ok()?;
+    let budget = tvbox_remaining_timeout(deadline, probe_cap)?;
+    tokio::time::timeout(budget, probe_tvbox(address, lan_sources))
+        .await
+        .ok()?
+}
+
+const PROBE_LIMIT: usize = 8192;
+
+async fn probe_tvbox(address: SocketAddr, lan_sources: &[Ipv4Addr]) -> Option<CastDeviceInfo> {
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    let mut stream = tokio::net::TcpStream::connect(address).await.ok()?;
     // Clash/Mihomo 之类的 TUN 适配器会替不存在的目标在本地完成 TCP 握手，所以
     // "连上了"根本不能证明对端在局域网上：它可能只是一个幻影主机，甚至可能是隧道
     // 代理返回的页面。只有确认这条连接是从本机自己的某个局域网地址出去的，才继续
@@ -408,47 +406,62 @@ pub(super) fn probe_tvbox_until(
         _ => return None,
     }
 
-    let write_timeout = tvbox_remaining_timeout(deadline, probe_cap)?;
-    stream.set_write_timeout(Some(write_timeout)).ok()?;
     let request = format!(
         "GET / HTTP/1.1\r\nHost: {}\r\nConnection: close\r\n\r\n",
         address
     );
-    stream.write_all(request.as_bytes()).ok()?;
+    stream.write_all(request.as_bytes()).await.ok()?;
 
     let mut body = Vec::with_capacity(1024);
     let mut buffer = [0u8; 1024];
-    while body.len() < 8192 {
-        let read_timeout = tvbox_remaining_timeout(deadline, probe_cap)?;
-        stream.set_read_timeout(Some(read_timeout)).ok()?;
-        let want = buffer.len().min(8192 - body.len());
-        let count = stream.read(&mut buffer[..want]).ok()?;
+    while body.len() < PROBE_LIMIT {
+        let want = buffer.len().min(PROBE_LIMIT - body.len());
+        let count = stream.read(&mut buffer[..want]).await.ok()?;
         if count == 0 {
             break;
         }
         body.extend_from_slice(&buffer[..count]);
+        if tvbox_http_response_expected_len(&body)
+            .ok()?
+            .is_some_and(|len| body.len() >= len)
+        {
+            break;
+        }
     }
 
-    let text = String::from_utf8_lossy(&body);
-    let status = text
-        .lines()
-        .next()?
-        .split_whitespace()
-        .nth(1)?
-        .parse::<u16>()
-        .ok()?;
-    if status >= 500 {
+    tvbox_receiver(address, &body)
+}
+
+pub(super) fn tvbox_receiver(address: SocketAddr, response: &[u8]) -> Option<CastDeviceInfo> {
+    let (header_end, headers) = http_headers(response).ok()??;
+    if !(200..300).contains(&parse_http_status_code(headers.as_bytes()).ok()?) {
         return None;
     }
-    let lower = text.to_ascii_lowercase();
-    let matched = ["tvbox", "vod", "player", "/action", "push"]
-        .into_iter()
-        .any(|marker| lower.contains(marker))
-        || text.contains("影视");
-    // v5 起就有的一条规则：已知 TVBox 端口上的设备，即使根页面没有返回任何标记也要
-    // 报出来。不少分支只回一个空白或极简页面，只靠标记匹配会把它们全部漏掉。
-    // 反过来，非 TVBox 端口上的普通 HTTP 服务仍然必须有标记才会被当成接收端。
-    if !matched && !TVBOX_PORTS.contains(&address.port()) {
+    let expected = tvbox_http_response_expected_len(response).ok()?;
+    let chunked = http_transfer_is_chunked(headers).ok()?;
+    let incomplete = expected.map_or(chunked, |len| response.len() < len);
+    // A capped sample may identify a large landing page by its markers,
+    // but a truncated response cannot establish an empty landing page.
+    if incomplete && response.len() < PROBE_LIMIT {
+        return None;
+    }
+    let raw = &response[header_end + 4..expected.unwrap_or(response.len()).min(response.len())];
+    let decoded;
+    let content = if chunked && !incomplete {
+        decoded = tvbox_http_decode_chunked_body(raw).ok()?;
+        String::from_utf8_lossy(&decoded)
+    } else {
+        String::from_utf8_lossy(raw)
+    };
+    let lower = content.to_ascii_lowercase();
+    let matched = lower.contains("tvbox")
+        || content.contains("影视")
+        || (lower.contains("/action") && lower.contains("push"));
+    // Some receivers serve an empty landing page. Keep these as unverified
+    // choices; an unrelated HTTP page on a common port is not a receiver.
+    if !matched
+        && (incomplete || !content.trim().is_empty() || !TVBOX_PORTS.contains(&address.port()))
+    {
         return None;
     }
     let label = if matched {
@@ -458,7 +471,11 @@ pub(super) fn probe_tvbox_until(
     };
     let endpoint = format!("http://{address}");
     Some(CastDeviceInfo {
-        id: format!("tvbox:{endpoint}"),
+        id: if matched {
+            format!("tvbox:{endpoint}")
+        } else {
+            format!("tvbox:unverified:{endpoint}")
+        },
         label: format!("{label} · {address}"),
         location: endpoint.clone(),
         control_url: endpoint,

@@ -1394,6 +1394,9 @@ impl CoreCoordinator {
         if let CoreCommand::ProbeUrl { url, spec } = &command {
             return probe_command(self, url, spec.as_ref());
         }
+        if let CoreCommand::SetCastDiscovery { scan_id, mode } = command {
+            return set_cast_discovery(self, scan_id, mode);
+        }
         if let CoreCommand::DiscoverCastDevices { mode } = command {
             return discover_cast(self, &mode);
         }

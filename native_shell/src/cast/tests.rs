@@ -72,7 +72,7 @@ fn a_tunnel_only_machine_is_not_treated_as_a_dead_end() {
 // 这三个用例盯的是同一处病根的两半：以前 `discovery_interface_addresses()` 是
 // `addresses.is_empty() && !tun_mode_active()` 才兜底，`discover_tvboxes()` 又是
 // `networks.is_empty()` 就 return。于是"TUN 开着 + 物理地址枚举不到"时，
-// M-SEARCH、mDNS 查询、SSDP 通告、TCP 扫描四条路同时归零——电视和盒子
+// M-SEARCH、SSDP 通告、TCP 扫描同时归零——电视和盒子
 // 一个都找不到，而 UI 只说"没有发现设备"。
 
 #[test]
@@ -111,7 +111,7 @@ fn tvbox_sweep_keeps_targets_when_no_physical_interface_qualifies() {
     // 有物理地址时优先用物理地址，路由探测只作兜底。
     let physical = vec![(Ipv4Addr::new(10, 1, 2, 3), 24u8)];
     assert_eq!(effective_scan_networks(&physical, routed), physical);
-    // 连路由探测都没有时允许为空——此时 SSDP/mDNS 的 0.0.0.0 兜底仍然在跑。
+    // 连路由探测都没有时允许为空——此时 SSDP 仍可使用 0.0.0.0。
     assert!(effective_scan_networks(&[], None).is_empty());
 }
 
@@ -354,40 +354,6 @@ fn soap_envelope_escapes_media_url() {
         .contains("http-get:*:application/vnd.apple.mpegurl:*"));
     let audio = didl_lite("http://10.0.0.2/media/audio.mp3", "Audio");
     assert!(audio.contains("http-get:*:audio/mpeg:*") && audio.contains("object.item.audioItem"));
-}
-
-#[test]
-fn parses_mdns_googlecast_records() {
-    let query = mdns_googlecast_query();
-    assert_eq!(&query[query.len() - 2..], &[0x80, 0x01]);
-
-    let mut packet = vec![0, 0, 0x84, 0, 0, 0, 0, 3, 0, 0, 0, 0];
-    packet.extend(dns_labels("_googlecast._tcp.local"));
-    packet.extend_from_slice(&12u16.to_be_bytes());
-    packet.extend_from_slice(&1u16.to_be_bytes());
-    packet.extend_from_slice(&0u32.to_be_bytes());
-    let ptr = dns_labels("Kitchen._googlecast._tcp.local");
-    packet.extend_from_slice(&(ptr.len() as u16).to_be_bytes());
-    packet.extend(ptr);
-    packet.extend(dns_labels("Kitchen._googlecast._tcp.local"));
-    packet.extend_from_slice(&33u16.to_be_bytes());
-    packet.extend_from_slice(&1u16.to_be_bytes());
-    packet.extend_from_slice(&0u32.to_be_bytes());
-    let mut srv = vec![0, 0, 0, 0, 0x1F, 0x49];
-    srv.extend(dns_labels("Kitchen.local"));
-    packet.extend_from_slice(&(srv.len() as u16).to_be_bytes());
-    packet.extend(srv);
-    packet.extend(dns_labels("Kitchen.local"));
-    packet.extend_from_slice(&1u16.to_be_bytes());
-    packet.extend_from_slice(&1u16.to_be_bytes());
-    packet.extend_from_slice(&0u32.to_be_bytes());
-    packet.extend_from_slice(&4u16.to_be_bytes());
-    packet.extend_from_slice(&[192, 168, 1, 20]);
-    let devices = parse_mdns_chromecasts(&packet);
-    assert_eq!(devices.len(), 1);
-    assert_eq!(devices[0].service_type, "chromecast");
-    assert_eq!(devices[0].control_url, "192.168.1.20:8009");
-    assert!(devices[0].label.contains("Kitchen"));
 }
 
 #[test]
@@ -792,8 +758,8 @@ fn tvbox_push_falls_back_from_post_to_get() {
         .starts_with("GET /action?do=push&url=https%3A%2F%2Fcdn.test%2Fvideo.mp4 HTTP/1.1"));
 }
 
-#[test]
-fn tvbox_probe_rejects_generic_http_and_accepts_push_service() {
+#[tokio::test]
+async fn tvbox_probe_rejects_generic_http_and_accepts_push_service() {
     fn serve(body: &'static str) -> (SocketAddr, thread::JoinHandle<()>) {
         let listener = TcpListener::bind("127.0.0.1:0").unwrap();
         let address = listener.local_addr().unwrap();
@@ -810,7 +776,7 @@ fn tvbox_probe_rejects_generic_http_and_accepts_push_service() {
         });
         (address, worker)
     }
-    let (generic, generic_worker) = serve("plain web service");
+    let (generic, generic_worker) = serve("plain web service player push vod");
     let deadline = Instant::now().checked_add(Duration::from_secs(1)).unwrap();
     assert!(probe_tvbox_until(
         generic,
@@ -818,6 +784,7 @@ fn tvbox_probe_rejects_generic_http_and_accepts_push_service() {
         deadline,
         Duration::from_secs(1)
     )
+    .await
     .is_none());
     generic_worker.join().unwrap();
     let (tvbox, tvbox_worker) = serve("TVBox player /action push");
@@ -827,6 +794,7 @@ fn tvbox_probe_rejects_generic_http_and_accepts_push_service() {
         deadline,
         Duration::from_secs(1),
     )
+    .await
     .unwrap();
     assert_eq!(device.service_type, "tvbox");
     tvbox_worker.join().unwrap();
@@ -876,6 +844,12 @@ fn tvbox_scan_targets_share_budget_across_large_subnets() {
 
     assert_eq!(targets.len(), 8 * TVBOX_PORTS.len());
     assert_eq!(hosts.len(), 8);
+    let first_pass = targets.iter().take(hosts.len());
+    assert!(first_pass.clone().all(|target| target.port() == 9978));
+    assert_eq!(
+        first_pass.map(SocketAddr::ip).collect::<HashSet<_>>(),
+        hosts
+    );
     assert_eq!(
         hosts
             .iter()
@@ -941,8 +915,8 @@ fn spawn_tvbox_responder() -> (SocketAddr, std::thread::JoinHandle<()>) {
     (address, worker)
 }
 
-#[test]
-fn tvbox_probe_accepts_a_connection_that_left_via_the_lan() {
+#[tokio::test]
+async fn tvbox_probe_accepts_a_connection_that_left_via_the_lan() {
     let (address, worker) = spawn_tvbox_responder();
     let deadline = Instant::now() + Duration::from_secs(5);
     let device = probe_tvbox_until(
@@ -950,7 +924,8 @@ fn tvbox_probe_accepts_a_connection_that_left_via_the_lan() {
         &[Ipv4Addr::LOCALHOST],
         deadline,
         Duration::from_secs(2),
-    );
+    )
+    .await;
     assert!(
         device.is_some(),
         "从本机局域网地址出去的探测必须被当成接收端"
@@ -959,15 +934,16 @@ fn tvbox_probe_accepts_a_connection_that_left_via_the_lan() {
     worker.join().unwrap();
 }
 
-#[test]
-fn tvbox_probe_rejects_a_connection_that_did_not_leave_via_the_lan() {
+#[tokio::test]
+async fn tvbox_probe_rejects_a_connection_that_did_not_leave_via_the_lan() {
     // Clash/Mihomo TUN 会替不存在的目标在本地完成握手：连接确实建立，但本地端点
     // 不是本机的局域网地址。这种情况必须放弃，否则会把隧道/代理误报成 TVBox，
     // 并且让整个扫描预算耗在幻影主机上。
     let (address, worker) = spawn_tvbox_responder();
     let declared_lan = Ipv4Addr::new(192, 168, 1, 10);
     let deadline = Instant::now() + Duration::from_secs(5);
-    let device = probe_tvbox_until(address, &[declared_lan], deadline, Duration::from_secs(2));
+    let device =
+        probe_tvbox_until(address, &[declared_lan], deadline, Duration::from_secs(2)).await;
     assert!(
         device.is_none(),
         "没有从本机局域网地址出去的连接不能被当成接收端"
@@ -975,89 +951,27 @@ fn tvbox_probe_rejects_a_connection_that_did_not_leave_via_the_lan() {
     worker.join().unwrap();
 }
 
-/// 绑到某个已知 TVBox 端口上，回一个没有任何标记的 200 页面。
-fn serve_tvbox_port_without_marker() -> Option<(SocketAddr, thread::JoinHandle<()>)> {
-    let mut listener = None;
-    for port in TVBOX_PORTS {
-        if let Ok(bound) = TcpListener::bind(("127.0.0.1", port)) {
-            listener = Some(bound);
-            break;
-        }
+#[test]
+fn tvbox_probe_only_offers_complete_blank_pages_on_known_ports_as_unverified() {
+    let address = SocketAddr::from((Ipv4Addr::LOCALHOST, 9978));
+    for response in [
+        "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n\r\n",
+    ] {
+        let device = tvbox_receiver(address, response.as_bytes()).unwrap();
+        assert!(device.id.starts_with("tvbox:unverified:"));
+        let other = SocketAddr::from((Ipv4Addr::LOCALHOST, 8080));
+        assert!(tvbox_receiver(other, response.as_bytes()).is_none());
     }
-    let listener = listener?;
-    let address = listener.local_addr().unwrap();
-    let worker = thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let mut buffer = [0u8; 1024];
-            let _ = stream.read(&mut buffer);
-            let body = "";
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-                body.len()
-            )
-            .unwrap();
-        }
-    });
-    Some((address, worker))
-}
-
-#[test]
-fn tvbox_probe_reports_a_known_tvbox_port_without_a_marker() {
-    // v5 起就有这条规则：已知 TVBox 端口上的设备即使根页面没有任何标记也要报出来，
-    // 标签降级成"局域网设备"。只靠标记匹配会把只回空白页的分支全部漏掉，
-    // 这正是用户反馈"以前的版本能找到"的那一条。
-    let Some((address, worker)) = serve_tvbox_port_without_marker() else {
-        return;
-    };
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let device = probe_tvbox_until(
-        address,
-        &[Ipv4Addr::LOCALHOST],
-        deadline,
-        Duration::from_secs(2),
-    );
-    assert!(
-        device.is_some(),
-        "已知 TVBox 端口上的设备不能被空白页面漏掉"
-    );
-    let device = device.unwrap();
-    assert_eq!(device.service_type, "tvbox");
-    assert_eq!(device.label, format!("局域网设备 · {address}"));
-    assert!(device.id.starts_with("tvbox:"));
-    worker.join().unwrap();
-}
-
-#[test]
-fn tvbox_probe_still_rejects_a_plain_http_service_on_another_port() {
-    // 非 TVBox 端口上的普通 HTTP 服务仍然必须有标记，否则整个局域网的服务端
-    // 都会被当成投屏目标列出来。
-    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let address = listener.local_addr().unwrap();
-    assert!(!TVBOX_PORTS.contains(&address.port()));
-    let worker = thread::spawn(move || {
-        if let Ok((mut stream, _)) = listener.accept() {
-            let mut buffer = [0u8; 1024];
-            let _ = stream.read(&mut buffer);
-            write!(
-                stream,
-                "HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
-            )
-            .unwrap();
-        }
-    });
-    let deadline = Instant::now() + Duration::from_secs(5);
-    let device = probe_tvbox_until(
-        address,
-        &[Ipv4Addr::LOCALHOST],
-        deadline,
-        Duration::from_secs(2),
-    );
-    assert!(
-        device.is_none(),
-        "非 TVBox 端口且没有标记的服务不能被当成接收端"
-    );
-    worker.join().unwrap();
+    for response in [
+        "HTTP/1.1 200 OK\r\nContent-Length: 10\r\n\r\n",
+        "HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\n\r\n0\r\n",
+        "HTTP/1.1 200 OK\r\n\r\nplayer push vod",
+        "HTTP/1.1 404 Not Found\r\n\r\nTVBox",
+        "invalid 200 OK\r\n\r\nTVBox",
+    ] {
+        assert!(tvbox_receiver(address, response.as_bytes()).is_none());
+    }
 }
 
 #[test]
@@ -1075,7 +989,11 @@ fn describe_device_refuses_non_lan_redirect_and_follows_lan_redirect() {
         }
     });
     assert!(
-        describe_device(&format!("http://{bad_addr}/desc.xml")).is_none(),
+        describe_device(
+            &format!("http://{bad_addr}/desc.xml"),
+            Instant::now() + Duration::from_secs(2)
+        )
+        .is_none(),
         "302 redirect to non-LAN/metadata IP must be rejected"
     );
     bad_worker.join().unwrap();
@@ -1106,7 +1024,11 @@ fn describe_device_refuses_non_lan_redirect_and_follows_lan_redirect() {
             );
         }
     });
-    let info = describe_device(&format!("http://{redir_addr}/desc.xml")).unwrap();
+    let info = describe_device(
+        &format!("http://{redir_addr}/desc.xml"),
+        Instant::now() + Duration::from_secs(2),
+    )
+    .unwrap();
     assert_eq!(info.label, "Living Room");
     assert_eq!(
         info.control_url,

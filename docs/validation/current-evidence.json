@@ -1,11 +1,10 @@
 {
-  "version": "1.1.0",
+  "version": "1.1.1",
   "status": "local_checks_completed",
   "checks": {
-    "native_ui": { "passed": 234 },
-    "extension": { "passed": 206 },
-    "native_shell_and_clients": "Targeted checks for download cache, settings, language, casting and bundled FFmpeg.",
-    "scope": "Development checks before packaging. Physical receivers and cloud translation quality were not tested."
+    "native_ui": { "passed": 5, "scope": "Cast window and Slint action routing." },
+    "native_shell": { "passed": 49, "scope": "Cast protocols, discovery, saved receivers and event delivery." },
+    "scope": "Targeted development checks before the version bump, including native shell Clippy with test targets. No physical receiver was tested."
   },
   "release_evidence": "See RELEASE-EVIDENCE.json on the matching GitHub Release for hosted checks against packaged binaries."
 }

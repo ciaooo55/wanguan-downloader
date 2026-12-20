@@ -3645,6 +3645,28 @@ fn discover_cast_separates_saved_tvbox_from_televisions() {
                 if devices.len() == expected && devices.iter().all(|device| device.service_type == "tvbox")
         )));
     }
+    let sequence = coordinator.latest_sequence().unwrap();
+    let notify = coordinator.event_notify().unwrap();
+    coordinator
+        .dispatch(CoreCommand::SetCastDiscovery {
+            scan_id: 42,
+            mode: Some("tvbox".into()),
+        })
+        .unwrap();
+    let (guard, _) = notify
+        .1
+        .wait_timeout_while(
+            notify.0.lock().unwrap(),
+            Duration::from_secs(3),
+            |current| *current < sequence + 2,
+        )
+        .unwrap();
+    drop(guard);
+    let events = coordinator.events_after(sequence, 10).unwrap();
+    assert!(matches!(events.as_slice(), [
+        EventEnvelope { event: CoreEvent::CastDiscovery { scan_id: 42, device: Some(device) }, .. },
+        EventEnvelope { event: CoreEvent::CastDiscovery { scan_id: 42, device: None }, .. },
+    ] if device.id == "tvbox:configured" && device.control_url == "http://127.0.0.1:9978"));
     if let Some(value) = previous {
         std::env::set_var("WANGUAN_CAST_NULL", value);
     } else {
@@ -3666,13 +3688,16 @@ fn configured_tvbox_is_preferred_without_duplicating_scan_result() {
     other.control_url = "http://192.168.2.10:9978".into();
     other.id = format!("tvbox:{}", other.control_url);
     devices.insert(0, other);
-    prepend_configured_tvbox(&mut devices, &format!("{configured}action"));
+    prefer_configured_tvbox(
+        &mut devices,
+        configured_tvbox(&format!("{configured}action")).unwrap(),
+    );
     assert_eq!(devices.len(), 2);
     assert_eq!(devices[0].id, "tvbox:http://192.168.2.11:9978");
     assert_eq!(devices[0].control_url, "http://192.168.2.11:9978");
 
     let mut empty = Vec::new();
-    prepend_configured_tvbox(&mut empty, configured);
+    prefer_configured_tvbox(&mut empty, configured_tvbox(configured).unwrap());
     assert_eq!(empty.len(), 1);
     assert_eq!(empty[0].id, "tvbox:configured");
     assert_eq!(empty[0].control_url, "http://192.168.2.11:9978");

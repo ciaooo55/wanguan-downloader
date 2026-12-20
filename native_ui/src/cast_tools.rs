@@ -96,7 +96,8 @@ pub struct CastTools {
     preferred: RefCell<String>,
     sequence: Cell<u64>,
     session: Cell<u64>,
-    rescan_after_discover: Cell<bool>,
+    scan_started: Cell<Option<(u64, Instant)>>,
+    user_selected: Cell<bool>,
     next_poll: Cell<Instant>,
     refresh_when_idle: Cell<bool>,
     timer: slint::Timer,
@@ -190,7 +191,8 @@ impl CastTools {
             preferred: RefCell::new(String::new()),
             sequence: Cell::new(0),
             session: Cell::new(0),
-            rescan_after_discover: Cell::new(false),
+            scan_started: Cell::new(None),
+            user_selected: Cell::new(false),
             next_poll: Cell::new(Instant::now()),
             refresh_when_idle: Cell::new(false),
             timer: slint::Timer::default(),
@@ -203,6 +205,18 @@ impl CastTools {
                 if let Some(this) = weak.upgrade() {
                     if this.refresh_when_idle.get() && this.pending.borrow().is_empty() {
                         this.refresh();
+                    }
+                    // A reconnect or event history gap can lose the end-of-scan event.
+                    if this
+                        .scan_started
+                        .get()
+                        .is_some_and(|(_, start)| start.elapsed() > Duration::from_secs(6))
+                    {
+                        this.cancel_scan();
+                        this.set_notice(
+                            "warning",
+                            tr!("搜索中断，请重新搜索", "Search interrupted. Please retry."),
+                        );
                     }
                     // Switching tabs is local to Slint and sends no command.
                     this.next_push();
@@ -295,12 +309,19 @@ impl CastTools {
                 .borrow()
                 .iter()
                 .map(|d| {
-                    if d.service_type == "tvbox" && crate::language::is_english() {
-                        if let Some(address) = d.label.strip_prefix("局域网设备 · ") {
-                            return format!("LAN device · {address}").into();
-                        }
-                        return format!("TVBox · {}", d.control_url.trim_start_matches("http://"))
-                            .into();
+                    if d.service_type == "tvbox" {
+                        let label = if d.id == "tvbox:configured" {
+                            tr!("手动地址（未验证）", "Manual address (unverified)")
+                        } else if d.id.starts_with("tvbox:unverified:") {
+                            tr!("待确认设备", "Unverified device")
+                        } else {
+                            "TVBox"
+                        };
+                        return format!(
+                            "{label} · {}",
+                            d.control_url.trim_start_matches("http://")
+                        )
+                        .into();
                     }
                     d.label.clone().into()
                 })
@@ -421,10 +442,8 @@ impl CastTools {
             st.notice.clear();
         });
         self.show_window();
-        if !was_discovering {
+        if !was_discovering || mode_changed {
             self.scan();
-        } else if mode_changed {
-            self.rescan_after_discover.set(true);
         }
     }
 
@@ -438,31 +457,75 @@ impl CastTools {
         native_window::prepare_dialog(&window, true, true, native_window::hwnd(self.main.window()));
     }
 
-    fn clear_devices(&self) {
-        self.devices.borrow_mut().clear();
-        self.update_state(|st| {
-            st.selected_device = -1;
-        });
-    }
-
     fn scan(&self) {
         self.pull_window_inputs();
-        if self.state.borrow().busy || self.state.borrow().discovering {
+        if self.state.borrow().busy {
             return;
         }
-        self.clear_devices();
         let mode = self.state.borrow().mode.clone();
-        if self.command(CoreCommand::DiscoverCastDevices { mode }, Pending::Discover) {
+        let scan_id = (self.id)();
+        let request = CorePipeRequest::Command {
+            request_id: scan_id,
+            command: CoreCommand::SetCastDiscovery {
+                scan_id,
+                mode: Some(mode),
+            },
+        };
+        self.scan_started.set(None);
+        self.devices.borrow_mut().clear();
+        self.user_selected.set(false);
+        self.update_state(|st| {
+            st.selected_device = -1;
+            st.discovering = false;
+            st.notice.clear();
+        });
+        if self.send(request, Pending::Discover) {
+            self.scan_started.set(Some((scan_id, Instant::now())));
             self.update_state(|st| st.discovering = true);
         }
+    }
+
+    fn cancel_scan(&self) {
+        if let Some((scan_id, _)) = self.scan_started.take() {
+            self.update_state(|st| st.discovering = false);
+            // A late reply must not replace the notice for the new source or session.
+            let _ = self.jobs.try_send(CorePipeRequest::Command {
+                request_id: (self.id)(),
+                command: CoreCommand::SetCastDiscovery {
+                    scan_id,
+                    mode: None,
+                },
+            });
+        }
+    }
+
+    fn add_receiver(&self, device: &CastDeviceInfo) {
+        let mut devices = self.devices.borrow_mut();
+        if devices
+            .iter()
+            .any(|d| d.id == device.id || d.control_url == device.control_url)
+        {
+            return;
+        }
+        let index = devices.len() as i32;
+        devices.push(device.clone());
+        drop(devices);
+        self.update_state(|st| {
+            if !self.user_selected.get()
+                && !device.id.starts_with("tvbox:unverified:")
+                && (st.selected_device < 0 || *self.preferred.borrow() == device.id)
+            {
+                st.selected_device = index;
+            }
+        });
     }
 
     fn action(self: &Rc<Self>, action: &str) {
         self.pull_window_inputs();
         let busy = self.state.borrow().busy;
-        let discovering = self.state.borrow().discovering;
         match action {
             "close" if !busy => {
+                self.cancel_scan();
                 if self.current_push.borrow().is_some() {
                     self.resolve(
                         "canceled",
@@ -481,6 +544,7 @@ impl CastTools {
                 tr!("已取消设备选择", "Device selection canceled"),
                 "",
             ),
+            "select" => self.user_selected.set(true),
             "scan" => self.scan(),
             // 切换接收设备类型后直接搜索，TVBox 这类已配置好的接收端不用再手动点一次。
             "mode" => self.scan(),
@@ -500,7 +564,7 @@ impl CastTools {
                     Err(error) => self.set_notice("error", error),
                 }
             }
-            "connect" | "publish" if !busy && !discovering => self.connect(action == "publish"),
+            "connect" | "publish" if !busy => self.connect(action == "publish"),
             value if value.starts_with("control:") => self.control(&value[8..]),
             _ => {}
         }
@@ -559,6 +623,7 @@ impl CastTools {
                 request_id: String::new(),
             }
         };
+        self.cancel_scan();
         if self.command(command, Pending::Connect { push, device }) {
             self.update_state(|st| {
                 st.busy = true;
@@ -668,6 +733,7 @@ impl CastTools {
         if !self.is_current_push(id) {
             return;
         }
+        self.cancel_scan();
         self.current_push.borrow_mut().take();
         self.update_state(|st| {
             st.busy = false;
@@ -727,6 +793,20 @@ impl CastTools {
 
     pub fn event(self: &Rc<Self>, envelope: &EventEnvelope) {
         match &envelope.event {
+            CoreEvent::CastDiscovery { scan_id, device }
+                if self
+                    .scan_started
+                    .get()
+                    .is_some_and(|(id, _)| id == *scan_id) =>
+            {
+                if let Some(device) = device {
+                    self.add_receiver(device);
+                } else {
+                    self.scan_started.set(None);
+                    self.update_state(|st| st.discovering = false);
+                    self.next_push();
+                }
+            }
             CoreEvent::MediaPushRequested { request } => self.offer(request.clone()),
             CoreEvent::MediaPushResolved { request } => {
                 if request.status == "pending" {
@@ -840,6 +920,9 @@ impl CastTools {
         let Some(kind) = id.and_then(|id| self.pending.borrow_mut().remove(&id)) else {
             return;
         };
+        if matches!(kind, Pending::Discover) && self.scan_started.get().map(|(id, _)| id) != id {
+            return;
+        }
         let error = match response {
             CorePipeResponse::Error { message, .. } => Some(message.clone()),
             CorePipeResponse::Events { events, .. } => events.iter().find_map(|e| {
@@ -875,6 +958,7 @@ impl CastTools {
             };
             self.update_state(|st| {
                 if matches!(kind, Pending::Discover) {
+                    self.scan_started.set(None);
                     st.discovering = false;
                 } else if matches!(
                     kind,
@@ -885,10 +969,6 @@ impl CastTools {
                 st.notice_tone = "error".into();
                 st.notice = message;
             });
-            if matches!(kind, Pending::Discover) && self.rescan_after_discover.replace(false) {
-                self.scan();
-                return;
-            }
             let push_gone = matches!(
                 response,
                 CorePipeResponse::Error { code, .. }
@@ -917,30 +997,6 @@ impl CastTools {
             return;
         }
         match kind {
-            Pending::Discover => {
-                self.update_state(|st| st.discovering = false);
-                if self.rescan_after_discover.replace(false) {
-                    self.scan();
-                    return;
-                }
-                if let CorePipeResponse::Events { events, .. } = response {
-                    if let Some(devices) = events.iter().find_map(|e| {
-                        if let CoreEvent::CastDevices { devices } = &e.event {
-                            Some(devices)
-                        } else {
-                            None
-                        }
-                    }) {
-                        *self.devices.borrow_mut() = devices.clone();
-                        let selected = devices
-                            .iter()
-                            .position(|d| d.id == *self.preferred.borrow())
-                            .map_or(if devices.is_empty() { -1 } else { 0 }, |n| n as i32);
-                        self.update_state(|st| st.selected_device = selected);
-                    }
-                }
-                self.next_push();
-            }
             Pending::Connect { push, device } => {
                 let message = if device.is_empty() {
                     tr!(
@@ -962,6 +1018,7 @@ impl CastTools {
                     }
                 });
                 if !device.is_empty() {
+                    *self.preferred.borrow_mut() = device.clone();
                     self.command(
                         CoreCommand::SetSetting {
                             key: "preferred_cast_device_id".into(),
@@ -1013,7 +1070,7 @@ impl CastTools {
                 }
             }
             Pending::Control => self.update_state(|st| st.busy = false),
-            Pending::Status | Pending::Preference => {}
+            Pending::Discover | Pending::Status | Pending::Preference => {}
         }
     }
 
@@ -1021,7 +1078,7 @@ impl CastTools {
         // Let in-flight replies drain before queuing the refresh. Clearing the
         // map does not drain the bounded worker queue and can lose these reads.
         self.sequence.set(0);
-        self.rescan_after_discover.set(false);
+        self.cancel_scan();
         self.update_state(|st| st.active = false);
         self.refresh_when_idle.set(true);
         if self.pending.borrow().is_empty() {
@@ -1031,7 +1088,7 @@ impl CastTools {
 
     fn refresh(&self) {
         self.refresh_when_idle.set(false);
-        self.rescan_after_discover.set(false);
+        self.cancel_scan();
         self.update_state(|st| {
             st.busy = false;
             st.discovering = false;
@@ -1162,13 +1219,20 @@ mod tests {
         window.set_path("manual.mp4".into());
         window.set_media_title("manual".into());
         let reply = || {
+            cast.event(&EventEnvelope {
+                sequence: 1,
+                event: CoreEvent::CastDiscovery {
+                    scan_id: 1,
+                    device: None,
+                },
+            });
             cast.response(&CorePipeResponse::Events {
                 request_id: 1,
                 events: vec![],
             });
         };
         assert!(matches!(rx.try_recv().unwrap(), CorePipeRequest::Command {
-            command: CoreCommand::DiscoverCastDevices { mode }, ..
+            command: CoreCommand::SetCastDiscovery { mode: Some(mode), .. }, ..
         } if mode == "cast"));
         reply();
         cast.offer(MediaPushRequest {
@@ -1195,7 +1259,7 @@ mod tests {
         assert!(matches!(
             rx.try_recv().unwrap(),
             CorePipeRequest::Command {
-                command: CoreCommand::DiscoverCastDevices { .. },
+                command: CoreCommand::SetCastDiscovery { mode: Some(_), .. },
                 ..
             }
         ));
@@ -1255,12 +1319,11 @@ mod tests {
             first_req,
             CorePipeRequest::Command {
                 request_id: 1,
-                command: CoreCommand::DiscoverCastDevices { ref mode }
+                command: CoreCommand::SetCastDiscovery { mode: Some(ref mode), .. }
             } if mode == "cast"
         ));
 
-        // Calling show("tvbox", Some(("task-2", "episode.mp4"))) while discovering is true
-        // must update mode and task immediately and queue a follow-up tvbox scan!
+        // A new task can switch receiver type without waiting for the old scan.
         cast.show("tvbox", Some(("task-2", "episode.mp4")));
         assert_eq!(cast.state.borrow().mode, "tvbox");
         assert_eq!(cast.state.borrow().task.as_ref().unwrap().0, "task-2");
@@ -1269,31 +1332,64 @@ mod tests {
         assert_eq!(win.get_mode().as_str(), "tvbox");
         assert_eq!(win.get_source_label().as_str(), "episode.mp4");
 
-        // Completing stale discover #1 triggers fresh discover #2 for "tvbox".
-        cast.response(&CorePipeResponse::Events {
-            request_id: 1,
-            events: vec![EventEnvelope {
-                sequence: 1,
-                event: CoreEvent::CastDevices {
-                    devices: vec![CastDeviceInfo {
-                        id: "dlna-1".into(),
-                        label: "Living Room TV".into(),
-                        service_type: "DLNA".into(),
-                        location: String::new(),
-                        control_url: String::new(),
-                    }],
-                },
-            }],
-        });
+        // A stale result or completion must not change the new receiver list.
+        let receiver = CastDeviceInfo {
+            id: "tvbox:one".into(),
+            label: "Box".into(),
+            service_type: "tvbox".into(),
+            location: String::new(),
+            control_url: "http://192.168.0.2:9978".into(),
+        };
+        let notify = |scan_id, device| {
+            cast.event(&EventEnvelope {
+                sequence: 2,
+                event: CoreEvent::CastDiscovery { scan_id, device },
+            })
+        };
+        notify(1, Some(receiver.clone()));
+        notify(1, None);
+        assert!(cast.devices.borrow().is_empty());
         assert!(cast.state.borrow().discovering);
+        notify(2, Some(receiver.clone()));
+        assert_eq!(win.get_selected_device(), 0);
+        assert!(win.get_discovering());
+        notify(2, Some(receiver.clone()));
+        assert_eq!(cast.devices.borrow().len(), 1);
+        win.invoke_action("select".into());
+        *cast.preferred.borrow_mut() = "tvbox:two".into();
+        notify(
+            2,
+            Some(CastDeviceInfo {
+                id: "tvbox:two".into(),
+                control_url: "http://192.168.0.3:9978".into(),
+                ..receiver
+            }),
+        );
+        assert_eq!(cast.devices.borrow().len(), 2);
+        assert_eq!(
+            win.get_selected_device(),
+            0,
+            "a late preferred device must not override a manual choice"
+        );
         let second_req = rx.try_recv().expect("follow-up tvbox discover sent");
         assert!(matches!(
             second_req,
             CorePipeRequest::Command {
                 request_id: 2,
-                command: CoreCommand::DiscoverCastDevices { ref mode }
+                command: CoreCommand::SetCastDiscovery { mode: Some(ref mode), .. }
             } if mode == "tvbox"
         ));
-        let _ = win.hide();
+        win.invoke_action("close".into());
+        assert!(matches!(
+            rx.try_recv().unwrap(),
+            CorePipeRequest::Command {
+                command: CoreCommand::SetCastDiscovery {
+                    scan_id: 2,
+                    mode: None
+                },
+                ..
+            }
+        ));
+        assert!(!win.get_discovering());
     }
 }

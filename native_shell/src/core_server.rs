@@ -680,6 +680,7 @@ fn dispatch(
                 "download_update",
                 "install_update",
                 "probe_url",
+                "set_cast_discovery",
                 "discover_cast_devices",
                 "cast_to_device",
                 "cast_control_generation",

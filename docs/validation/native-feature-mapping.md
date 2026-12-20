@@ -18,9 +18,9 @@
 | workbench.automatic_responsive_layout | 工作台、主题设置 | 窗口尺寸、task_sort |
 | media.hls_transfer_parity | 新建 HLS、任务动作 | CreateTask、TaskAction、RefreshTaskRequest |
 | media.local_player_controls | `media_controller.rs`、`media.slint` | PlayTask、PlayerControl、PlayerEmbed、PlayerThumbnail |
-| media.cast_dlna_chromecast | `cast_tools.rs`、`cast_tools.slint` | DiscoverCastDevices、CastToDevice、ShareMedia、CastControl |
+| media.cast_dlna_chromecast | `cast_tools.rs`、`cast_tools.slint` | SetCastDiscovery、DiscoverCastDevices、CastToDevice、ShareMedia、CastControl |
 | media.lan_share | 投屏窗口的局域网发布与会话页 | ShareMedia、CastToDevice、CastControl |
-| media.tvbox_push | 右键 TVBox、工具菜单 | DiscoverCastDevices、ShareMedia |
+| media.tvbox_push | 右键 TVBox、工具菜单 | SetCastDiscovery、DiscoverCastDevices、ShareMedia |
 | media.cast_and_player_concurrency | 播放器控制与独立投屏会话 | PlayerControl、ControlCast |
 | torrent.multi_file_selection | `ResourceToolsWindow` 种子模式 | ProbeTorrent、SelectTorrentFiles、SetTaskTorrentFiles |
 | settings.current | `SettingsEditor`、`ServiceSettingsWindow` | LoadSettings、StoreSettings、SetDefaultCookie、SetSiteRuleCredential、Subtitle |

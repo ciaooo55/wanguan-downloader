@@ -235,7 +235,17 @@ pub(super) fn read_lan_http_response(
     Ok((status, header_text.to_string(), body))
 }
 
-pub(super) fn http_get_lan(url: &str, max_bytes: usize) -> Result<(Vec<u8>, String), String> {
+pub(super) fn http_get_lan(
+    url: &str,
+    max_bytes: usize,
+    deadline: Instant,
+) -> Result<(Vec<u8>, String), String> {
+    let remaining = || {
+        deadline
+            .checked_duration_since(Instant::now())
+            .filter(|d| !d.is_zero())
+            .ok_or("读取投屏设备描述超时")
+    };
     let mut current = url.to_string();
     for hop in 0..=2 {
         let (host, port, path) = split_http_url(&current)?;
@@ -245,9 +255,9 @@ pub(super) fn http_get_lan(url: &str, max_bytes: usize) -> Result<(Vec<u8>, Stri
         let addr: SocketAddr = format!("{host}:{port}")
             .parse()
             .map_err(|error| format!("cast address: {error}"))?;
-        let mut stream = TcpStream::connect_timeout(&addr, Duration::from_secs(4))
-            .map_err(|error| error.to_string())?;
-        stream.set_write_timeout(Some(Duration::from_secs(4))).ok();
+        let mut stream =
+            TcpStream::connect_timeout(&addr, remaining()?).map_err(|error| error.to_string())?;
+        stream.set_write_timeout(Some(remaining()?)).ok();
         let request = format!(
             "GET {path} HTTP/1.1\r\nHost: {host}:{port}\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n"
         );
@@ -255,7 +265,7 @@ pub(super) fn http_get_lan(url: &str, max_bytes: usize) -> Result<(Vec<u8>, Stri
             .write_all(request.as_bytes())
             .map_err(|error| error.to_string())?;
         let (status, header_text, body) =
-            read_lan_http_response(&mut stream, Duration::from_secs(6), max_bytes)?;
+            read_lan_http_response(&mut stream, remaining()?, max_bytes)?;
         if matches!(status, 301 | 302 | 303 | 307 | 308) {
             if hop >= 2 {
                 return Err("投屏设备描述重定向次数过多".into());

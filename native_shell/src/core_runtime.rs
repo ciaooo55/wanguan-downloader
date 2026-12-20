@@ -231,6 +231,7 @@ impl CoreRuntime {
             | CoreCommand::CopyTaskFiles { .. }
             | CoreCommand::RefreshTaskRequest { .. }
             | CoreCommand::ArmTaskRefresh { .. }
+            | CoreCommand::SetCastDiscovery { .. }
             | CoreCommand::DiscoverCastDevices { .. }
             | CoreCommand::CastToDevice { .. }
             | CoreCommand::ShareMedia { .. }

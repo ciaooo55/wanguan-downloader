@@ -129,10 +129,10 @@ pub fn parse_device_description(xml: &str, location: &str) -> Option<CastDeviceI
     None
 }
 
-pub(super) fn ssdp_search_on(interface: Ipv4Addr, timeout: Duration) -> Vec<String> {
+fn ssdp_search_on(interface: Ipv4Addr, scan: &Discovery, tx: mpsc::Sender<String>) {
     let socket = match UdpSocket::bind((interface, 0)) {
         Ok(socket) => socket,
-        Err(_) => return Vec::new(),
+        Err(_) => return,
     };
     let _ = socket.set_nonblocking(true);
     let _ = set_multicast_interface(&socket, interface);
@@ -142,6 +142,9 @@ pub(super) fn ssdp_search_on(interface: Ipv4Addr, timeout: Duration) -> Vec<Stri
         "ssdp:all",
     ];
     for _ in 0..2 {
+        if !scan.active() {
+            return;
+        }
         for target in targets {
             let body = format!(
                 "M-SEARCH * HTTP/1.1\r\nHOST: 239.255.255.250:1900\r\nMAN: \"ssdp:discover\"\r\nMX: 1\r\nST: {target}\r\nUSER-AGENT: Wanguan/1 UPnP/1.1\r\n\r\n"
@@ -151,9 +154,8 @@ pub(super) fn ssdp_search_on(interface: Ipv4Addr, timeout: Duration) -> Vec<Stri
         thread::sleep(Duration::from_millis(25));
     }
     let mut locations = Vec::new();
-    let deadline = Instant::now() + timeout;
     let mut buf = [0u8; 2048];
-    while Instant::now() < deadline {
+    while scan.active() {
         match socket.recv_from(&mut buf) {
             Ok((count, sender)) => {
                 if let Some(location) = parse_ssdp_location(&String::from_utf8_lossy(&buf[..count]))
@@ -162,6 +164,9 @@ pub(super) fn ssdp_search_on(interface: Ipv4Addr, timeout: Duration) -> Vec<Stri
                         host.parse::<IpAddr>().ok() == Some(sender.ip()) && is_lan_host(&host)
                     }) && !locations.contains(&location)
                     {
+                        if tx.send(location.clone()).is_err() {
+                            break;
+                        }
                         locations.push(location);
                         if locations.len() >= 64 {
                             break;
@@ -175,30 +180,49 @@ pub(super) fn ssdp_search_on(interface: Ipv4Addr, timeout: Duration) -> Vec<Stri
             Err(_) => break,
         }
     }
-    locations
 }
 
-pub(super) fn ssdp_search(timeout: Duration) -> Result<Vec<String>, String> {
-    let workers = discovery_interface_addresses()
-        .into_iter()
-        .map(|interface| thread::spawn(move || ssdp_search_on(interface, timeout)))
-        .collect::<Vec<_>>();
-    let mut locations = Vec::new();
-    for worker in workers {
-        for location in worker.join().unwrap_or_default() {
-            if !locations.contains(&location) {
-                locations.push(location);
-            }
+// Resolve descriptions as SSDP packets arrive. All interfaces share a bounded
+// set of readers; a sleeping TV cannot hold up other receivers.
+pub(super) fn discover_dlna(scan: &Discovery, devices: mpsc::Sender<CastDeviceInfo>) {
+    let (tx, rx) = mpsc::channel::<String>();
+    let pending = Mutex::new(rx.into_iter().filter({
+        let mut seen = HashSet::new();
+        move |location| seen.insert(location.clone())
+    }));
+    thread::scope(|scope| {
+        for interface in discovery_interface_addresses() {
+            let locations = tx.clone();
+            scope.spawn(move || ssdp_search_on(interface, scan, locations));
         }
-    }
-    Ok(locations)
+        drop(tx);
+        let pending = &pending;
+        for _ in 0..4 {
+            let devices = devices.clone();
+            scope.spawn(move || {
+                while scan.active() {
+                    let Some(url) = pending.lock().ok().and_then(|mut items| items.next()) else {
+                        break;
+                    };
+                    if !scan.active() {
+                        break;
+                    }
+                    if let Some(device) = describe_device(&url, scan.deadline) {
+                        if devices.send(device).is_err() {
+                            break;
+                        }
+                    }
+                }
+            });
+        }
+    });
 }
 
 pub(super) const MAX_CAST_DESCRIPTION_BYTES: usize = 1024 * 1024;
 pub(super) const MAX_CAST_SOAP_RESPONSE_BYTES: usize = 256 * 1024;
 
-pub(super) fn describe_device(location: &str) -> Option<CastDeviceInfo> {
-    let (body, final_url) = http_get_lan(location, MAX_CAST_DESCRIPTION_BYTES).ok()?;
+pub(super) fn describe_device(location: &str, deadline: Instant) -> Option<CastDeviceInfo> {
+    let (body, final_url) = http_get_lan(location, MAX_CAST_DESCRIPTION_BYTES, deadline).ok()?;
     parse_device_description(&String::from_utf8_lossy(&body), &final_url)
 }
 

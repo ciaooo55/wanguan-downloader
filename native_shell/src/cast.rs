@@ -29,8 +29,6 @@ use dlna::*;
 mod lan_http;
 use lan_http::*;
 mod mdns;
-pub use mdns::mdns_googlecast_query;
-pub use mdns::parse_mdns_chromecasts;
 use mdns::*;
 mod cast_wire;
 pub use cast_wire::decode_cast_payload;
@@ -40,11 +38,14 @@ use chromecast::*;
 
 use crate::playback::MediaServer;
 use crate::CastDeviceInfo;
-use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
+use std::collections::{BTreeMap, HashSet, VecDeque};
 use std::io::{Read, Write};
 use std::net::{IpAddr, Ipv4Addr, SocketAddr, TcpStream, UdpSocket};
 use std::path::Path;
-use std::sync::{Arc, Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    mpsc, Arc, Mutex, OnceLock,
+};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -61,9 +62,15 @@ pub struct CastPlaybackStatus {
     pub state: String,
 }
 
-fn device_cache() -> &'static Mutex<Vec<CastDeviceInfo>> {
-    static CACHE: OnceLock<Mutex<Vec<CastDeviceInfo>>> = OnceLock::new();
-    CACHE.get_or_init(|| Mutex::new(Vec::new()))
+#[derive(Default)]
+struct DeviceCache {
+    devices: Vec<CastDeviceInfo>,
+    active: Option<(u64, Arc<AtomicBool>)>,
+}
+
+fn device_cache() -> &'static Mutex<DeviceCache> {
+    static CACHE: OnceLock<Mutex<DeviceCache>> = OnceLock::new();
+    CACHE.get_or_init(Default::default)
 }
 
 pub fn lan_media_url(
@@ -103,17 +110,14 @@ pub fn ssdp_notify(location: &str) -> Result<(), String> {
         .ok_or_else(|| "投屏通告未能通过物理局域网发送".to_string())
 }
 
-pub fn cached_devices() -> Vec<CastDeviceInfo> {
+fn cached_device(id: &str) -> Option<CastDeviceInfo> {
     device_cache()
         .lock()
-        .map(|items| items.clone())
-        .unwrap_or_default()
-}
-
-pub fn remember_devices(devices: Vec<CastDeviceInfo>) {
-    if let Ok(mut cache) = device_cache().lock() {
-        *cache = devices;
-    }
+        .ok()?
+        .devices
+        .iter()
+        .find(|d| d.id == id || d.control_url == id)
+        .cloned()
 }
 
 /// 电视使用 SSDP 和 mDNS，TVBox 单独探测推送服务。
@@ -131,56 +135,97 @@ fn discovery_scan_plan(mode: &str) -> DiscoveryPlan {
     }
 }
 
+pub(crate) struct Discovery {
+    cancelled: Arc<AtomicBool>,
+    deadline: Instant,
+}
+
+impl Discovery {
+    pub(crate) fn start(id: u64, timeout: Duration) -> Self {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let mut cache = device_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, previous)) = cache.active.replace((id, cancelled.clone())) {
+            previous.store(true, Ordering::Release);
+        }
+        cache.devices.clear();
+        Self {
+            cancelled,
+            deadline: Instant::now() + timeout,
+        }
+    }
+
+    pub(crate) fn cancel(id: u64) {
+        let mut cache = device_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((_, token)) = cache.active.take_if(|(running, _)| *running == id) {
+            token.store(true, Ordering::Release);
+        }
+    }
+
+    fn active(&self) -> bool {
+        !self.cancelled.load(Ordering::Acquire) && Instant::now() < self.deadline
+    }
+
+    // Publish only after the corresponding receiver can be selected for playback.
+    pub(crate) fn remember(&self, device: &CastDeviceInfo) -> bool {
+        let mut cache = device_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if self.cancelled.load(Ordering::Acquire)
+            || cache
+                .devices
+                .iter()
+                .any(|d| d.id == device.id || d.control_url == device.control_url)
+        {
+            return false;
+        }
+        cache.devices.push(device.clone());
+        true
+    }
+
+    pub(crate) fn search(&self, mode: &str, mut found: impl FnMut(CastDeviceInfo)) {
+        if std::env::var_os("WANGUAN_CAST_NULL").is_some() || !self.active() {
+            return;
+        }
+        let plan = discovery_scan_plan(mode);
+        thread::scope(|scope| {
+            let (tx, rx) = mpsc::channel();
+            if plan.television {
+                let dlna = tx.clone();
+                scope.spawn(move || discover_dlna(self, dlna));
+                let cast = tx.clone();
+                scope.spawn(move || discover_chromecasts(self, cast));
+            }
+            if plan.tvbox_sweep {
+                let tvbox = tx.clone();
+                scope.spawn(move || discover_tvboxes(self, tvbox));
+            }
+            drop(tx);
+            for device in rx {
+                if self.cancelled.load(Ordering::Acquire) {
+                    break;
+                }
+                if self.remember(&device) {
+                    found(device);
+                }
+            }
+        });
+    }
+
+    pub(crate) fn collect(&self, mode: &str) -> Vec<CastDeviceInfo> {
+        let mut devices = Vec::new();
+        self.search(mode, |device| devices.push(device));
+        devices.sort_by(|a, b| a.label.cmp(&b.label).then(a.id.cmp(&b.id)));
+        devices
+    }
+}
+
 pub fn discover_devices_for_mode(
     timeout: Duration,
     mode: &str,
 ) -> Result<Vec<CastDeviceInfo>, String> {
-    if std::env::var_os("WANGUAN_CAST_NULL").is_some() {
-        remember_devices(Vec::new());
-        return Ok(Vec::new());
-    }
-    let plan = discovery_scan_plan(mode);
-    let ssdp_worker = plan.television.then(|| {
-        thread::spawn(move || {
-            let locations = ssdp_search(timeout).unwrap_or_default();
-            let deadline = Instant::now() + Duration::from_secs(6);
-            locations
-                .into_iter()
-                .take_while(|_| Instant::now() < deadline)
-                .filter_map(|location| describe_device(&location))
-                .collect::<Vec<_>>()
-        })
-    });
-    let chromecast_worker = plan
-        .television
-        .then(|| thread::spawn(move || discover_chromecasts(timeout)));
-    let tvbox_worker = plan
-        .tvbox_sweep
-        .then(|| thread::spawn(move || discover_tvboxes(timeout)));
-    let mut devices = ssdp_worker
-        .and_then(|worker| worker.join().ok())
-        .unwrap_or_default();
-    devices.extend(
-        chromecast_worker
-            .and_then(|worker| worker.join().ok())
-            .unwrap_or_default(),
-    );
-    devices.extend(
-        tvbox_worker
-            .and_then(|worker| worker.join().ok())
-            .unwrap_or_default(),
-    );
-    devices.sort_by(|left, right| left.label.cmp(&right.label).then(left.id.cmp(&right.id)));
-    devices.dedup_by(|left, right| left.id == right.id || left.control_url == right.control_url);
-    remember_devices(devices.clone());
-    Ok(devices)
+    Ok(Discovery::start(0, timeout).collect(mode))
 }
 
 pub fn play_on_device(device_id: &str, media_url: &str, title: &str) -> Result<String, String> {
-    let device = cached_devices()
-        .into_iter()
-        .find(|item| item.id == device_id || item.control_url == device_id)
-        .ok_or_else(|| "请先扫描并选择投屏设备".to_string())?;
+    let device = cached_device(device_id).ok_or_else(|| "请先扫描并选择投屏设备".to_string())?;
     if device.service_type == "tvbox" || device.id.starts_with("tvbox:") {
         push_tvbox(&device.control_url, media_url, title)?;
         remember_last_device(device.clone());

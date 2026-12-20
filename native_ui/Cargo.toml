@@ -1,6 +1,6 @@
 [package]
 name = "wanguan-native-ui"
-version = "1.1.0"
+version = "1.1.1"
 edition = "2021"
 description = "Native Windows presenter for Wanguan Downloader"
 publish = false

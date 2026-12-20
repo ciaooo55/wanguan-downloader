@@ -555,70 +555,108 @@ pub(super) fn push_task_tvbox(
     })
 }
 
-pub(super) fn prepend_configured_tvbox(
-    devices: &mut Vec<crate::CastDeviceInfo>,
-    configured_endpoint: &str,
-) {
-    let endpoint = configured_endpoint.trim().trim_end_matches('/');
+const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(2500);
+
+pub(super) fn configured_tvbox(endpoint: &str) -> Option<crate::CastDeviceInfo> {
+    let endpoint = endpoint.trim().trim_end_matches('/');
+    let endpoint = endpoint.strip_suffix("/action").unwrap_or(endpoint);
     if endpoint.is_empty() {
-        return;
+        return None;
     }
-    let endpoint = endpoint
-        .strip_suffix("/action")
-        .unwrap_or(endpoint)
-        .to_string();
+    Some(crate::CastDeviceInfo {
+        id: "tvbox:configured".into(),
+        label: format!("TVBox · {endpoint}"),
+        location: endpoint.into(),
+        control_url: endpoint.into(),
+        service_type: "tvbox".into(),
+    })
+}
+
+fn saved_receiver(
+    coordinator: &CoreCoordinator,
+    mode: &str,
+) -> Result<Option<crate::CastDeviceInfo>, String> {
+    if mode == "cast" {
+        return Ok(None);
+    }
+    let endpoint = coordinator
+        .lock()?
+        .store()
+        .setting_string("tvbox_endpoint", "")?;
+    Ok(configured_tvbox(&endpoint))
+}
+
+pub(super) fn prefer_configured_tvbox(
+    devices: &mut Vec<crate::CastDeviceInfo>,
+    manual: crate::CastDeviceInfo,
+) {
     if let Some(index) = devices.iter().position(|device| {
-        device.service_type == "tvbox" && device.control_url.trim_end_matches('/') == endpoint
+        device.service_type == "tvbox"
+            && device.control_url.trim_end_matches('/') == manual.control_url
     }) {
         devices[..=index].rotate_right(1);
-        return;
+    } else {
+        devices.insert(0, manual);
     }
-    devices.insert(
-        0,
-        crate::CastDeviceInfo {
-            id: "tvbox:configured".into(),
-            label: format!("TVBox · {endpoint}"),
-            location: endpoint.clone(),
-            control_url: endpoint,
-            service_type: "tvbox".into(),
-        },
-    );
+}
+
+pub(super) fn set_cast_discovery(
+    coordinator: &CoreCoordinator,
+    scan_id: u64,
+    mode: Option<String>,
+) -> Result<Vec<EventEnvelope>, String> {
+    let Some(mode) = mode else {
+        crate::cast::Discovery::cancel(scan_id);
+        return Ok(Vec::new());
+    };
+    if !matches!(mode.as_str(), "cast" | "tvbox") {
+        return Err("Invalid receiver type".into());
+    }
+    let manual = saved_receiver(coordinator, &mode)?;
+    let scan = crate::cast::Discovery::start(scan_id, DISCOVERY_TIMEOUT);
+    let coordinator = coordinator.clone();
+    thread::Builder::new()
+        .name("cast-discovery".into())
+        .spawn(move || {
+            let emit = |device| {
+                let _ = coordinator
+                    .lock()
+                    .and_then(|mut core| core.emit(CoreEvent::CastDiscovery { scan_id, device }));
+            };
+            scan.search(&mode, |device| emit(Some(device)));
+            if let Some(device) = manual.filter(|d| scan.remember(d)) {
+                emit(Some(device));
+            }
+            emit(None);
+        })
+        .map_err(|e| e.to_string())?;
+    Ok(Vec::new())
 }
 
 pub(super) fn discover_cast(
     coordinator: &CoreCoordinator,
     mode: &str,
 ) -> Result<Vec<EventEnvelope>, String> {
-    let timeout = Duration::from_millis(2500);
-    #[cfg(test)]
-    let timeout = if std::env::var_os("WANGUAN_CAST_NULL").is_some() {
-        Duration::from_millis(1)
-    } else {
-        timeout
-    };
-    let mode = mode.trim();
-    let normalized_mode = if mode.eq_ignore_ascii_case("tvbox") {
-        "tvbox"
-    } else if mode.eq_ignore_ascii_case("cast") {
-        "cast"
-    } else {
-        ""
-    };
-    let mut devices = crate::cast::discover_devices_for_mode(timeout, normalized_mode)?;
-    if normalized_mode != "cast" {
-        if let Ok(endpoint) = coordinator
-            .lock()
-            .and_then(|core| core.store().setting_string("tvbox_endpoint", ""))
-        {
-            if !endpoint.trim().is_empty() {
-                prepend_configured_tvbox(&mut devices, &endpoint);
-                crate::cast::remember_devices(devices.clone());
-            }
-        }
+    let mode = mode.trim().to_ascii_lowercase();
+    let normalized_mode = mode.as_str();
+    let manual = saved_receiver(coordinator, normalized_mode)?;
+    let scan = crate::cast::Discovery::start(0, DISCOVERY_TIMEOUT);
+    let mut devices = scan.collect(normalized_mode);
+    let detected = devices
+        .iter()
+        .filter(|d| !d.id.starts_with("tvbox:unverified:"))
+        .count();
+    let has_manual = manual.is_some();
+    if let Some(device) = manual {
+        scan.remember(&device);
+        prefer_configured_tvbox(&mut devices, device);
     }
     let english = coordinator.lock()?.uses_english();
     let message = if english {
-        match (devices.len(), normalized_mode) {
+        match (detected, normalized_mode) {
+            (0, "tvbox") if has_manual => {
+                "Saved TVBox address available. Online status unverified.".into()
+            }
             (0, "tvbox") => {
                 "No TVBox found. You can set a fallback address in Media settings.".into()
             }
@@ -626,8 +664,10 @@ pub(super) fn discover_cast(
             (n, "tvbox") => format!("TVBox receivers found: {n}"),
             (n, _) => format!("Cast devices found: {n}"),
         }
-    } else if devices.is_empty() {
-        if normalized_mode == "tvbox" {
+    } else if detected == 0 {
+        if normalized_mode == "tvbox" && has_manual {
+            "可使用已保存的 TVBox 地址，尚未确认设备在线".to_string()
+        } else if normalized_mode == "tvbox" {
             "没有发现 TVBox 接收端，可填写手工地址".to_string()
         } else {
             "没有发现 DLNA / Chromecast，仍可发布局域网播放地址".to_string()
@@ -635,7 +675,7 @@ pub(super) fn discover_cast(
     } else {
         format!(
             "发现 {} 个{}",
-            devices.len(),
+            detected,
             if normalized_mode == "tvbox" {
                 "TVBox 接收端"
             } else {

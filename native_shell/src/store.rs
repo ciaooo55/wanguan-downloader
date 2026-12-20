@@ -470,6 +470,7 @@ impl CoreStore {
                     | CoreEvent::Shutdown
                     | CoreEvent::Error { .. }
                     | CoreEvent::ProbeResult { .. }
+                    | CoreEvent::CastDiscovery { .. }
                     | CoreEvent::CastDevices { .. }
                     | CoreEvent::UpdateAvailable { .. }
                     | CoreEvent::UpdateCurrent { .. }

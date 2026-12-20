@@ -93,7 +93,7 @@ export component CastWindow inherits Window {
                         spacing: 8px;
                         Text { text: @tr("ui" => "接收设备"); color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
                         HotComboBox {
-                            height: Tokens.control-height; min-width: 170px; model: [@tr("ui" => "电视投屏"), @tr("ui" => "TVBox 推送")]; enabled: !root.busy && !root.discovering && !root.browser-request;
+                            height: Tokens.control-height; min-width: 170px; model: [@tr("ui" => "电视投屏"), @tr("ui" => "TVBox 推送")]; enabled: !root.busy && !root.browser-request;
                             property <string> bound: root.mode;
                             current-index: root.mode == "tvbox" ? 1 : 0;
                             changed bound => { self.current-index = root.mode == "tvbox" ? 1 : 0; }
@@ -107,14 +107,14 @@ export component CastWindow inherits Window {
                         for device[index] in root.devices: ChoiceButton {
                             label: device; icon: root.mode == "tvbox" ? "tvbox" : "cast"; align-start: true;
                             height: 40px; selected: index == root.selected-device; enabled: !root.busy;
-                            clicked => { root.selected-device = index; }
+                            clicked => { root.selected-device = index; root.action("select"); }
                         }
                     }
                     if root.devices.length == 0: Text { text: root.discovering ? @tr("ui" => "正在搜索局域网接收端…") : root.mode == "tvbox" ? @tr("ui" => "未找到 TVBox。请确认电脑与盒子在同一局域网，并开启推送接收。也可在「设置 → 媒体」填写备用地址。") : @tr("ui" => "未找到电视。请确认电视和电脑在同一局域网，并开启 DLNA 或 Chromecast。"); color: Tokens.muted; wrap: word-wrap; }
                     HorizontalLayout {
                         spacing: 8px; alignment: start;
-                        AppButton { label: root.mode == "tvbox" ? @tr("ui" => "推送链接") : @tr("ui" => "开始投屏"); busy-label: @tr("ui" => "正在提交"); busy: root.busy && !root.discovering; icon: root.mode == "tvbox" ? "tvbox" : "cast"; primary: true; enabled: !root.busy && !root.discovering && root.selected-device >= 0; clicked => { root.action("connect"); } }
-                        AppButton { label: @tr("ui" => "发布局域网播放地址"); icon: "network"; enabled: !root.busy && !root.discovering; clicked => { root.action("publish"); } }
+                        AppButton { label: root.mode == "tvbox" ? @tr("ui" => "推送链接") : @tr("ui" => "开始投屏"); busy-label: @tr("ui" => "正在提交"); busy: root.busy && !root.discovering; icon: root.mode == "tvbox" ? "tvbox" : "cast"; primary: true; enabled: !root.busy && root.selected-device >= 0; clicked => { root.action("connect"); } }
+                        AppButton { label: @tr("ui" => "发布局域网播放地址"); icon: "network"; enabled: !root.busy; clicked => { root.action("publish"); } }
                     }
                     if root.browser-request: HorizontalLayout { alignment: start; AppButton { label: @tr("ui" => "取消这次浏览器推送"); enabled: !root.busy; clicked => { root.action("cancel_push"); } } }
                     Text { text: root.mode == "tvbox" ? @tr("ui" => "将临时播放链接推送给 TVBox。播放期间请保持本程序运行，播放控制请使用盒子遥控器。") : @tr("ui" => "电脑通过局域网向电视提供媒体。播放期间请保持本程序运行，播放控制取决于电视支持的功能。"); color: Tokens.faint; font-size: Tokens.text-caption; wrap: word-wrap; }

@@ -161,9 +161,7 @@ pub(super) fn device_peer_ipv4(device: &CastDeviceInfo) -> Option<Ipv4Addr> {
 /// selected receiver. This avoids advertising a VPN/virtual-adapter address
 /// to a TV that was discovered on another interface.
 pub fn device_lan_ipv4(device_id: &str) -> Option<Ipv4Addr> {
-    let device = cached_devices()
-        .into_iter()
-        .find(|item| item.id == device_id || item.control_url == device_id)?;
+    let device = cached_device(device_id)?;
     routed_lan_ipv4(device_peer_ipv4(&device)?)
 }
 
@@ -390,7 +388,7 @@ pub(super) fn set_multicast_interface(
 /// 以前这里是 `addresses.is_empty() && !tun_mode_active()`：TUN 一开就把兜底也关掉。
 /// 而"TUN 开着、物理地址又枚举不到"（局域网在 100.64/10 这类非 RFC1918 段、只有
 /// vEthernet/Hyper-V 虚拟交换机带地址、`GetAdaptersAddresses` 探测失败……）恰恰是
-/// 最需要兜底的场景，结果是一条 M-SEARCH / mDNS 查询都发不出去，电视和盒子必然
+/// 最需要兜底的场景，结果是一条 M-SEARCH 都发不出去，电视和盒子必然
 /// 找不到，而界面只会告诉用户"没有发现设备"。所以这里不再看 TUN 状态。
 pub(super) fn effective_discovery_interfaces(networks: &[(Ipv4Addr, u8)]) -> Vec<Ipv4Addr> {
     let mut addresses = networks
