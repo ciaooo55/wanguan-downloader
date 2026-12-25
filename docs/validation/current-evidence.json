@@ -1,10 +1,13 @@
 {
-  "version": "1.1.1",
+  "version": "1.1.2",
   "status": "local_checks_completed",
   "checks": {
-    "native_ui": { "passed": 5, "scope": "Cast window and Slint action routing." },
-    "native_shell": { "passed": 49, "scope": "Cast protocols, discovery, saved receivers and event delivery." },
-    "scope": "Targeted development checks before the version bump, including native shell Clippy with test targets. No physical receiver was tested."
+    "native_shell": { "passed": 1137, "scope": "Full native_shell lib and integration tests (--test-threads=1), Clippy with all targets." },
+    "protocol_and_clients": { "passed": 160, "scope": "wanguan-protocol, wanguan-client and wanguan-native-clients tests, bins build, dependency boundaries and Clippy." },
+    "native_ui": { "passed": 235, "scope": "Full native_ui tests, wanguan-presenter build, Windows VersionInfo and Clippy." },
+    "extension": { "passed": 860, "scope": "65 Vitest files, typecheck, Chrome/Firefox production builds, Mozilla web-ext lint (0 errors/warnings) and verify-extension-security.mjs (0 unaddressed advisories)." },
+    "contracts": { "passed": 52, "scope": "PowerShell 5.1/7 script syntax & release contracts, version upgrade contract, py_compile and 6 Python validation unittest suites." },
+    "scope": "Full local pre-release verification before freezing 1.1.2. Physical receivers and cloud subtitle translation quality were not tested."
   },
   "release_evidence": "See RELEASE-EVIDENCE.json on the matching GitHub Release for hosted checks against packaged binaries."
 }

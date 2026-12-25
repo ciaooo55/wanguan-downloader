@@ -124,15 +124,68 @@ pub(crate) fn set_media_network_scope(scope: Option<NetworkScope>) -> impl Drop 
     Restore(NETWORK_SCOPE.replace(scope), std::marker::PhantomData)
 }
 
+fn is_reserved_v4(v4: std::net::Ipv4Addr) -> bool {
+    v4.octets()[0] >= 240
+}
+
+// Deliberately keep RFC 2544 (`198.18.0.0/15`) and CGNAT (`100.64.0.0/10`) out of
+// `private_address`: Windows TUN proxies (Clash / Mihomo / sing-box) resolve public
+// hostnames to Fake-IPs in `198.18.0.0/15` (and some TUN setups use `100.64.0.0/10`).
+// Treating them as private would misclassify public domains as `LocalDns` and break
+// downloads or disable public-entry SSRF checks under Fake-IP TUN mode.
 pub(super) fn private_address(ip: IpAddr) -> bool {
     match ip {
         IpAddr::V4(v4) => {
-            v4.is_private() || v4.is_loopback() || v4.is_link_local() || v4.octets()[0] == 0
+            v4.is_private()
+                || v4.is_loopback()
+                || v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_broadcast()
+                || v4.is_multicast()
+                || v4.octets()[0] == 0
+                || is_reserved_v4(v4)
         }
-        IpAddr::V6(v6) => v6.to_ipv4().map_or_else(
-            || v6.is_unique_local() || v6.is_unicast_link_local(),
-            |v4| private_address(IpAddr::V4(v4)),
-        ),
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return private_address(IpAddr::V4(v4));
+            }
+            let segments = v6.segments();
+            // RFC 6052 well-known NAT64 (64:ff9b::/96) and RFC 8215 local-use NAT64 (64:ff9b:1::/48).
+            if segments[0] == 0x0064 && segments[1] == 0xff9b {
+                if segments[2] == 0x0001 {
+                    return true;
+                }
+                if segments[2..6] == [0, 0, 0, 0] {
+                    let embedded = std::net::Ipv4Addr::new(
+                        (segments[6] >> 8) as u8,
+                        segments[6] as u8,
+                        (segments[7] >> 8) as u8,
+                        segments[7] as u8,
+                    );
+                    return private_address(IpAddr::V4(embedded));
+                }
+            }
+            // Deprecated IPv4-compatible IPv6 addresses (::a.b.c.d).
+            if segments[0..6] == [0, 0, 0, 0, 0, 0]
+                && segments[6..8] != [0, 0]
+                && segments[6..8] != [0, 1]
+            {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segments[6] >> 8) as u8,
+                    segments[6] as u8,
+                    (segments[7] >> 8) as u8,
+                    segments[7] as u8,
+                );
+                return private_address(IpAddr::V4(embedded));
+            }
+            let is_site_local = (segments[0] & 0xffc0) == 0xfec0;
+            v6.is_loopback()
+                || v6.is_unspecified()
+                || v6.is_multicast()
+                || v6.is_unique_local()
+                || v6.is_unicast_link_local()
+                || is_site_local
+        }
     }
 }
 

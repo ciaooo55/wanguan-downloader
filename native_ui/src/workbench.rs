@@ -134,6 +134,7 @@ pub struct Workbench {
     default_concurrency: Cell<u32>,
     notice_expires_at: Cell<Option<std::time::Instant>>,
     status_timer: slint::Timer,
+    theme_listener: RefCell<Option<native_window::ThemeListenerGuard>>,
 }
 
 impl Workbench {
@@ -351,6 +352,7 @@ impl Workbench {
             default_concurrency: Cell::new(12),
             notice_expires_at: Cell::new(None),
             dropped_paths: RefCell::new(Vec::new()),
+            theme_listener: RefCell::new(None),
         });
         let request_owner = Rc::downgrade(&controller);
         let id_owner = Rc::downgrade(&controller);
@@ -444,14 +446,15 @@ impl Workbench {
         controller.render();
         controller.render_columns();
         // Follow the system light/dark switch when it is broadcast, instead of polling.
-        native_window::on_system_theme_changed({
-            let weak = Rc::downgrade(&controller);
-            move || {
-                if let Some(this) = weak.upgrade() {
-                    this.refresh_theme();
+        *controller.theme_listener.borrow_mut() =
+            Some(native_window::on_system_theme_changed_scoped({
+                let weak = Rc::downgrade(&controller);
+                move || {
+                    if let Some(this) = weak.upgrade() {
+                        this.refresh_theme();
+                    }
                 }
-            }
-        });
+            }));
         let weak = Rc::downgrade(&controller);
         let tick = Cell::new(0u32);
         // 4 Hz for drops, notices and release; the status bar, details window and a

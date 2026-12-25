@@ -667,3 +667,22 @@ fn downloading_mount_allows_audio_preview_and_multi_period_init_and_unblocks_on_
 fn fs_create(path: &Path) {
     std::fs::create_dir_all(path).unwrap();
 }
+
+#[test]
+fn mount_cap_eviction_preserves_retained_download_cache_mounts_first() {
+    let server = MediaServer::default();
+    let retained_root = PathBuf::from(r"C:\retained-cache");
+    server.mount_downloading("retained", retained_root.clone());
+    assert!(server.complete_download(&retained_root, Path::new(r"C:\done.mp4")));
+    for i in 0..64 {
+        server.mount(
+            &format!("plain-{i}"),
+            PathBuf::from(format!(r"C:\file-{i}.mp4")),
+        );
+    }
+    assert_eq!(
+        server.release_download_cache("retained"),
+        Some(retained_root),
+        "evicting at the 64-mount cap must evict ordinary mounts before retained caches"
+    );
+}

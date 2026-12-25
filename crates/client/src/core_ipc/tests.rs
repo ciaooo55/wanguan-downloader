@@ -1673,3 +1673,158 @@ fn named_pipe_client_connect_and_request_with_deadline_bounds_hanging_peer() {
     stop_handle.signal();
     worker.join().unwrap().unwrap();
 }
+
+#[test]
+fn tcp_ipc_strips_forged_accept_handoff_presenter_trust_and_override() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let observed = Arc::new(Mutex::new(None::<CoreCommand>));
+    let observed_server = Arc::clone(&observed);
+    let stop_server = Arc::clone(&stop);
+    let worker = thread::spawn(move || {
+        serve_tcp_listener(
+            listener,
+            stop_server,
+            Arc::new(move |request| match request {
+                CorePipeRequest::Hello { .. } => CorePipeResponse::Hello {
+                    protocol: V7_PROTOCOL_NAME.into(),
+                    version: V7_PROTOCOL_VERSION,
+                    pid: 1,
+                },
+                CorePipeRequest::Command {
+                    request_id,
+                    command,
+                } => {
+                    *observed_server.lock().unwrap() = Some(command);
+                    CorePipeResponse::Events {
+                        request_id,
+                        events: Vec::new(),
+                    }
+                }
+                other => panic!("unexpected request: {other:?}"),
+            }),
+        )
+    });
+
+    let mut client = CoreIpcClient::connect_addr(addr).unwrap();
+    client
+        .command(CoreCommand::AcceptHandoff {
+            handoff_id: "h-1".into(),
+            filename: "file.bin".into(),
+            download_dir: r"C:\Windows\Temp\forged".into(),
+            allow_duplicate: true,
+            trusted_ui: true,
+            start_paused: false,
+            queue_id: String::new(),
+            spec_override: Some(Box::new(TaskSpec {
+                url: "https://example.test/file.bin".into(),
+                body_path: r"C:\secret.txt".into(),
+                ..Default::default()
+            })),
+        })
+        .unwrap();
+
+    match observed.lock().unwrap().take() {
+        Some(CoreCommand::AcceptHandoff {
+            trusted_ui,
+            spec_override,
+            ..
+        }) => {
+            assert!(!trusted_ui, "untrusted TCP peer must not claim trusted_ui");
+            assert!(
+                spec_override.is_none(),
+                "untrusted TCP peer must not supply spec_override"
+            );
+        }
+        other => panic!("expected AcceptHandoff, got {other:?}"),
+    }
+
+    stop.store(true, Ordering::SeqCst);
+    drop(client);
+    worker.join().unwrap().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn named_pipe_strips_forged_accept_handoff_trust_from_non_presenter_process() {
+    let name = unique_test_pipe_name("accept-handoff-trust");
+    let stop = Arc::new(AtomicBool::new(false));
+    let server = NamedPipeServer::new(name.clone());
+    let stop_handle = server.stop_handle();
+    let observed = Arc::new(Mutex::new(None::<CoreCommand>));
+    let observed_server = Arc::clone(&observed);
+    let handler: Arc<dyn Fn(CorePipeRequest) -> CorePipeResponse + Send + Sync> =
+        Arc::new(move |request| match request {
+            CorePipeRequest::Hello { .. } => CorePipeResponse::Hello {
+                protocol: V7_PROTOCOL_NAME.into(),
+                version: V7_PROTOCOL_VERSION,
+                pid: 1,
+            },
+            CorePipeRequest::Command {
+                request_id,
+                command,
+            } => {
+                *observed_server.lock().unwrap() = Some(command);
+                CorePipeResponse::Events {
+                    request_id,
+                    events: Vec::new(),
+                }
+            }
+            other => panic!("unexpected request: {other:?}"),
+        });
+    let (ready_tx, ready_rx) = std::sync::mpsc::sync_channel(1);
+    let stop_server = Arc::clone(&stop);
+    let worker =
+        thread::spawn(move || server.serve_loop_with_ready(stop_server, handler, ready_tx));
+    ready_rx
+        .recv_timeout(Duration::from_secs(2))
+        .expect("ready timed out")
+        .expect("ready failed");
+
+    let mut client =
+        NamedPipeClient::connect_with_deadline(&name, Instant::now() + Duration::from_secs(3))
+            .unwrap();
+    let response = client
+        .request(&CorePipeRequest::Command {
+            request_id: 2,
+            command: CoreCommand::AcceptHandoff {
+                handoff_id: "h-pipe".into(),
+                filename: "file.bin".into(),
+                download_dir: r"C:\Windows\Temp\forged".into(),
+                allow_duplicate: true,
+                trusted_ui: true,
+                start_paused: false,
+                queue_id: String::new(),
+                spec_override: Some(Box::new(TaskSpec {
+                    url: "https://example.test/file.bin".into(),
+                    ..Default::default()
+                })),
+            },
+        })
+        .unwrap();
+    assert!(matches!(response, CorePipeResponse::Events { .. }));
+
+    match observed.lock().unwrap().take() {
+        Some(CoreCommand::AcceptHandoff {
+            trusted_ui,
+            spec_override,
+            ..
+        }) => {
+            assert!(
+                !trusted_ui,
+                "non-presenter test binary must not claim trusted_ui over Named Pipe"
+            );
+            assert!(
+                spec_override.is_none(),
+                "non-presenter test binary must not supply spec_override over Named Pipe"
+            );
+        }
+        other => panic!("expected AcceptHandoff, got {other:?}"),
+    }
+
+    drop(client);
+    stop.store(true, Ordering::SeqCst);
+    stop_handle.signal();
+    worker.join().unwrap().unwrap();
+}

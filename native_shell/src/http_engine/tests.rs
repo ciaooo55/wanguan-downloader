@@ -7072,3 +7072,85 @@ fn system_proxy_lookup_failure_fails_closed_without_dns_leak_or_direct_fallback(
         "system proxy lookup failure must never downgrade to direct connection"
     );
 }
+
+#[test]
+fn private_address_blocks_reserved_multicast_nat64_and_preserves_fake_ip_and_global_ips() {
+    for non_global in [
+        "10.0.0.1",
+        "127.0.0.1",
+        "169.254.169.254",
+        "172.16.0.1",
+        "192.168.1.1",
+        "0.0.0.0",
+        "224.0.0.1",
+        "240.0.0.1",
+        "255.255.255.255",
+        "::1",
+        "::",
+        "fc00::1",
+        "fe80::1",
+        "fec0::1",
+        "ff02::1",
+        "::ffff:192.168.1.2",
+        "64:ff9b::10.0.0.1",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b:1::93.184.216.34",
+    ] {
+        let ip: IpAddr = non_global.parse().unwrap();
+        assert!(
+            private_address(ip),
+            "expected non-global address to be treated as private: {non_global}"
+        );
+    }
+
+    for global_or_tun in [
+        "1.1.1.1",
+        "8.8.8.8",
+        "93.184.216.34",
+        "198.18.10.107",
+        "100.64.0.1",
+        "2606:2800:220:1:248:1893:25c8:1946",
+        "64:ff9b::93.184.216.34",
+    ] {
+        let ip: IpAddr = global_or_tun.parse().unwrap();
+        assert!(
+            !private_address(ip),
+            "expected global/Fake-IP TUN address to stay public: {global_or_tun}"
+        );
+    }
+}
+
+#[test]
+fn post_body_rejects_oversized_and_non_regular_files() {
+    let dir = std::env::temp_dir().join(format!("wg-body-cap-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&dir);
+    fs::create_dir_all(&dir).unwrap();
+
+    // Directory path is rejected as non-regular file.
+    let dir_job = post_test_job("http://127.0.0.1:9/upload".into(), dir.clone());
+    let dir_err = post_body(&dir_job).unwrap_err();
+    assert!(
+        dir_err.to_string().contains("regular file"),
+        "expected regular file error, got: {dir_err}"
+    );
+
+    // Sparse oversized file (> MAX_POST_BODY_BYTES) is rejected without reading into RAM.
+    let huge_path = dir.join("huge.bin");
+    let huge = fs::File::create(&huge_path).unwrap();
+    huge.set_len(MAX_POST_BODY_BYTES + 1).unwrap();
+    drop(huge);
+    let huge_job = post_test_job("http://127.0.0.1:9/upload".into(), huge_path);
+    let huge_err = post_body(&huge_job).unwrap_err();
+    assert!(
+        huge_err.to_string().contains("size limit"),
+        "expected size limit error, got: {huge_err}"
+    );
+
+    // Regular small body still reads cleanly.
+    let ok_path = dir.join("ok.bin");
+    fs::write(&ok_path, b"hello=world").unwrap();
+    let ok_job = post_test_job("http://127.0.0.1:9/upload".into(), ok_path);
+    assert_eq!(post_body(&ok_job).unwrap(), b"hello=world");
+
+    let _ = fs::remove_dir_all(&dir);
+}

@@ -257,10 +257,20 @@ pub fn download_dash_selected(
     })
 }
 
+#[cfg(test)]
 fn load_mpd(
     url: &str,
     headers: &HashMap<String, String>,
     proxy: &str,
+) -> Result<(DashManifest, String), String> {
+    load_mpd_with_control(url, headers, proxy, None)
+}
+
+fn load_mpd_with_control(
+    url: &str,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    control: Option<&Path>,
 ) -> Result<(DashManifest, String), String> {
     let (status, body, final_url) =
         fetch_manifest_bytes(url, headers, proxy, false, super::MAX_MANIFEST_BYTES)
@@ -269,7 +279,9 @@ fn load_mpd(
         return Err(format!("DASH manifest HTTP {status}"));
     }
     let xml = String::from_utf8(body).map_err(|_| "DASH 清单不是 UTF-8")?;
-    let clock_offset = utc_timing_offset(&xml, &final_url, headers, proxy);
+    // Validate XML node limit, MPD root, and DRM before any UTCTiming HTTP probes.
+    let _validated = parse_mpd_document(&xml)?;
+    let clock_offset = utc_timing_offset_with_control(&xml, &final_url, headers, proxy, control);
     let mut manifest = parse_mpd_at(&xml, &final_url, local_clock()? + clock_offset)?;
     manifest.clock_offset = clock_offset;
     Ok((manifest, xml))
@@ -290,7 +302,7 @@ fn download_dash_scoped(
     concurrency: usize,
     live_max_minutes: u64,
 ) -> Result<PathBuf, String> {
-    let (manifest, xml) = load_mpd(url, headers, proxy)?;
+    let (manifest, xml) = load_mpd_with_control(url, headers, proxy, Some(control))?;
     let mut vod = DashCheckpoint::load(task_dir);
     fs::create_dir_all(task_dir).map_err(|error| error.to_string())?;
     if manifest.dynamic || live_dash_state_path(task_dir).is_file() {

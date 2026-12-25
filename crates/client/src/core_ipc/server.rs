@@ -758,18 +758,7 @@ pub(super) fn handle_pipe_stream(
                 if stop.load(Ordering::SeqCst) || stop_handle.is_signaled() {
                     break;
                 }
-                if let CorePipeRequest::Command {
-                    command:
-                        CoreCommand::CreateTask { spec } | CoreCommand::ImportCurl { options: spec, .. },
-                    ..
-                } = &mut request
-                {
-                    spec.presenter_selected_dir = std::path::Path::new(spec.download_dir.trim())
-                        .is_absolute()
-                        && spec.work_dir.is_empty()
-                        && spec.local_source_path.is_none()
-                        && stream.client_is_presenter();
-                }
+                apply_presenter_trust(&mut request, stream.client_is_presenter());
                 let result = dispatch_and_reply(&mut stream, request, handler, stop);
                 if stop.load(Ordering::SeqCst) {
                     stop_handle.signal();
@@ -889,6 +878,30 @@ pub(super) fn report_protocol_violation(stream: &mut impl Write, error: &str) {
     );
 }
 
+fn apply_presenter_trust(request: &mut CorePipeRequest, is_presenter: bool) {
+    let CorePipeRequest::Command { command, .. } = request else {
+        return;
+    };
+    match command {
+        CoreCommand::CreateTask { spec } | CoreCommand::ImportCurl { options: spec, .. } => {
+            spec.presenter_selected_dir = std::path::Path::new(spec.download_dir.trim())
+                .is_absolute()
+                && spec.work_dir.is_empty()
+                && spec.local_source_path.is_none()
+                && is_presenter;
+        }
+        CoreCommand::AcceptHandoff {
+            trusted_ui,
+            spec_override,
+            ..
+        } if !is_presenter => {
+            *trusted_ui = false;
+            *spec_override = None;
+        }
+        _ => {}
+    }
+}
+
 // Stop after the write attempt so a disconnected caller cannot strand a prepared Core.
 pub(super) fn dispatch_and_reply(
     writer: &mut impl Write,
@@ -923,10 +936,11 @@ pub(super) fn handle_stream(
             return Ok(());
         }
         match read_server_tcp_message::<CorePipeRequest>(&mut stream) {
-            Ok(Some(request)) => {
+            Ok(Some(mut request)) => {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
+                apply_presenter_trust(&mut request, false);
                 dispatch_and_reply(&mut stream, request, handler, stop)?;
             }
             Ok(None) => return Ok(()),
@@ -962,10 +976,11 @@ pub(super) fn handle_stream_with_timeouts(
             idle_timeout,
             frame_timeout,
         ) {
-            Ok(Some(request)) => {
+            Ok(Some(mut request)) => {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
+                apply_presenter_trust(&mut request, false);
                 dispatch_and_reply(&mut stream, request, handler, stop)?;
             }
             Ok(None) => return Ok(()),

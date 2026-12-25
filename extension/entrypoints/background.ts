@@ -3661,15 +3661,27 @@ export default defineBackground(() => {
       }
       return true
     }
-    const resolveTrustedActionResource = async (raw: any, pageSender: boolean): Promise<MediaResource> => {
+    const trustedExtensionSender = !sender.tab
+      && (!sender.url || String(sender.url).startsWith(browser.runtime.getURL('')))
+    const pageSender = !trustedExtensionSender
+    const resolveTrustedActionResource = async (raw: any, isPageSender: boolean): Promise<MediaResource> => {
+      const senderFrameId = isPageSender && Number.isInteger(Number(sender.frameId))
+        ? Number(sender.frameId)
+        : -1
       const base = {
-        ...(pageSender ? stripHeadersForRenderer(raw) : raw),
+        ...(isPageSender ? stripHeadersForRenderer(raw) : raw),
         title: playbackTitle(raw),
-        pageUrl: raw.pageUrl || sender.url || sender.tab?.url || '',
-        tabId: firstValidDownloadIdentity(raw.tabId, sender.tab?.id),
-        frameId: firstValidDownloadIdentity(raw.frameId, sender.frameId),
+        pageUrl: isPageSender
+          ? (sender.url || sender.tab?.url || '')
+          : (raw.pageUrl || sender.url || sender.tab?.url || ''),
+        tabId: isPageSender
+          ? firstValidDownloadIdentity(sender.tab?.id)
+          : firstValidDownloadIdentity(raw.tabId, sender.tab?.id),
+        frameId: isPageSender
+          ? firstValidDownloadIdentity(sender.frameId)
+          : firstValidDownloadIdentity(raw.frameId, sender.frameId),
       } as MediaResource
-      if (!pageSender || !base.url || base.tabId === undefined || base.tabId < 0
+      if (!isPageSender || !base.url || base.tabId === undefined || base.tabId < 0
         || !requestCaptureAllowed([base.url, base.pageUrl])) {
         return base
       }
@@ -3678,6 +3690,9 @@ export default defineBackground(() => {
         const stored = await resourceSessionStore.read(key)
         const targetOrigin = new URL(base.url).origin
         const match = stored.find(item => {
+          if (senderFrameId > 0 && !resourceBelongsToFrame(item, senderFrameId)) {
+            return false
+          }
           if (item.id === base.id || item.url === base.url || (base.manifestUrl && item.url === base.manifestUrl)) {
             try { return new URL(item.url).origin === targetOrigin } catch { return false }
           }
@@ -3686,13 +3701,15 @@ export default defineBackground(() => {
         if (match?.requestHeaders) {
           base.requestHeaders = stripCookieHeaders(match.requestHeaders)
         }
+        if (senderFrameId === 0 && match) {
+          base.frameId = firstValidDownloadIdentity(match.frameId, base.frameId)
+        }
       } catch {
         // Fallback to requestChains / basic headers.
       }
       return base
     }
     if (message?.type === 'download-now') {
-      const pageSender = /^https?:\/\//i.test(String(sender.url || ''))
       // 插件加载前已播放或命中缓存的媒体可能没有响应链；用户主动点击仍应直接交给 NativeHost 冷启动/唤醒 Core。
       void resolveTrustedActionResource(message.resource, pageSender)
         .then(resource => message.recheck ? recheckDownload(resource) : requestDownload(resource, undefined, {
@@ -3707,7 +3724,6 @@ export default defineBackground(() => {
     if (message?.type === 'download-batch') {
       const rawItems = Array.isArray(message.resources) ? message.resources.slice(0, 200) : []
       const forceResend = Boolean(message.forceResend)
-      const pageSender = /^https?:\/\//i.test(String(sender.url || ''))
       // 整批下载在 MV3 后台服务线程内串行派发；即使第 1 项弹出桌面确认窗口导致浏览器 Popup 自动收起，后续第 2..N 项仍完整送达。
       void (async () => {
         const results: Array<{
@@ -3856,7 +3872,9 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'list') {
-      const tabId = Number(message.tabId ?? sender.tab?.id ?? -1)
+      const tabId = pageSender
+        ? Number(sender.tab?.id ?? -1)
+        : Number(message.tabId ?? sender.tab?.id ?? -1)
       // Content scripts run in every frame, while the session cache is kept
       // page-scoped so the popup can aggregate all players.  A frame overlay
       // must receive only its own observations; otherwise two same-page MSE
@@ -3864,12 +3882,14 @@ export default defineBackground(() => {
       // and show a download button for the wrong video.  Extension pages such
       // as the popup do not have an http(s) sender URL, so they keep the
       // aggregate view. The top-frame tab panel explicitly requests it too.
-      const pageSender = /^https?:\/\//i.test(String(sender.url || ''))
       const senderFrameId = pageSender && Number.isInteger(Number(sender.frameId))
         ? Number(sender.frameId)
         : -1
       const aggregateTab = shouldAggregateTabMedia(message.scope, senderFrameId)
-      void topLevelPageUrl(tabId, String(message.pageUrl || ''))
+      const listPageUrl = pageSender
+        ? String(sender.url || sender.tab?.url || '')
+        : String(message.pageUrl || '')
+      void topLevelPageUrl(tabId, listPageUrl)
         .then(pageUrl => pageResourceKey(tabId, pageUrl))
         .then(key => resourceSessionStore.update(key, raw => compactResources(pruneExpiredResources(raw), 40, true)).then(async cleaned => {
           // Never write the frame-filtered view back to the page cache: doing
@@ -3889,6 +3909,7 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'ping') {
+      if (!trustedExtensionSender) return false
       void pingDesktop()
         .then(response => sendResponse(response))
         .catch(error => {
@@ -3903,6 +3924,7 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'set-takeover-settings') {
+      if (!trustedExtensionSender) return false
       const update = {
         ...(typeof message.enabled === 'boolean' ? { enabled: message.enabled } : {}),
         ...(Number.isFinite(Number(message.minimumBytes)) ? { minimumBytes: Number(message.minimumBytes) } : {}),
@@ -3917,7 +3939,6 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'push-to-tv' || message?.type === 'cast-to-device') {
-      const pageSender = /^https?:\/\//i.test(String(sender.url || ''))
       void resolveTrustedActionResource(message.resource, pageSender)
         .then(resource => pushMedia(message.type === 'push-to-tv' ? 'tvbox' : 'cast', resource))
         .then(response => sendResponse(response))
@@ -3938,6 +3959,7 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'workbench-status') {
+      if (!trustedExtensionSender) return false
       void native({ op: 'workbench_status', launch_id: message.launchId, since_sequence: message.sinceSequence, wait_ms: 0 }, 4_000)
         .then(response => sendResponse(response))
         .catch(error => sendResponse({ ok: false, code: nativeErrorCode(error), error: errorText(error) }))

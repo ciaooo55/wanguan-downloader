@@ -2,6 +2,24 @@
 
 use super::*;
 
+const TCP_CONNECT_TIMEOUT: Duration = Duration::from_secs(15);
+
+fn connect_with_timeout(job: &Job, addrs: &[SocketAddr]) -> Result<TcpStream, EngineError> {
+    let mut last_error = None;
+    for addr in addrs {
+        check_job_control(job)?;
+        match TcpStream::connect_timeout(addr, TCP_CONNECT_TIMEOUT) {
+            Ok(stream) => return Ok(stream),
+            Err(error) => last_error = Some(error),
+        }
+    }
+    Err(EngineError::Failed(
+        last_error
+            .map(|error| error.to_string())
+            .unwrap_or_else(|| "no resolved TCP addresses".into()),
+    ))
+}
+
 pub(super) fn http_get(
     job: &Job,
     parsed: &ParsedUrl,
@@ -9,11 +27,14 @@ pub(super) fn http_get(
     destinations: &[SocketAddr],
 ) -> Result<FetchResult, EngineError> {
     let mut stream = match proxy_route(&job.proxy)? {
-        ProxyRoute::Direct if !destinations.is_empty() => {
-            TcpStream::connect(destinations).map_err(|e| EngineError::Failed(e.to_string()))?
+        ProxyRoute::Direct if !destinations.is_empty() => connect_with_timeout(job, destinations)?,
+        ProxyRoute::Direct => {
+            let resolved: Vec<SocketAddr> = (parsed.host.as_str(), parsed.port)
+                .to_socket_addrs()
+                .map_err(|err| EngineError::Failed(err.to_string()))?
+                .collect();
+            connect_with_timeout(job, &resolved)?
         }
-        ProxyRoute::Direct => TcpStream::connect((parsed.host.as_str(), parsed.port))
-            .map_err(|err| EngineError::Failed(err.to_string()))?,
         ProxyRoute::System | ProxyRoute::Manual(_) => {
             return Err(EngineError::Failed("http proxy uses WinHTTP".into()));
         }

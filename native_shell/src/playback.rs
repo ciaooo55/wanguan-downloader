@@ -306,7 +306,20 @@ impl MediaServer {
                 }
             });
             if state.mounts.len() >= 64 {
-                state.mounts.remove(0).1.revoke();
+                let evict_index = state
+                    .mounts
+                    .iter()
+                    .position(|(_, item)| {
+                        !matches!(
+                            item,
+                            Mount::Downloading {
+                                retain_cache: true,
+                                ..
+                            }
+                        )
+                    })
+                    .unwrap_or(0);
+                state.mounts.remove(evict_index).1.revoke();
             }
             state.mounts.push((token.to_string(), mount));
         }

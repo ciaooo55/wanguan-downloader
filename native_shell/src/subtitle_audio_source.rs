@@ -57,10 +57,50 @@ fn validate_cookie_fields(
     Ok(())
 }
 
+fn is_always_forbidden_subtitle_ip(ip: std::net::IpAddr) -> bool {
+    match ip {
+        std::net::IpAddr::V4(v4) => {
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.octets()[0] == 0
+        }
+        std::net::IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_always_forbidden_subtitle_ip(std::net::IpAddr::V4(v4));
+            }
+            let segments = v6.segments();
+            if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6] == [0, 0, 0, 0] {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segments[6] >> 8) as u8,
+                    segments[6] as u8,
+                    (segments[7] >> 8) as u8,
+                    segments[7] as u8,
+                );
+                return is_always_forbidden_subtitle_ip(std::net::IpAddr::V4(embedded));
+            }
+            v6.is_unicast_link_local() || v6.is_unspecified() || v6.is_multicast()
+        }
+    }
+}
+
 pub(crate) fn validate(source: &Value) -> Result<(), String> {
     let url = source["url"].as_str().unwrap_or("");
-    if !crate::http_engine::http_fetch_url_allowed(url) || url.contains(['\r', '\n']) {
+    if !crate::http_engine::http_fetch_url_allowed(url)
+        || crate::http_engine::http_origin(url).is_none()
+        || url.contains(['\r', '\n'])
+    {
         return Err("音轨地址必须是 HTTP/HTTPS".into());
+    }
+    let (host, _) = crate::net_policy::url_host_port(url);
+    let host_trimmed = host.trim_matches(['[', ']']);
+    if host_trimmed.is_empty()
+        || host_trimmed
+            .parse::<std::net::IpAddr>()
+            .is_ok_and(is_always_forbidden_subtitle_ip)
+    {
+        return Err("音轨地址无效或属于受限网段".into());
     }
     if url
         .split("://")
@@ -134,6 +174,18 @@ pub(crate) fn validate(source: &Value) -> Result<(), String> {
         Some(_) => {
             return Err("此音轨需要专用鉴权请求头，请关闭提前翻译并使用播放器实时采集".into());
         }
+    }
+    Ok(())
+}
+
+pub(crate) fn validate_with_allowed_hosts(
+    source: &Value,
+    allowed_hosts: &str,
+) -> Result<(), String> {
+    validate(source)?;
+    let url = source["url"].as_str().unwrap_or("");
+    if !allowed_hosts.trim().is_empty() && !crate::net_policy::url_allowed(url, allowed_hosts) {
+        return Err("音轨地址不在允许的域名范围内".into());
     }
     Ok(())
 }
@@ -391,6 +443,28 @@ pub(crate) fn decode_with_proxy(
             Ok(())
         }
     })?;
+    if http_proxy.is_none() {
+        let (host, port) = crate::net_policy::url_host_port(url);
+        let host_trimmed = host.trim_matches(['[', ']']);
+        if host_trimmed.parse::<std::net::IpAddr>().is_err() && !host_trimmed.is_empty() {
+            let resolve_port =
+                port.unwrap_or(if url.to_ascii_lowercase().starts_with("https://") {
+                    443
+                } else {
+                    80
+                });
+            if let Ok(addrs) =
+                std::net::ToSocketAddrs::to_socket_addrs(&(host_trimmed, resolve_port))
+            {
+                if addrs
+                    .into_iter()
+                    .any(|addr| is_always_forbidden_subtitle_ip(addr.ip()))
+                {
+                    return Err("音轨地址解析到受限网段".into());
+                }
+            }
+        }
+    }
     let ffmpeg = crate::media::locate_ffmpeg().ok_or("找不到音轨解码组件，请修复桌面端安装")?;
     let mut command = build_ffmpeg_decode_command(
         &ffmpeg,
@@ -698,5 +772,43 @@ mod tests {
         assert!(direct_cmd
             .get_envs()
             .any(|(k, v)| k.to_string_lossy().eq_ignore_ascii_case("http_proxy") && v.is_none()));
+    }
+
+    #[test]
+    fn validate_enforces_allowed_hosts_and_blocks_metadata_and_non_unicast_ips() {
+        for blocked in [
+            "http://169.254.169.254/latest/meta-data/",
+            "http://0.0.0.0/audio.m4a",
+            "http://224.0.0.1/audio.m4a",
+            "http://255.255.255.255/audio.m4a",
+            "http://[fe80::1]/audio.m4a",
+            "http://[::]/audio.m4a",
+            "http://[ff02::1]/audio.m4a",
+            "http://[::ffff:169.254.169.254]/audio.m4a",
+            "http://[64:ff9b::169.254.169.254]/audio.m4a",
+        ] {
+            let source = json!({ "url": blocked });
+            assert!(
+                validate(&source).is_err(),
+                "expected forbidden subtitle URL to be rejected: {blocked}"
+            );
+        }
+        // Loopback and standard public URLs stay valid when allowed_hosts is empty.
+        validate_with_allowed_hosts(&json!({ "url": "http://127.0.0.1:43123/sample.m4a" }), "")
+            .unwrap();
+        validate_with_allowed_hosts(&json!({ "url": "https://cdn.example/audio.m4a" }), "")
+            .unwrap();
+        // When allowed_hosts is configured, external subtitle URLs must obey it.
+        validate_with_allowed_hosts(
+            &json!({ "url": "https://cdn.example/audio.m4a" }),
+            "*.example",
+        )
+        .unwrap();
+        let err = validate_with_allowed_hosts(
+            &json!({ "url": "https://evil.other/audio.m4a" }),
+            "*.example",
+        )
+        .unwrap_err();
+        assert!(err.contains("允许的域名范围"), "{err}");
     }
 }

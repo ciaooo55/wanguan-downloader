@@ -161,7 +161,14 @@ pub(super) fn download_dash_subtitle_track(
 /// instead of producing a file players reject.
 pub(super) fn merge_ttml_documents(texts: &[String]) -> Result<String, String> {
     fn parse(text: &str) -> Result<roxmltree::Document<'_>, String> {
-        roxmltree::Document::parse(text).map_err(|error| format!("DASH TTML 字幕无效：{error}"))
+        roxmltree::Document::parse_with_options(
+            text,
+            roxmltree::ParsingOptions {
+                nodes_limit: 100_000,
+                ..Default::default()
+            },
+        )
+        .map_err(|error| format!("DASH TTML 字幕无效：{error}"))
     }
     fn body_of<'a, 'input>(
         document: &'a roxmltree::Document<'input>,

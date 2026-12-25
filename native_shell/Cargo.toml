@@ -1,6 +1,6 @@
 [package]
 name = "wanguan-native-shell"
-version = "1.1.1"
+version = "1.1.2"
 edition = "2021"
 description = "Wanguan Downloader Core, download engines, persistence and IPC"
 publish = false

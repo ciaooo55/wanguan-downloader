@@ -37,7 +37,7 @@ pub(crate) use parsing::has_absolute_scheme;
 pub(crate) use parsing::ipv6_host;
 use parsing::*;
 pub(crate) use parsing::{
-    http_fetch_url_allowed, remote_resource_url_allowed, sanitize_http_method,
+    http_fetch_url_allowed, remote_resource_url_allowed, sanitize_http_method, MAX_POST_BODY_BYTES,
 };
 mod tcp_transport;
 use tcp_transport::*;

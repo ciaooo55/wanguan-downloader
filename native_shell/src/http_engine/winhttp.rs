@@ -320,10 +320,16 @@ pub fn get(
 ) -> Result<super::FetchResult, EngineError> {
     let mut addresses = destinations.iter().map(|addr| addr.ip());
     let mut result = get_at(job, url, range, addresses.next());
+    let idempotent = !super::request_method(job).eq_ignore_ascii_case("POST");
     for address in addresses {
         // An unreachable address failed before a request was delivered.
-        if !matches!(&result, Err(EngineError::Failed(message)) if message == "WinHttpSendRequest 12029")
-        {
+        let retryable_connect = matches!(
+            &result,
+            Err(EngineError::Failed(message))
+                if message == "WinHttpSendRequest 12029"
+                    || (idempotent && message == "WinHttpSendRequest 12002")
+        );
+        if !retryable_connect {
             break;
         }
         result = get_at(job, url, range, Some(address));

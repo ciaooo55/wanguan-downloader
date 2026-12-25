@@ -241,23 +241,60 @@ fn apply_caption_theme(
     let _ = (window, dark, background, text, border);
 }
 
+/// 系统主题监听器句柄；析构时从当前 UI 线程注销，防止工作台反复释放重建后累积失效回调。
+pub struct ThemeListenerGuard {
+    #[cfg(windows)]
+    id: u64,
+}
+
+impl Drop for ThemeListenerGuard {
+    fn drop(&mut self) {
+        #[cfg(windows)]
+        THEME_LISTENERS.with(|listeners| {
+            listeners.borrow_mut().retain(|(id, _)| *id != self.id);
+        });
+    }
+}
+
 /// 系统浅色/深色切换时在 UI 线程调用 `callback`（取代定时读注册表）。
 /// 一个隐藏的顶层窗口接收 `WM_SETTINGCHANGE("ImmersiveColorSet")` 广播（仅消息窗口收不到广播）；
 /// 回调推迟到下一轮事件循环执行，不在窗口过程里改其他窗口。只能在 Slint UI 线程上调用。
 pub fn on_system_theme_changed(callback: impl Fn() + 'static) {
+    let guard = on_system_theme_changed_scoped(callback);
+    std::mem::forget(guard);
+}
+
+pub fn on_system_theme_changed_scoped(callback: impl Fn() + 'static) -> ThemeListenerGuard {
     #[cfg(windows)]
     {
-        THEME_LISTENERS.with(|listeners| listeners.borrow_mut().push(std::rc::Rc::new(callback)));
+        let id = THEME_LISTENER_NEXT_ID.with(|next| {
+            let current = next.get().wrapping_add(1);
+            next.set(current);
+            current
+        });
+        THEME_LISTENERS.with(|listeners| {
+            listeners
+                .borrow_mut()
+                .push((id, std::rc::Rc::new(callback)));
+        });
         ensure_theme_listener_window();
+        ThemeListenerGuard { id }
     }
     #[cfg(not(windows))]
-    let _ = callback;
+    {
+        let _ = callback;
+        ThemeListenerGuard {}
+    }
 }
 
 #[cfg(windows)]
+type ThemeListenerEntry = (u64, std::rc::Rc<dyn Fn()>);
+
+#[cfg(windows)]
 thread_local! {
-    static THEME_LISTENERS: std::cell::RefCell<Vec<std::rc::Rc<dyn Fn()>>> =
+    static THEME_LISTENERS: std::cell::RefCell<Vec<ThemeListenerEntry>> =
         const { std::cell::RefCell::new(Vec::new()) };
+    static THEME_LISTENER_NEXT_ID: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
     static THEME_LISTENER_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
@@ -319,7 +356,7 @@ unsafe extern "system" fn theme_listener_proc(
         if matches {
             slint::Timer::single_shot(std::time::Duration::ZERO, || {
                 let listeners = THEME_LISTENERS.with(|listeners| listeners.borrow().clone());
-                for listener in listeners {
+                for (_, listener) in listeners {
                     listener();
                 }
             });
@@ -1129,15 +1166,12 @@ pub fn prepare_dialog<C: slint::ComponentHandle + 'static>(
                 return;
             }
             // The HWND is created on show; initial form styling alone cannot theme its caption.
+            // Keep caption color consistent with `apply_dialog_theme` (`Tokens.dialog`).
             let tokens = component.global::<crate::Tokens>();
             apply_caption_theme(
                 component.window(),
                 tokens.get_dark(),
-                if owner.is_some() {
-                    tokens.get_canvas()
-                } else {
-                    tokens.get_surface()
-                },
+                tokens.get_dialog(),
                 tokens.get_ink(),
                 tokens.get_line(),
             );

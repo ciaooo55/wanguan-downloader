@@ -436,11 +436,36 @@ pub(super) fn request_method(job: &Job) -> &'static str {
     }
 }
 
+pub(crate) const MAX_POST_BODY_BYTES: u64 = 64 * 1024 * 1024;
+
 pub(super) fn post_body(job: &Job) -> Result<Vec<u8>, EngineError> {
     if !request_method(job).eq_ignore_ascii_case("POST") || job.body_path.as_os_str().is_empty() {
         return Ok(Vec::new());
     }
-    fs::read(&job.body_path).map_err(|err| EngineError::Failed(err.to_string()))
+    let meta =
+        fs::symlink_metadata(&job.body_path).map_err(|err| EngineError::Failed(err.to_string()))?;
+    if !meta.is_file() {
+        return Err(EngineError::Failed(
+            "HTTP request body path must be a regular file".into(),
+        ));
+    }
+    if meta.len() > MAX_POST_BODY_BYTES {
+        return Err(EngineError::Failed(
+            "HTTP request body exceeds size limit".into(),
+        ));
+    }
+    let file =
+        fs::File::open(&job.body_path).map_err(|err| EngineError::Failed(err.to_string()))?;
+    let mut body = Vec::new();
+    file.take(MAX_POST_BODY_BYTES + 1)
+        .read_to_end(&mut body)
+        .map_err(|err| EngineError::Failed(err.to_string()))?;
+    if body.len() as u64 > MAX_POST_BODY_BYTES {
+        return Err(EngineError::Failed(
+            "HTTP request body exceeds size limit".into(),
+        ));
+    }
+    Ok(body)
 }
 
 pub(super) fn curl_request_args(job: &Job, headers: &HashMap<String, String>) -> Vec<OsString> {

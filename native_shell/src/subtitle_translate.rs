@@ -256,7 +256,8 @@ impl SubtitleService {
                 .filter(|v| v.is_object())
                 .cloned();
             if let Some(source) = &audio_source {
-                crate::subtitle_audio_source::validate(source)?;
+                let allowed_hosts = core.lock()?.store().setting_string("allowed_hosts", "")?;
+                crate::subtitle_audio_source::validate_with_allowed_hosts(source, &allowed_hosts)?;
             }
             let player_generation = request
                 .get("player_generation")
@@ -381,6 +382,11 @@ impl SubtitleService {
                 if let Some(generation) = player_generation {
                     core.player_subtitle_audio(generation, position, seconds, cancelled)
                 } else if let Some(source) = source.as_ref() {
+                    let allowed_hosts = core.lock()?.store().setting_string("allowed_hosts", "")?;
+                    crate::subtitle_audio_source::validate_with_allowed_hosts(
+                        source,
+                        &allowed_hosts,
+                    )?;
                     let target_url = source["url"].as_str().unwrap_or("");
                     let (audio_proxy, proxy_bypass) = core.resolved_url_proxy(target_url)?;
                     crate::subtitle_audio_source::decode_with_proxy(

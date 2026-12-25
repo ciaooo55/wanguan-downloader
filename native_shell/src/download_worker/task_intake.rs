@@ -450,8 +450,13 @@ impl CoreCoordinator {
         reject_path_escape(&spec.work_dir)?;
         if !spec.body_path.trim().is_empty() {
             reject_path_escape(&spec.body_path)?;
-            if !Path::new(&spec.body_path).is_file() {
-                return Err("请求体文件不存在".into());
+            let metadata = fs::symlink_metadata(&spec.body_path)
+                .map_err(|_| "请求体文件不存在".to_string())?;
+            if !metadata.is_file() {
+                return Err("请求体文件无效或不能为符号链接".into());
+            }
+            if metadata.len() > crate::http_engine::MAX_POST_BODY_BYTES {
+                return Err("请求体文件超过允许的大小上限".into());
             }
         }
         spec.headers

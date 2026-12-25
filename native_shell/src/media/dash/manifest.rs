@@ -177,25 +177,45 @@ const UTC_TIMING_HTTP: [&str; 4] = [
     "urn:mpeg:dash:utc:http-iso:2012",
 ];
 const UTC_TIMING_RESPONSE_BYTES: u64 = 4096;
+const MAX_UTC_TIMING_HTTP_PROBES: usize = 3;
 
 /// Server clock minus local clock, from the first usable `UTCTiming` of the
 /// MPD: `direct` carries the time, `http-xsdate` / `http-iso` name a URL
 /// that answers with it. Any other scheme, or a failure, keeps the local
 /// clock (offset 0), as the live edge did before.
+#[cfg(test)]
 pub(super) fn utc_timing_offset(
     xml: &str,
     base: &str,
     headers: &HashMap<String, String>,
     proxy: &str,
 ) -> f64 {
-    let Ok(document) = roxmltree::Document::parse(xml) else {
+    utc_timing_offset_with_control(xml, base, headers, proxy, None)
+}
+
+pub(super) fn utc_timing_offset_with_control(
+    xml: &str,
+    base: &str,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    control: Option<&Path>,
+) -> f64 {
+    let Ok(document) = parse_mpd_document(xml) else {
         return 0.0;
     };
-    let timings = document
-        .root_element()
+    let root = document.root_element();
+    if root.attribute("type") != Some("dynamic") {
+        return 0.0;
+    }
+    let public_only = public_entry(base);
+    let mut http_probes = 0usize;
+    let timings = root
         .children()
         .filter(|node| node.is_element() && node.tag_name().name() == "UTCTiming");
     for timing in timings {
+        if control.is_some_and(|path| read_control(path) != "run") {
+            return 0.0;
+        }
         let scheme = timing.attribute("schemeIdUri").unwrap_or_default().trim();
         let value = timing.attribute("value").unwrap_or_default().trim();
         if value.is_empty() {
@@ -208,19 +228,42 @@ pub(super) fn utc_timing_offset(
                 .map(|(server, local)| server - local)
         } else if UTC_TIMING_HTTP.contains(&scheme) {
             // A value may list several URLs separated by spaces.
-            value.split_whitespace().find_map(|url| {
-                let url = crate::media::resolve_http_uri(base, url);
-                let before = local_clock().ok()?;
-                let (status, body, _) =
-                    fetch_manifest_bytes(&url, headers, proxy, false, UTC_TIMING_RESPONSE_BYTES)
-                        .ok()?;
-                let after = local_clock().ok()?;
-                if status != 200 {
-                    return None;
+            let mut found = None;
+            for raw_url in value.split_whitespace() {
+                if http_probes >= MAX_UTC_TIMING_HTTP_PROBES {
+                    break;
                 }
-                let server = crate::media::parse_rfc3339_seconds(std::str::from_utf8(&body).ok()?)?;
-                Some(server - (before + after) / 2.0)
-            })
+                if control.is_some_and(|path| read_control(path) != "run") {
+                    return 0.0;
+                }
+                let url = crate::media::resolve_http_uri(base, raw_url);
+                if validate_media_target(public_only, &url).is_err() {
+                    continue;
+                }
+                http_probes += 1;
+                let Some(before) = local_clock().ok() else {
+                    continue;
+                };
+                let Ok((status, body, _)) =
+                    fetch_manifest_bytes(&url, headers, proxy, false, UTC_TIMING_RESPONSE_BYTES)
+                else {
+                    continue;
+                };
+                let Some(after) = local_clock().ok() else {
+                    continue;
+                };
+                if status != 200 {
+                    continue;
+                }
+                if let Some(server) = std::str::from_utf8(&body)
+                    .ok()
+                    .and_then(crate::media::parse_rfc3339_seconds)
+                {
+                    found = Some(server - (before + after) / 2.0);
+                    break;
+                }
+            }
+            found
         } else {
             None
         };

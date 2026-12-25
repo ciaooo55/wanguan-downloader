@@ -355,3 +355,16 @@ fn toast_stacks_above_an_overlapping_hud_only_when_there_is_room() {
         128
     );
 }
+
+#[cfg(windows)]
+#[test]
+fn scoped_theme_listener_unregisters_on_drop() {
+    let before = super::THEME_LISTENERS.with(|listeners| listeners.borrow().len());
+    {
+        let _guard = super::on_system_theme_changed_scoped(|| {});
+        let during = super::THEME_LISTENERS.with(|listeners| listeners.borrow().len());
+        assert_eq!(during, before + 1);
+    }
+    let after = super::THEME_LISTENERS.with(|listeners| listeners.borrow().len());
+    assert_eq!(after, before);
+}

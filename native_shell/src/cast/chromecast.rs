@@ -177,7 +177,7 @@ pub(super) fn check_cast_certificate(
         Some(pinned) if pinned == fingerprint => Ok(()),
         Some(pinned) => Err(format!(
             "Chromecast {endpoint} 的 TLS 证书已变化（已固定 {pinned}，当前 {fingerprint}）。\
-             若这是您重新配台的设备，请删除 Core 同目录下的 {CAST_TLS_PIN_FILE} 后重试。"
+             若这是您重新配对的设备，请删除数据目录（与 data.db 同级）中的 {CAST_TLS_PIN_FILE} 后重试。"
         )),
         None => Ok(()),
     }

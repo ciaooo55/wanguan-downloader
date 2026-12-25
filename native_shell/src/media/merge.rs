@@ -12,34 +12,89 @@ struct HlsDemuxerSupport {
 }
 
 fn probe_hls_demuxer_support(program: &std::ffi::OsStr) -> HlsDemuxerSupport {
+    const PROBE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(10);
+    const PROBE_OUTPUT_LIMIT: u64 = 256 * 1024;
     static SUPPORT: OnceLock<Mutex<std::collections::HashMap<PathBuf, HlsDemuxerSupport>>> =
         OnceLock::new();
-    let mut cache = SUPPORT
-        .get_or_init(Mutex::default)
+    let key = PathBuf::from(program);
+    let cache = SUPPORT.get_or_init(Mutex::default);
+    if let Some(&cached) = cache
         .lock()
-        .unwrap_or_else(|error| error.into_inner());
-    *cache.entry(PathBuf::from(program)).or_insert_with(|| {
-        let mut probe = Command::new(program);
-        probe.args(["-hide_banner", "-h", "demuxer=hls"]);
-        probe.stdin(Stdio::null());
-        probe.stdout(Stdio::piped());
-        probe.stderr(Stdio::piped());
-        #[cfg(windows)]
-        {
-            use std::os::windows::process::CommandExt;
-            probe.creation_flags(0x08000000);
+        .unwrap_or_else(|error| error.into_inner())
+        .get(&key)
+    {
+        return cached;
+    }
+
+    let mut probe = Command::new(program);
+    probe.args(["-hide_banner", "-h", "demuxer=hls"]);
+    probe.stdin(Stdio::null());
+    probe.stdout(Stdio::piped());
+    probe.stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        probe.creation_flags(0x08000000);
+    }
+
+    let (measured, cacheable) = match probe.spawn() {
+        Ok(mut child) => {
+            crate::job_object::assign_child(&child);
+            let stdout_reader = child.stdout.take().map(|mut pipe| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = pipe.by_ref().take(PROBE_OUTPUT_LIMIT).read_to_end(&mut buf);
+                    buf
+                })
+            });
+            let stderr_reader = child.stderr.take().map(|mut pipe| {
+                std::thread::spawn(move || {
+                    let mut buf = Vec::new();
+                    let _ = pipe.by_ref().take(PROBE_OUTPUT_LIMIT).read_to_end(&mut buf);
+                    buf
+                })
+            });
+            let deadline = std::time::Instant::now() + PROBE_TIMEOUT;
+            let exited = loop {
+                match child.try_wait() {
+                    Ok(Some(status)) => break Some(status),
+                    Ok(None) if std::time::Instant::now() >= deadline => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                    Ok(None) => std::thread::sleep(std::time::Duration::from_millis(25)),
+                    Err(_) => {
+                        let _ = child.kill();
+                        let _ = child.wait();
+                        break None;
+                    }
+                }
+            };
+            let stdout = stdout_reader
+                .and_then(|handle| handle.join().ok())
+                .unwrap_or_default();
+            let stderr = stderr_reader
+                .and_then(|handle| handle.join().ok())
+                .unwrap_or_default();
+            match exited {
+                Some(status) if status.success() => {
+                    (parse_hls_demuxer_support(&stdout, &stderr), true)
+                }
+                Some(_) => (HlsDemuxerSupport::default(), true),
+                None => (HlsDemuxerSupport::default(), false),
+            }
         }
-        probe
-            .spawn()
-            .and_then(|child| {
-                crate::job_object::assign_child(&child);
-                child.wait_with_output()
-            })
-            .ok()
-            .filter(|output| output.status.success())
-            .map(|output| parse_hls_demuxer_support(&output.stdout, &output.stderr))
-            .unwrap_or_default()
-    })
+        Err(_) => (HlsDemuxerSupport::default(), false),
+    };
+
+    if cacheable {
+        cache
+            .lock()
+            .unwrap_or_else(|error| error.into_inner())
+            .insert(key, measured);
+    }
+    measured
 }
 
 pub(crate) fn hls_input_options(command: &mut Command) {

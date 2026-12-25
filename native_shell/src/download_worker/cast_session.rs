@@ -404,7 +404,13 @@ pub(super) fn share_media(
         };
         let host = cast_lan_host(device_id)?;
         server.mount(&token, source);
-        crate::cast::lan_media_url(server, &token, &host)?
+        match crate::cast::lan_media_url(server, &token, &host) {
+            Ok(url) => url,
+            Err(error) => {
+                server.unmount(&token);
+                return Err(error);
+            }
+        }
     } else {
         let lower = url.to_ascii_lowercase();
         if !(lower.starts_with("http://") || lower.starts_with("https://"))
@@ -559,7 +565,10 @@ const DISCOVERY_TIMEOUT: Duration = Duration::from_millis(2500);
 
 pub(super) fn configured_tvbox(endpoint: &str) -> Option<crate::CastDeviceInfo> {
     let endpoint = endpoint.trim().trim_end_matches('/');
-    let endpoint = endpoint.strip_suffix("/action").unwrap_or(endpoint);
+    let endpoint = endpoint
+        .rsplit_once('/')
+        .filter(|(_, tail)| tail.eq_ignore_ascii_case("action"))
+        .map_or(endpoint, |(head, _)| head);
     if endpoint.is_empty() {
         return None;
     }

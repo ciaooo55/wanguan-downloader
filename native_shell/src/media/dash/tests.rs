@@ -5417,3 +5417,113 @@ fn utc_timing_direct_sets_the_clock_offset_and_other_schemes_keep_the_local_cloc
         0.0
     );
 }
+
+#[test]
+fn utc_timing_skips_static_drm_non_mpd_and_caps_http_probes() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicBool, AtomicUsize, Ordering},
+        Arc,
+    };
+    use std::thread;
+    use std::time::Duration;
+
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_server = Arc::clone(&hits);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let stop = Arc::new(AtomicBool::new(false));
+    let stop_server = Arc::clone(&stop);
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        while !stop_server.load(Ordering::SeqCst) {
+            match listener.accept() {
+                Ok((mut stream, _)) => {
+                    hits_server.fetch_add(1, Ordering::SeqCst);
+                    let mut buf = [0u8; 512];
+                    let _ = stream.read(&mut buf);
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                }
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(_) => break,
+            }
+        }
+    });
+
+    // 1. Static VOD MPD, DRM-protected dynamic MPD, and non-MPD XML must never probe UTCTiming URLs.
+    let static_mpd = format!(
+        r#"<MPD type="static"><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{origin}/t1"/></MPD>"#
+    );
+    assert_eq!(
+        utc_timing_offset(
+            &static_mpd,
+            &format!("{origin}/vod.mpd"),
+            &HashMap::new(),
+            ""
+        ),
+        0.0
+    );
+    let drm_mpd = format!(
+        r#"<MPD type="dynamic"><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{origin}/t1"/><Period><AdaptationSet><ContentProtection schemeIdUri="urn:uuid:edef8ba9-79d6-4ace-a3c8-27dcd51d21ed"/></AdaptationSet></Period></MPD>"#
+    );
+    assert_eq!(
+        utc_timing_offset(&drm_mpd, &format!("{origin}/live.mpd"), &HashMap::new(), ""),
+        0.0
+    );
+    let not_mpd = format!(
+        r#"<HTML><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{origin}/t1"/></HTML>"#
+    );
+    assert_eq!(
+        utc_timing_offset(&not_mpd, &format!("{origin}/live.mpd"), &HashMap::new(), ""),
+        0.0
+    );
+    // 2. Public MPD must never probe private/loopback UTCTiming endpoints.
+    let public_to_private = format!(
+        r#"<MPD type="dynamic"><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{origin}/t1"/></MPD>"#
+    );
+    assert_eq!(
+        utc_timing_offset(
+            &public_to_private,
+            "https://cdn.example/live.mpd",
+            &HashMap::new(),
+            "",
+        ),
+        0.0
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        0,
+        "static, DRM, non-MPD, and cross-scope UTCTiming must issue zero HTTP requests"
+    );
+
+    // 3. Valid dynamic MPD with many UTCTiming URLs is capped at 3 HTTP probes.
+    let urls = (0..8)
+        .map(|i| format!("{origin}/t{i}"))
+        .collect::<Vec<_>>()
+        .join(" ");
+    let many_urls_mpd = format!(
+        r#"<MPD type="dynamic"><UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="{urls}"/></MPD>"#
+    );
+    assert_eq!(
+        utc_timing_offset(
+            &many_urls_mpd,
+            &format!("{origin}/live.mpd"),
+            &HashMap::new(),
+            "",
+        ),
+        0.0
+    );
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        3,
+        "UTCTiming HTTP probes must be capped at 3 attempts"
+    );
+
+    stop.store(true, Ordering::SeqCst);
+    let _ = server.join();
+}

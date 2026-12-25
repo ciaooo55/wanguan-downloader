@@ -4133,4 +4133,90 @@ describe('browser download ownership through registered event listeners', () => 
       expect(matched?.taskErrorCode).toBe('refresh_armed')
     }
   })
+
+  it('rejects cross-tab spoofing and popup-only control messages from page senders', async () => {
+    const victimTabUrl = 'https://victim.test/private-video'
+    const attackerTabUrl = 'https://attacker.test/page'
+    const victimMediaUrl = 'https://cdn.victim.test/secret.mp4?token=private'
+    mocks.browser.tabs.get.mockImplementation(async (tabId: number) => (
+      tabId === 11
+        ? { id: 11, url: victimTabUrl, title: 'Victim Video' }
+        : tabId === 22
+          ? { id: 22, url: attackerTabUrl, title: 'Attacker Page' }
+          : null
+    ))
+
+    const victimReq = {
+      requestId: 'victim-req',
+      url: victimMediaUrl,
+      method: 'GET',
+      tabId: 11,
+      frameId: 0,
+      type: 'media',
+      documentUrl: victimTabUrl,
+      timeStamp: Date.now(),
+    }
+    listener(mocks.browser.webRequest.onSendHeaders)({
+      ...victimReq,
+      requestHeaders: [{ name: 'Authorization', value: 'Bearer victim-secret' }],
+    })
+    listener(mocks.browser.webRequest.onHeadersReceived)({
+      ...victimReq,
+      statusCode: 200,
+      responseHeaders: [{ name: 'Content-Type', value: 'video/mp4' }],
+    })
+    await flush()
+
+    // 1. Page sender in tab 22 cannot spoof tabId=11 in `list` to read tab 11's captured media.
+    const attackerSender = { url: attackerTabUrl, tab: { id: 22, url: attackerTabUrl }, frameId: 0 }
+    const spoofedList = await new Promise<any[]>(resolve => listener(mocks.browser.runtime.onMessage)(
+      { type: 'list', tabId: 11, scope: 'tab', pageUrl: victimTabUrl },
+      attackerSender,
+      resolve,
+    ))
+    expect(spoofedList).toEqual([])
+
+    // 2. Page sender in tab 22 cannot spoof tabId=11 in `download-now` to inherit tab 11's Authorization header.
+    mocks.native.mockClear()
+    const spoofedDownload = new Promise<any>(resolve => listener(mocks.browser.runtime.onMessage)(
+      {
+        type: 'download-now',
+        resource: {
+          id: 'spoof',
+          url: victimMediaUrl,
+          kind: 'media',
+          tabId: 11,
+          frameId: 0,
+          pageUrl: victimTabUrl,
+          seenAt: Date.now(),
+        },
+      },
+      attackerSender,
+      resolve,
+    ))
+    await vi.advanceTimersByTimeAsync(1_000)
+    await spoofedDownload
+    const offerCall = mocks.native.mock.calls.find(([msg]) => msg.op === 'offer')?.[0]
+    expect(offerCall?.resource?.request_headers?.authorization).toBeUndefined()
+    expect(offerCall?.resource?.source_page_url).toBe(attackerTabUrl)
+
+    // 3. Page senders are rejected by popup-only `ping`, `set-takeover-settings`, and `workbench-status`.
+    mocks.native.mockClear()
+    expect(listener(mocks.browser.runtime.onMessage)(
+      { type: 'ping' },
+      attackerSender,
+      vi.fn(),
+    )).toBe(false)
+    expect(listener(mocks.browser.runtime.onMessage)(
+      { type: 'set-takeover-settings', enabled: false },
+      attackerSender,
+      vi.fn(),
+    )).toBe(false)
+    expect(listener(mocks.browser.runtime.onMessage)(
+      { type: 'workbench-status', launchId: 'l1', sinceSequence: 0 },
+      attackerSender,
+      vi.fn(),
+    )).toBe(false)
+    expect(mocks.native).not.toHaveBeenCalled()
+  })
 })
