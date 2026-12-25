@@ -3661,8 +3661,16 @@ export default defineBackground(() => {
       }
       return true
     }
-    const trustedExtensionSender = !sender.tab
-      && (!sender.url || String(sender.url).startsWith(browser.runtime.getURL('')))
+    const rawExtensionOrigin = String(browser.runtime.getURL('') || '')
+    const extensionOrigin = rawExtensionOrigin && !rawExtensionOrigin.endsWith('/')
+      ? `${rawExtensionOrigin}/`
+      : rawExtensionOrigin
+    const senderUrl = String(sender.url || '')
+    // Extension pages (e.g. popup.html opened as a browser tab or extension view)
+    // still carry `sender.tab`, so trust is determined by the runtime-supplied
+    // extension origin rather than `!sender.tab`.
+    const trustedExtensionSender = (Boolean(extensionOrigin) && senderUrl.startsWith(extensionOrigin))
+      || (!sender.tab && !senderUrl)
     const pageSender = !trustedExtensionSender
     const resolveTrustedActionResource = async (raw: any, isPageSender: boolean): Promise<MediaResource> => {
       const senderFrameId = isPageSender && Number.isInteger(Number(sender.frameId))

@@ -4218,5 +4218,42 @@ describe('browser download ownership through registered event listeners', () => 
       vi.fn(),
     )).toBe(false)
     expect(mocks.native).not.toHaveBeenCalled()
+
+    // 4. An extension page opened in a browser tab (`sender.tab` populated with our
+    // own extension origin) must still be trusted for popup control messages.
+    const tabPopupSender = {
+      url: 'chrome-extension://test/popup.html',
+      tab: { id: 99, url: 'chrome-extension://test/popup.html' },
+      frameId: 0,
+    }
+    mocks.native.mockResolvedValueOnce({ ok: true, state: 'ready' })
+    const tabPopupStatus = await new Promise<any>(resolve => {
+      const handled = listener(mocks.browser.runtime.onMessage)(
+        { type: 'workbench-status', launchId: 'l1', sinceSequence: 0 },
+        tabPopupSender,
+        resolve,
+      )
+      expect(handled).toBe(true)
+    })
+    expect(tabPopupStatus?.ok).toBe(true)
+    expect(mocks.native).toHaveBeenCalledWith(
+      expect.objectContaining({ op: 'workbench_status', launch_id: 'l1', since_sequence: 0, wait_ms: 0 }),
+      4_000,
+      0,
+    )
+
+    // 5. Another extension origin (even in a tab or without a tab) must be rejected.
+    mocks.native.mockClear()
+    expect(listener(mocks.browser.runtime.onMessage)(
+      { type: 'workbench-status', launchId: 'l1', sinceSequence: 0 },
+      { url: 'chrome-extension://other-extension/popup.html', tab: { id: 100 } },
+      vi.fn(),
+    )).toBe(false)
+    expect(listener(mocks.browser.runtime.onMessage)(
+      { type: 'ping' },
+      { url: 'chrome-extension://test-evil/popup.html' },
+      vi.fn(),
+    )).toBe(false)
+    expect(mocks.native).not.toHaveBeenCalled()
   })
 })
