@@ -282,33 +282,61 @@ fn load_mpd_with_control(
         }
         Ok(())
     };
+    let manifest_finish_requested = || control.is_some_and(|ctl| read_control(ctl) == "finish");
     let mut attempt = 0u32;
     let (status, body, final_url) = loop {
         attempt += 1;
         check_manifest_control()?;
         match fetch_manifest_bytes(url, headers, proxy, true, super::MAX_MANIFEST_BYTES) {
             Ok((status, body, final_url)) => {
-                if attempt < 3 && crate::http_engine::retryable_http_status(status) {
-                    let delay = if cfg!(test) {
-                        std::time::Duration::from_millis(1)
-                    } else {
-                        std::time::Duration::from_millis(400 * u64::from(attempt))
-                    };
-                    sleep_checked(delay, check_manifest_control)?;
-                    continue;
-                }
-                break (status, body, final_url);
-            }
-            Err(error) => {
-                let message = error.to_string();
-                if attempt < 3 && crate::media::transfer::is_retryable_live_manifest_error(&message)
+                if attempt < 3
+                    && !manifest_finish_requested()
+                    && crate::http_engine::retryable_http_status(status)
                 {
                     let delay = if cfg!(test) {
                         std::time::Duration::from_millis(1)
                     } else {
                         std::time::Duration::from_millis(400 * u64::from(attempt))
                     };
-                    sleep_checked(delay, check_manifest_control)?;
+                    if sleep_checked(delay, || {
+                        check_manifest_control()?;
+                        if manifest_finish_requested() {
+                            return Err("finish".to_string());
+                        }
+                        Ok(())
+                    })
+                    .is_err()
+                    {
+                        check_manifest_control()?;
+                        break (status, body, final_url);
+                    }
+                    continue;
+                }
+                break (status, body, final_url);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if attempt < 3
+                    && !manifest_finish_requested()
+                    && crate::media::transfer::is_transient_manifest_error(&message)
+                {
+                    let delay = if cfg!(test) {
+                        std::time::Duration::from_millis(1)
+                    } else {
+                        std::time::Duration::from_millis(400 * u64::from(attempt))
+                    };
+                    if sleep_checked(delay, || {
+                        check_manifest_control()?;
+                        if manifest_finish_requested() {
+                            return Err("finish".to_string());
+                        }
+                        Ok(())
+                    })
+                    .is_err()
+                    {
+                        check_manifest_control()?;
+                        return Err(message);
+                    }
                     continue;
                 }
                 return Err(message);

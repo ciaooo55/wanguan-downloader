@@ -65,7 +65,12 @@ export component MediaSeek inherits FocusScope {
     pointer := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { if !root.cinema { root.focus(); } else { root.pointer-interacted(); } root.seek(root.target); }
+        pointer-event(event) => {
+            if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
+                if !root.cinema { root.focus(); } else { root.pointer-interacted(); }
+            }
+        }
+        clicked => { root.seek(root.target); }
         moved => { if self.pressed { root.seek(root.target); } }
     }
 }
@@ -191,14 +196,15 @@ export component MediaSurface inherits Rectangle {
                         spacing: 6px;
                         HorizontalLayout {
                             spacing: 8px;
-                            if root.track-kind != "speed": MediaButton { label: @tr("ui" => "选择音轨"); text: @tr("ui" => "音轨"); active: root.track-kind == "audio"; clicked => { root.track-kind = "audio"; } }
-                            if root.track-kind != "speed": MediaButton { label: @tr("ui" => "选择字幕"); text: @tr("ui" => "字幕"); active: root.track-kind == "subtitle"; clicked => { root.track-kind = "subtitle"; } }
+                            if root.track-kind != "speed": MediaButton { label: @tr("ui" => "选择音轨"); text: @tr("ui" => "音轨"); active: root.track-kind == "audio"; pointer-clicked => { keys.focus(); } clicked => { root.track-kind = "audio"; } }
+                            if root.track-kind != "speed": MediaButton { label: @tr("ui" => "选择字幕"); text: @tr("ui" => "字幕"); active: root.track-kind == "subtitle"; pointer-clicked => { keys.focus(); } clicked => { root.track-kind = "subtitle"; } }
                             if root.track-kind == "speed": Text { text: @tr("ui" => "播放速度"); color: Tokens.cinema-ink; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center; }
                             Rectangle { horizontal-stretch: 1; }
                             if root.track-kind != "speed": MediaButton {
                                 label: root.state.translating ? @tr("ui" => "停止字幕翻译") : root.translation-failed ? @tr("ui" => "重试字幕翻译") : @tr("ui" => "开启字幕翻译");
                                 text: root.translation-failed ? @tr("ui" => "重试翻译") : "";
                                 icon: "subtitle"; active: root.state.translating;
+                                pointer-clicked => { keys.focus(); }
                                 clicked => { root.action("translate"); }
                             }
                             MediaButton { label: @tr("ui" => "返回播放控制"); icon: "close"; clicked => { root.track-options = false; keys.focus(); } }
@@ -216,6 +222,7 @@ export component MediaSurface inherits Rectangle {
                                     for item[index] in (root.track-kind == "audio" ? root.state.audio : root.track-kind == "subtitle" ? root.state.subtitles : root.speeds): MediaButton {
                                         horizontal-stretch: 1; text: item; label: item;
                                         active: index == (root.track-kind == "audio" ? root.state.audio-index : root.track-kind == "subtitle" ? root.state.subtitle-index : root.speed-index);
+                                        pointer-clicked => { keys.focus(); }
                                         clicked => {
                                             if root.track-kind == "audio" { root.audio(index); }
                                             else if root.track-kind == "subtitle" { root.subtitle(index); }

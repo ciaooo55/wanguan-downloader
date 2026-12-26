@@ -612,11 +612,26 @@ export function selectMediaVariant(resource: MediaResource, variant: MediaVarian
   } catch {
     sameOrigin = false
   }
-  const { requestHeaders: _parentHeaders, ...baseResource } = resource
+  const {
+    requestHeaders: _parentHeaders,
+    size: _parentSize,
+    estimatedSize: _parentEstimatedSize,
+    width: _parentWidth,
+    height: _parentHeight,
+    bandwidth: _parentBandwidth,
+    quality: _parentQuality,
+    ...baseResource
+  } = resource
+  const duration = Number(resource.duration || 0)
+  const variantBandwidth = Number(variant.bandwidth || 0)
+  const estimatedSize = resource.isLive !== true && variantBandwidth > 0 && duration > 0
+    ? Math.round((variantBandwidth / 8) * duration)
+    : undefined
   return {
     ...baseResource,
     ...(sameOrigin && resource.requestHeaders ? { requestHeaders: resource.requestHeaders } : {}),
     ...variant,
+    ...(estimatedSize ? { estimatedSize } : {}),
     ...(resolvedAudioUrl ? { audioUrl: resolvedAudioUrl } : {}),
     variants: undefined,
     manifestUrl: resource.kind === 'hls' || resource.kind === 'dash' ? resource.url : undefined,

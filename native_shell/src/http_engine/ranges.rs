@@ -203,6 +203,14 @@ pub(super) fn download_ranges(job: &Job, session_accept_ranges: bool) -> Result<
         Control::Cancel => return Err(EngineError::Cancel),
         Control::Run => {}
     }
+    if job
+        .range_stop
+        .as_ref()
+        .is_some_and(|flag| flag.load(Ordering::SeqCst))
+        || range_outer_stopped()
+    {
+        return Err(EngineError::Cancel);
+    }
     let got = downloaded.load(Ordering::SeqCst);
     if got != total {
         return Err(EngineError::Failed(format!("downloaded {got} of {total}")));
@@ -292,13 +300,35 @@ pub(super) fn range_worker(
             continue;
         }
         if connection.is_none() {
+            enum AcquireAbort {
+                NoWork,
+                Control(EngineError),
+            }
+            impl From<String> for AcquireAbort {
+                fn from(value: String) -> Self {
+                    Self::Control(EngineError::Failed(value))
+                }
+            }
             match crate::net_policy::acquire(&job.url, || {
                 // Check the task control file before `stop` so a Pause signalled via the
-                // progress thread is never downgraded into Cancel.
+                // progress thread is never downgraded into Cancel, and exit acquire as soon
+                // as no work remains (prevents hanging at handle.join() when slots are full).
                 check_transfer_control_with_outer(&job.control, Some(&stop), outer_stop.as_deref())
+                    .map_err(AcquireAbort::Control)?;
+                if !scheduler.can_claim(worker_index) {
+                    return Err(AcquireAbort::NoWork);
+                }
+                Ok(())
             }) {
                 Ok(guard) => connection = Some(guard),
-                Err(error) => {
+                Err(AcquireAbort::NoWork) => {
+                    if scheduler.is_idle() {
+                        return None;
+                    }
+                    scheduler.wait_for_change();
+                    continue;
+                }
+                Err(AcquireAbort::Control(error)) => {
                     let control = read_control(&job.control);
                     let outer_stopped = outer_stop
                         .as_ref()

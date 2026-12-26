@@ -60,6 +60,10 @@ pub(super) fn is_retryable_live_manifest_error(error: &str) -> bool {
         || error.contains("不是 UTF-8")
         || error.contains("不是有效的 M3U8")
         || lower.contains("not an hls playlist")
+        || lower.contains("hls map")
+        || lower.contains("aes-128")
+        || lower.contains("byterange")
+        || lower.contains("无效 hls")
         || error.contains("不支持")
         || lower.contains("allowed_hosts")
         || lower.contains("private network")
@@ -72,6 +76,13 @@ pub(super) fn is_retryable_live_manifest_error(error: &str) -> bool {
         || lower.contains("invalid proxy")
         || lower.contains("unsupported proxy")
         || lower.contains("url must be http")
+        || lower.contains("invalid url")
+        || lower.contains("invalid port")
+        || lower.contains("url host missing")
+        || lower.contains("invalid or insecure redirect")
+        || lower.contains("redirect left")
+        || lower.contains("too many redirects")
+        || lower.contains("redirect without location")
         || lower.contains("exceeds")
         || lower.contains("drm")
         || lower.contains("sample-aes")
@@ -83,6 +94,34 @@ pub(super) fn is_retryable_live_manifest_error(error: &str) -> bool {
         return retryable_http_status(status) || (500..=599).contains(&status);
     }
     true
+}
+
+/// Narrow retry filter for initial VOD/live manifest fetches: only retries retryable
+/// HTTP statuses and fast transport resets — never 60s timeouts, DNS errors, cert errors,
+/// redirects, or manifest parse errors.
+pub(super) fn is_transient_manifest_error(error: &str) -> bool {
+    if !is_retryable_live_manifest_error(error) {
+        return false;
+    }
+    if let Some(status) = extract_http_status(error) {
+        return retryable_http_status(status) || (500..=599).contains(&status);
+    }
+    let lower = error.to_ascii_lowercase();
+    lower.contains("winhttpsendrequest 12030")
+        || lower.contains("winhttpsendrequest 12031")
+        || lower.contains("winhttpsendrequest 12152")
+        || lower.contains("winhttpreceiveresponse 12030")
+        || lower.contains("winhttpreceiveresponse 12031")
+        || lower.contains("winhttpreceiveresponse 12152")
+        || lower.contains("connection reset")
+        || lower.contains("connection was reset")
+        || lower.contains("connection aborted")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+        || lower.contains("early eof")
+        || lower.contains("connection closed")
+        || lower.contains("os error 10053")
+        || lower.contains("os error 10054")
 }
 
 /// Downloads one segment into a temporary file and publishes it at `output`.

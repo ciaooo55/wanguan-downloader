@@ -434,7 +434,7 @@ pub(super) fn parse_mpd_for_recording(
             .attribute("height")
             .filter(|value| !value.trim().is_empty())
             .or_else(|| set.and_then(|set| set.attribute("height")))
-            .and_then(|value| value.parse().ok())
+            .and_then(|value| value.trim().parse().ok())
             .unwrap_or(0);
         let inherited = |key: &str| {
             node.attribute(key)

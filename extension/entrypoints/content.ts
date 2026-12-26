@@ -57,6 +57,10 @@ export default defineContentScript({
   // producing one denied chrome-extension request on every page.
   cssInjectionMode: 'manual',
   async main(ctx) {
+    // Capture the SSR document URL synchronously before `await activation`, so SPAs
+    // that start on a non-video landing page (home/search/channel) and navigate via
+    // pushState to a watch page accurately detect `navigatedSpa = true`.
+    const initialDocumentLocation = `${location.origin}${location.pathname}${location.search}`
     const bridge = isolatedBridgeEvents()
     const pendingResourceWrites = new Set<Promise<unknown>>()
     const eventVideo = (event: Event): HTMLVideoElement | null => {
@@ -370,14 +374,19 @@ export default defineContentScript({
       replaceResources(mergeResources([...resources.values()], resource, 240, false, location.href))
       return before !== resourcePresentationSignature()
     }
-    const initialDocumentLocation = `${location.origin}${location.pathname}${location.search}`
     const pageMediaTitle = () => {
       const stripCount = (value: string) => value.trim().replace(/^\(\d+\)\s*/, '')
       const cleanLiveTitle = (value: string) => stripCount(value)
-        .replace(/\s*(?:[-–—|_]\s*(?:YouTube|哔哩哔哩(?:_bilibili)?|bilibili|Twitch|Vimeo|Dailymotion))+\s*$/i, '')
+        .replace(/\s*(?:[-–—|_]\s*(?:YouTube|哔哩哔哩(?:_bilibili)?|bilibili|Twitch|Vimeo|Dailymotion))\s*$/i, '')
         .trim()
-      const genericBrand = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|twitch|vimeo)$/i
-      const readH1 = () => stripCount(document.querySelector<HTMLElement>('h1')?.innerText || '')
+      const genericBrand = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|哔哩哔哩_bilibili|twitch|vimeo|dailymotion)$/i
+      const readH1 = () => {
+        for (const node of document.querySelectorAll<HTMLElement>('h1')) {
+          const text = cleanLiveTitle(node.innerText || '')
+          if (text && !genericBrand.test(text)) return text
+        }
+        return ''
+      }
       const currentDocumentLocation = `${location.origin}${location.pathname}${location.search}`
       const navigatedSpa = currentDocumentLocation !== initialDocumentLocation
       const docTitle = cleanLiveTitle(document.title || '')
@@ -390,7 +399,7 @@ export default defineContentScript({
         document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')?.content,
         document.querySelector<HTMLElement>('[itemprop="name"]')?.getAttribute('content'),
       ]
-        .map(value => stripCount(value || ''))
+        .map(value => cleanLiveTitle(value || ''))
         .filter(Boolean)
       const specificSsr = ssrCandidates.find(value => !genericBrand.test(value))
       return specificSsr || specificDocTitle || readH1() || docTitle || ssrCandidates[0] || ''
@@ -1768,6 +1777,7 @@ export default defineContentScript({
           if (!pushBtn.hidden) applySendState(rowState.selected, pushBtn, overlayActionFallback('tvbox'), 'tvbox')
           applySendState(rowState.selected, castBtn, overlayActionFallback('cast'), 'cast')
         }
+        scheduleVideoButtons()
       })
 
       return row

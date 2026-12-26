@@ -534,15 +534,16 @@ fn is_transient_fetch_error(error: &EngineError) -> bool {
         return retryable_http_status(status);
     }
     // Only retry fast, genuinely transient transport drops/resets — never multiply
-    // 60s response timeouts (12002), permanent DNS failures (12007), or cert mismatches.
-    lower.contains("winhttpsendrequest 12029")
-        || lower.contains("winhttpsendrequest 12030")
+    // 60s response timeouts (12002), permanent DNS failures (12007), connect refusals
+    // already retried per-IP in winhttp (12029), or cert mismatches.
+    lower.contains("winhttpsendrequest 12030")
         || lower.contains("winhttpsendrequest 12031")
         || lower.contains("winhttpsendrequest 12152")
         || lower.contains("winhttpreceiveresponse 12030")
         || lower.contains("winhttpreceiveresponse 12031")
         || lower.contains("winhttpreceiveresponse 12152")
         || lower.contains("connection reset")
+        || lower.contains("connection was reset")
         || lower.contains("connection aborted")
         || lower.contains("broken pipe")
         || lower.contains("unexpected eof")
@@ -592,12 +593,13 @@ fn fetch_with_transient_retry(
         check_job_control(job)?;
         match fetch(job, range) {
             Ok(fetched) => {
-                let long_retry_after = fetched
-                    .retry_after
-                    .is_some_and(|delay| delay > Duration::from_secs(5));
+                let retry_after = fetched.retry_after;
+                let long_retry_after =
+                    retry_after.is_some_and(|delay| delay > Duration::from_secs(5));
                 if attempt < attempts && retryable_http_status(fetched.status) && !long_retry_after
                 {
-                    sleep_before_transient_fetch_retry(job, attempt, fetched.retry_after)?;
+                    drop(fetched);
+                    sleep_before_transient_fetch_retry(job, attempt, retry_after)?;
                     continue;
                 }
                 return Ok(fetched);
@@ -637,8 +639,9 @@ fn probe_resource_response(job: &Job) -> Result<(ResourceProbe, FetchResult), En
             ));
         }
         // Some servers reject `Range: bytes=0-0` with 416 instead of 200.
-        // Fall back to a plain GET once so sequential downloads still work.
+        // Drop the old response (releasing any socket / curl permit) before falling back.
         if request_method(job) == "GET" {
+            drop(fetched);
             fetched = fetch_with_transient_retry(job, None, 2)?;
         }
     }
@@ -1164,7 +1167,7 @@ pub(crate) fn fetch_index_bytes_range(
     control: &Path,
 ) -> Result<Vec<u8>, EngineError> {
     check_control(control)?;
-    fetch_bytes_range_with_transport(url, headers, proxy, start, length, true, Some(control))
+    fetch_bytes_range_with_transport(url, headers, proxy, start, length, false, Some(control))
 }
 
 fn fetch_bytes_range_with_transport(
@@ -1311,7 +1314,7 @@ pub(crate) fn download_bytes_range_with_sync(
         .and_then(|last| start.checked_add(last))
         .ok_or_else(|| EngineError::RangeUnsupported("byte range is empty or overflows".into()))?;
     check_job_control(job)?;
-    let fetched = fetch_exact_range(job, start, end, true)?;
+    let fetched = fetch_exact_range(job, start, end, false)?;
     let mut file =
         fs::File::create(&job.output).map_err(|error| EngineError::Failed(error.to_string()))?;
     let mut body = fetched.body.take(length.saturating_add(1));
@@ -1807,7 +1810,7 @@ fn curl_low_speed_args(throttled: bool) -> &'static [&'static str] {
 fn curl_cached_direct_status(status: u16) -> bool {
     matches!(
         status,
-        200..=399 | 401 | 404 | 410 | 429 | 451 | 500..=599
+        200..=399 | 401 | 404 | 410 | 416 | 429 | 451 | 500..=599
     )
 }
 
@@ -1913,11 +1916,14 @@ fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
     };
     if let Some(code) = message
         .strip_prefix("WinHttpSendRequest ")
+        .or_else(|| message.strip_prefix("WinHttpReceiveResponse "))
         .and_then(|rest| rest.trim().parse::<u32>().ok())
     {
+        // Only genuine TLS/certificate/Schannel failures — never generic keep-alive drops
+        // (12030 / 12152) or client-auth prompts (12044) that would poison waf_curl_cache.
         return matches!(
             code,
-            12030 | 12037..=12062 | 12152 | 12157 | 12169 | 12170 | 12175 | 12179 | 12188
+            12037..=12043 | 12045..=12062 | 12157 | 12169 | 12170 | 12175 | 12179 | 12188
         );
     }
     let lower = message.to_ascii_lowercase();
@@ -1925,7 +1931,8 @@ fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
         || lower.contains("ssl")
         || lower.contains("handshake")
         || lower.contains("certificate")
-        || lower.contains("secure")
+        || lower.contains("secure channel")
+        || lower.contains("schannel")
 }
 
 fn fetch_browser_first(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {

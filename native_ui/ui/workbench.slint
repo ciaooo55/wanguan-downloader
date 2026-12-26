@@ -76,7 +76,15 @@ component HeaderCell inherits Rectangle {
     in property <length> label-x: 16px;
     in property <length> hit-x: 0px;
     callback clicked;
-    height: 34px;
+    height: 35px;
+    preferred-width: max(48px, measure.preferred-width + root.label-x + 6px + (root.sortable && root.sort-direction != "" ? 17px : 0px));
+    measure := Text {
+        visible: false;
+        accessible-role: none;
+        text: root.label;
+        font-size: Tokens.text-caption;
+        font-weight: 600;
+    }
     if !root.sortable: Text {
         x: root.label-x; width: max(0px, parent.width - root.label-x - 6px);
         height: parent.height; text: root.label; color: Tokens.muted;
@@ -104,8 +112,8 @@ component HeaderCell inherits Rectangle {
         HorizontalLayout {
             x: root.label-x - root.hit-x;
             width: max(0px, parent.width - self.x - 6px); height: parent.height;
-            spacing: 4px; alignment: start;
-            Text {
+            spacing: root.sort-direction != "" ? 4px : 0px; alignment: start;
+            label-text := Text {
                 text: root.label; color: root.sort-direction != "" || touch.has-hover ? Tokens.ink : Tokens.muted;
                 font-size: Tokens.text-caption; font-weight: 600;
                 vertical-alignment: center; overflow: elide;
@@ -605,27 +613,26 @@ export component WorkbenchWindow inherits Window {
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
-                                                    // 紧凑行：左侧标签自适应省略，右侧按表头可用宽度展示排序列头（不裁切、不与停靠检视抽屉冲突）。
+                                                    // 紧凑行：左侧标签自适应省略，右侧按表头可用宽度与文本固有宽度展示排序列头（中英文均不裁切省略）。
                                                     if root.compact-task-rows: HorizontalLayout {
-                                                        x: 88px; width: max(0px, parent.width - 96px); height: parent.height;
+                                                        x: 88px; width: max(0px, parent.width - 96px); height: parent.height - 1px;
                                                         spacing: 2px;
                                                         Text {
                                                             text: @tr("ui" => "下载任务"); font-size: Tokens.text-caption; font-weight: 600; color: Tokens.muted;
                                                             vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide;
                                                         }
-                                                        for item in (parent.width >= 320px ? [
-                                                            { id: "name", label: @tr("ui" => "名称"), width: 56px, active-width: 72px },
-                                                            { id: "progress", label: @tr("ui" => "进度"), width: 68px, active-width: 86px },
-                                                            { id: "speed", label: @tr("ui" => "速度"), width: 58px, active-width: 74px },
-                                                            { id: "size", label: @tr("ui" => "大小"), width: 52px, active-width: 68px },
+                                                        for item in (parent.width >= 360px ? [
+                                                            { id: "name", label: @tr("ui" => "名称") },
+                                                            { id: "progress", label: @tr("ui" => "进度") },
+                                                            { id: "speed", label: @tr("ui" => "速度") },
+                                                            { id: "size", label: @tr("ui" => "大小") },
                                                         ] : [
-                                                            { id: "name", label: @tr("ui" => "名称"), width: 56px, active-width: 72px },
-                                                            { id: "speed", label: @tr("ui" => "速度"), width: 58px, active-width: 74px },
+                                                            { id: "name", label: @tr("ui" => "名称") },
+                                                            { id: "speed", label: @tr("ui" => "速度") },
                                                         ]): HeaderCell {
                                                             label: item.label;
                                                             label-x: 8px;
                                                             hit-x: 0px;
-                                                            width: root.sort-column == item.id ? item.active-width : item.width;
                                                             horizontal-stretch: 0;
                                                             sort-direction: root.sort-column == item.id ? (root.sort-descending ? "desc" : "asc") : "";
                                                             clicked => { root.sort(item.id); }

@@ -12,6 +12,7 @@ export struct TransferOptions {
 export component TransferFields inherits VerticalLayout {
     in-out property <TransferOptions> options;
     in property <bool> enabled: true;
+    callback accepted();
     spacing: Tokens.control-gap;
     HorizontalLayout {
         spacing: Tokens.control-gap;
@@ -22,10 +23,10 @@ export component TransferFields inherits VerticalLayout {
             Text { text: @tr("ui" => "每行一个，格式 Name: Value"); color: Tokens.faint; font-size: Tokens.text-caption; }
         }
     }
-    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "代理"); width: 88px; } LineEdit { enabled: root.enabled; height: Tokens.control-height; text <=> root.options.proxy; accessible-label: @tr("ui" => "代理"); placeholder-text: @tr("ui" => "留空使用设置"); } }
+    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "代理"); width: 88px; } LineEdit { enabled: root.enabled; height: Tokens.control-height; text <=> root.options.proxy; accessible-label: @tr("ui" => "代理"); placeholder-text: @tr("ui" => "留空使用设置"); accepted(_) => { root.accepted(); } } }
     HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "限速 KiB/s"); width: 88px; } SpinBox { enabled: root.enabled; value <=> root.options.speed-limit; accessible-label: @tr("ui" => "任务限速 KiB/s"); height: Tokens.control-height; minimum: 0; maximum: 1000000; } Text { text: @tr("ui" => "0 沿用设置"); color: Tokens.faint; font-size: Tokens.text-caption; vertical-alignment: center; } }
-    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "计划开始"); width: 88px; } LineEdit { enabled: root.enabled; height: Tokens.control-height; text <=> root.options.start-at; accessible-label: @tr("ui" => "计划开始"); placeholder-text: @tr("ui" => "HH:mm 或 完整日期时间（含时区）"); } }
-    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "计划停止"); width: 88px; } LineEdit { enabled: root.enabled; height: Tokens.control-height; text <=> root.options.stop-at; accessible-label: @tr("ui" => "计划停止"); placeholder-text: @tr("ui" => "HH:mm 或 完整日期时间（含时区）"); } }
+    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "计划开始"); width: 88px; } LineEdit { enabled: root.enabled; height: Tokens.control-height; text <=> root.options.start-at; accessible-label: @tr("ui" => "计划开始"); placeholder-text: @tr("ui" => "HH:mm 或 完整日期时间（含时区）"); accepted(_) => { root.accepted(); } } }
+    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "计划停止"); width: 88px; } LineEdit { enabled: root.enabled; height: Tokens.control-height; text <=> root.options.stop-at; accessible-label: @tr("ui" => "计划停止"); placeholder-text: @tr("ui" => "HH:mm 或 完整日期时间（含时区）"); accepted(_) => { root.accepted(); } } }
 }
 
 export component TaskEditorWindow inherits Window {
@@ -293,12 +294,13 @@ export component TaskEditorWindow inherits Window {
                                     if root.mode != "curl": HorizontalLayout {
                                         spacing: Tokens.control-gap;
                                         FieldLabel { label: @tr("ui" => "正文文件"); width: 88px; }
-                                        LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.body-path; accessible-label: @tr("ui" => "正文文件"); placeholder-text: @tr("ui" => "POST 等请求的可重放正文文件"); }
+                                        LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.body-path; accessible-label: @tr("ui" => "正文文件"); placeholder-text: @tr("ui" => "POST 等请求的可重放正文文件"); accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } }
                                         AppButton { label: @tr("ui" => "浏览…"); icon: "folder"; enabled: !root.busy && root.show-advanced; clicked => { root.action("body_file"); } }
                                     }
                                     TransferFields {
                                         enabled: !root.busy && root.show-advanced;
                                         options <=> root.transfer;
+                                        accepted => { if !root.busy && root.url != "" { root.action("create"); } }
                                     }
                                     HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: "Cookie"; width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.cookie; accessible-label: "Cookie"; input-type: password; accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } } }
                                     HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "校验值"); width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.checksum; accessible-label: @tr("ui" => "校验值"); placeholder-text: @tr("ui" => "SHA-256、SHA-1 或 MD5"); accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } } }

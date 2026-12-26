@@ -7262,6 +7262,31 @@ fn probe_416_non_empty_falls_back_to_plain_get_and_transient_503_retries_get_onl
     assert!(!is_transient_fetch_error(&EngineError::Failed(
         "WinHttpSendRequest 12038".into()
     )));
+    assert!(!is_transient_fetch_error(&EngineError::Failed(
+        "WinHttpSendRequest 12029".into()
+    )));
+    assert!(is_transient_fetch_error(&EngineError::Failed(
+        "curl: (56) Recv failure: Connection was reset".into()
+    )));
+    // `is_tls_handshake_error` must reject generic transport drops (12030/12152) and
+    // `"invalid or insecure redirect"`, while keeping genuine TLS/Schannel errors.
+    assert!(!is_tls_handshake_error(
+        "https://cdn.test/file.bin",
+        &EngineError::Failed("WinHttpSendRequest 12030".into())
+    ));
+    assert!(!is_tls_handshake_error(
+        "https://cdn.test/file.bin",
+        &EngineError::Failed("WinHttpSendRequest 12152".into())
+    ));
+    assert!(!is_tls_handshake_error(
+        "https://cdn.test/file.bin",
+        &EngineError::Failed("invalid or insecure redirect".into())
+    ));
+    assert!(is_tls_handshake_error(
+        "https://cdn.test/file.bin",
+        &EngineError::Failed("WinHttpSendRequest 12175".into())
+    ));
+    assert!(curl_cached_direct_status(416));
 }
 
 #[test]

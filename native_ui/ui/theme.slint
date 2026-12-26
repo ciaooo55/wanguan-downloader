@@ -1379,6 +1379,8 @@ export component HotSpinBox inherits Rectangle {
             root.value = next;
             input.text = "\{root.value}";
             root.edited(root.value);
+        } else if input.text != "\{root.value}" {
+            input.text = "\{root.value}";
         }
     }
     function commit-text() {
@@ -1462,7 +1464,13 @@ export component HotSpinBox inherits Rectangle {
                             if !self.has-focus { root.commit-text(); }
                         }
                         edited => {
-                            if self.text != "" && self.text.is-float() {
+                            if self.text == "" && root.minimum <= 0 {
+                                let next = Math.clamp(0, root.minimum, root.maximum);
+                                if next != root.value {
+                                    root.value = next;
+                                    root.edited(root.value);
+                                }
+                            } else if self.text != "" && self.text.is-float() {
                                 root.value = Math.clamp(round(self.text.to-float()), root.minimum, root.maximum);
                                 root.edited(root.value);
                             }

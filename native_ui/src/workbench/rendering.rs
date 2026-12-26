@@ -449,11 +449,10 @@ impl Workbench {
                 .iter()
                 .any(|task| task_action_allowed(task, "delete")),
         );
-        let all = state.all_tasks();
         self.window
-            .set_start_count(all.iter().copied().filter(can_start).count() as i32);
+            .set_start_count(state.tasks.values().filter(|task| can_start(task)).count() as i32);
         self.window
-            .set_pause_count(all.iter().copied().filter(can_pause).count() as i32);
+            .set_pause_count(state.tasks.values().filter(|task| can_pause(task)).count() as i32);
         let speed: u64 = state
             .tasks
             .values()

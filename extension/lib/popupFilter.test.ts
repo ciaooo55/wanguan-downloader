@@ -100,5 +100,22 @@ describe('popup resource filtering', () => {
       { url: 'https://cdn.example/b.m3u8', bandwidth: 2_000_000 },
     ], 4)
     expect(heightless.map(p => p.label)).toEqual(['2.0 Mbps #1', '2.0 Mbps #2'])
+
+    // Duplicate selection keys must be deduplicated BEFORE picking/labeling so no
+    // orphan "#1" pill is produced and lower tiers keep their slot.
+    const dupKeys = selectQuickQualityPills([
+      { url: 'https://cdn.example/master.mpd', height: 1080, bandwidth: 5_000_000, width: 1920 },
+      { url: 'https://cdn.example/master.mpd', height: 1080, bandwidth: 5_000_000, width: 1916 },
+      { url: 'https://cdn.example/master.mpd', height: 720, bandwidth: 3_000_000 },
+      { url: 'https://cdn.example/master.mpd', height: 480, bandwidth: 1_500_000 },
+    ], 4, v => `${v.url}:${v.height}:${v.bandwidth}`)
+    expect(dupKeys.map(p => p.label)).toEqual(['1080P', '720P', '480P'])
+
+    // Quality strings without explicit height still sort above lower explicit heights.
+    const qualityOnly = selectQuickQualityPills([
+      { url: 'https://cdn.example/360.m3u8', height: 360, bandwidth: 800_000 },
+      { url: 'https://cdn.example/1080.m3u8', quality: '1080p60', bandwidth: 6_000_000 },
+    ], 4)
+    expect(qualityOnly.map(p => p.label)).toEqual(['1080P60', '360P'])
   })
 })

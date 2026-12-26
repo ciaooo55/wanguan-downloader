@@ -13885,6 +13885,7 @@ fn auto_retry_governance_skips_permanent_failures_while_retrying_transient_error
             "NETWORK_TIMEOUT",
         ),
         ("curl response stalled", "NETWORK_TIMEOUT"),
+        ("curl response headers stalled", "NETWORK_TIMEOUT"),
         ("curl did not exit", "NETWORK_TIMEOUT"),
         ("WinHttpSendRequest 12007", "DNS_FAILED"),
         ("WinHttpSendRequest 12029", "NETWORK_ERROR"),

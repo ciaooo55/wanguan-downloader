@@ -221,6 +221,12 @@ fn download_hls_scoped_with_control(
     let load_initial = |target: &str| -> Result<Option<Playlist>, String> {
         let mut attempt = 0u32;
         loop {
+            match live_ctl.effective_action().as_str() {
+                "cancel" => return Err("canceled".into()),
+                "pause" => return Err("paused".into()),
+                "finish" if options.live || !saved_timeline.entries.is_empty() => return Ok(None),
+                _ => {}
+            }
             attempt += 1;
             let loaded = load_playlist(target, headers, proxy);
             match live_ctl.effective_action().as_str() {
@@ -233,7 +239,7 @@ fn download_hls_scoped_with_control(
                 Ok(playlist) => return Ok(Some(playlist)),
                 Err(error)
                     if attempt < 3
-                        && crate::media::transfer::is_retryable_live_manifest_error(&error) =>
+                        && crate::media::transfer::is_transient_manifest_error(&error) =>
                 {
                     let delay = if cfg!(test) {
                         std::time::Duration::from_millis(1)

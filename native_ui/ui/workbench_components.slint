@@ -184,6 +184,11 @@ export component SearchField inherits Rectangle {
                             self.scroll-offset = 0px;
                         }
                     }
+                    changed end-offset => {
+                        if self.end-offset >= 0px {
+                            self.scroll-offset = 0px;
+                        }
+                    }
                     x: min(0px, max(self.end-offset, self.scroll-offset));
                     width: max(parent.width - self.text-cursor-width, self.preferred-width);
                     height: parent.height;

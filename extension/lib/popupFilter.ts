@@ -87,21 +87,45 @@ export interface QuickQualityPill {
   label: string
 }
 
+function effectiveVariantHeight(variant: MediaVariant): number {
+  const explicit = Number(variant.height || 0)
+  if (explicit > 0) return explicit
+  const raw = String(variant.quality || '').replace(/^最高\s*/, '').trim()
+  if (/^4k$/i.test(raw)) return 2160
+  if (/^2k$/i.test(raw)) return 1440
+  const matched = raw.match(/(\d{3,4})p/i)
+  return matched ? Number(matched[1]) : 0
+}
+
 /**
- * Pick up to `maxCount` quick-select variants, preferring one per distinct height
- * while keeping strict descending (height, bandwidth) order and unique labels.
+ * Pick up to `maxCount` quick-select variants, deduplicating variants that share
+ * the same canonical selection key, preferring one per distinct height while
+ * keeping strict descending (height, bandwidth) order and unique labels.
  */
 export function selectQuickQualityPills(
   variants: MediaVariant[],
   maxCount = 4,
+  keyOf?: (variant: MediaVariant) => string,
 ): QuickQualityPill[] {
+  if (maxCount <= 0 || !variants.length) return []
   const sorted = [...variants].sort(
-    (a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0),
+    (a, b) => effectiveVariantHeight(b) - effectiveVariantHeight(a) || (b.bandwidth || 0) - (a.bandwidth || 0),
   )
+  const unique: MediaVariant[] = []
+  const seenKeys = new Set<string>()
+  for (const variant of sorted) {
+    if (keyOf) {
+      const key = keyOf(variant)
+      if (seenKeys.has(key)) continue
+      seenKeys.add(key)
+    }
+    unique.push(variant)
+  }
+
   const picked: MediaVariant[] = []
   const seenHeights = new Set<number>()
-  for (const variant of sorted) {
-    const height = Number(variant.height || 0)
+  for (const variant of unique) {
+    const height = effectiveVariantHeight(variant)
     if (height > 0 && !seenHeights.has(height)) {
       seenHeights.add(height)
       picked.push(variant)
@@ -109,7 +133,7 @@ export function selectQuickQualityPills(
     }
   }
   if (picked.length < maxCount) {
-    for (const variant of sorted) {
+    for (const variant of unique) {
       if (picked.includes(variant)) continue
       picked.push(variant)
       if (picked.length >= maxCount) break
@@ -117,7 +141,7 @@ export function selectQuickQualityPills(
   }
   // Keep final pills in strict descending (height, bandwidth) order.
   picked.sort(
-    (a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0),
+    (a, b) => effectiveVariantHeight(b) - effectiveVariantHeight(a) || (b.bandwidth || 0) - (a.bandwidth || 0),
   )
 
   const baseLabels = picked.map(compactQualityLabel)
@@ -125,12 +149,12 @@ export function selectQuickQualityPills(
   for (const label of baseLabels) baseCounts.set(label, (baseCounts.get(label) || 0) + 1)
 
   // Step 1: for colliding resolution/quality labels, disambiguate with compact bitrate
-  // only when the base label does not already come from bandwidth.
+  // only when the base label is not already a bitrate string.
+  const bitrateLike = /^\d+(?:\.\d+)?\s*[KMGT]?bps$/i
   const step1Labels = picked.map((variant, index) => {
     const base = baseLabels[index]
     if ((baseCounts.get(base) || 0) <= 1) return base
-    const hasResolutionOrQuality = Boolean(String(variant.quality || '').trim()) || Number(variant.height || 0) > 0
-    if (hasResolutionOrQuality && variant.bandwidth) {
+    if (!bitrateLike.test(base) && variant.bandwidth) {
       return `${base} ${formatBitrate(variant.bandwidth).replace(/\s+/g, '')}`
     }
     return base

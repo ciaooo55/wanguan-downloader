@@ -886,7 +886,11 @@ async function main() {
     state.drmBadge.hidden = !isDrmProtected
     const allVariants = isDrmProtected ? [] : (item.variants || [])
     if (allVariants.length >= 2) {
-      const topVariants = selectQuickQualityPills(allVariants, 4).map(({ variant, label }) => {
+      const topVariants = selectQuickQualityPills(
+        allVariants,
+        4,
+        variant => downloadSelectionKey(selectMediaVariant(item, variant)),
+      ).map(({ variant, label }) => {
         const variantResource = selectMediaVariant(item, variant)
         return {
           key: downloadSelectionKey(variantResource),
@@ -1681,7 +1685,7 @@ async function main() {
       ? [...windowTabs].reverse().find(candidate => /^https?:\/\//i.test(candidate.url || ''))
       : undefined)
     || activeTab
-  const pageUrl = tab?.url || ''
+  let pageUrl = tab?.url || ''
   pageTabId = /^https?:\/\//i.test(pageUrl) ? tab?.id : undefined
   if (tabs[1].getAttribute('aria-selected') === 'true') selectPanel(1)
   if (pageTabId === undefined) subtitlePanel.replaceChildren(el('p', 'panel-hint', '请在包含播放器的网页中使用字幕翻译。'))
@@ -1702,7 +1706,7 @@ async function main() {
   title.textContent = host || '当前页面不支持媒体识别'
   title.title = pageUrl
   const downloadErrorKey = `download-error:${tab?.id}`
-  const tabResourceKey = tab?.id !== undefined && tab.id >= 0 && pageUrl ? pageResourceKey(tab.id, pageUrl) : ''
+  let tabResourceKey = tab?.id !== undefined && tab.id >= 0 && pageUrl ? pageResourceKey(tab.id, pageUrl) : ''
   const resourceListSignature = (items: MediaResource[]) =>
     items
       .map(item => [
@@ -1710,11 +1714,17 @@ async function main() {
         item.url,
         item.title || '',
         item.filename || '',
+        item.mimeType || '',
         item.audioUrl || '',
+        item.quality || '',
+        item.width || 0,
         item.height || 0,
         item.bandwidth || 0,
+        item.duration || 0,
         item.size || item.estimatedSize || 0,
-        item.variants?.length || 0,
+        (item.variants || [])
+          .map(v => `${v.variantId || ''}:${v.url}:${v.audioUrl || ''}:${v.width || 0}x${v.height || 0}:${v.bandwidth || 0}:${v.quality || ''}`)
+          .join(','),
         item.inspected ? '1' : '0',
         isDefaultPopupResource(item) ? '1' : '0',
         item.isLive === true ? '1' : item.isLive === false ? '0' : '',
@@ -1723,25 +1733,79 @@ async function main() {
       .join('\n')
   let liveRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let pendingLiveResources: MediaResource[] | null = null
+  let deferredLiveRender = false
+  const cancelLiveResourceRefresh = () => {
+    if (liveRefreshTimer) {
+      clearTimeout(liveRefreshTimer)
+      liveRefreshTimer = undefined
+    }
+    pendingLiveResources = null
+    deferredLiveRender = false
+  }
+  const applyLiveResources = (next: MediaResource[], scheduledGeneration: number) => {
+    if (scheduledGeneration !== listGeneration || resourceState === 'scanning' || document.hidden) return
+    if (resourceListSignature(next) === resourceListSignature(resources)) return
+    // Advance listGeneration so an in-flight initial Promise.all([list, ping])
+    // cannot overwrite newer live-updated resources with a stale snapshot.
+    listGeneration += 1
+    resources = next
+    resourceState = 'ready'
+    if (document.activeElement instanceof HTMLSelectElement) {
+      deferredLiveRender = true
+      const flush = () => {
+        if (!deferredLiveRender) return
+        deferredLiveRender = false
+        renderList()
+      }
+      document.activeElement.addEventListener('blur', flush, { once: true })
+      document.activeElement.addEventListener('change', flush, { once: true })
+      return
+    }
+    renderList()
+  }
   const scheduleLiveResourceRefresh = (rawNext: unknown) => {
-    if (!tabResourceKey || resourceState === 'scanning' || document.hidden) return
-    if (rawNext !== undefined && !Array.isArray(rawNext)) return
-    pendingLiveResources = Array.isArray(rawNext)
-      ? compactResources(pruneExpiredResources(rawNext as MediaResource[]), 40)
-      : []
+    const isScanning = () => resourceState === 'scanning'
+    if (!tabResourceKey || isScanning() || document.hidden) return
+    if (rawNext === undefined) {
+      // Cancel any pre-deletion timer immediately; a key removal may be an SPA
+      // `history.replaceState` URL migration (oldKey -> newKey) or navigation to a new page.
+      cancelLiveResourceRefresh()
+      const scheduledGeneration = listGeneration
+      const deletedKey = tabResourceKey
+      if (tab?.id !== undefined && tab.id >= 0 && browser.tabs?.get) {
+        void browser.tabs.get(tab.id).then(async latestTab => {
+          if (scheduledGeneration !== listGeneration || isScanning() || document.hidden) return
+          const latestUrl = latestTab?.url || ''
+          const migratedKey = latestUrl ? pageResourceKey(tab.id!, latestUrl) : ''
+          if (migratedKey && migratedKey !== deletedKey) {
+            pageUrl = latestUrl
+            tabResourceKey = migratedKey
+            const stored = await browser.storage.session.get(migratedKey).catch(() => ({} as Record<string, unknown>))
+            if (
+              scheduledGeneration !== listGeneration
+              || isScanning()
+              || document.hidden
+              || tabResourceKey !== migratedKey
+              || pendingLiveResources !== null
+            ) return
+            scheduleLiveResourceRefresh(Array.isArray(stored[migratedKey]) ? stored[migratedKey] : [])
+            return
+          }
+          scheduleLiveResourceRefresh([])
+        }).catch(() => undefined)
+      }
+      return
+    }
+    if (!Array.isArray(rawNext)) return
+    const scheduledGeneration = listGeneration
+    pendingLiveResources = compactResources(pruneExpiredResources(rawNext as MediaResource[]), 40)
     if (liveRefreshTimer) clearTimeout(liveRefreshTimer)
     liveRefreshTimer = setTimeout(() => {
       liveRefreshTimer = undefined
       const next = pendingLiveResources
       pendingLiveResources = null
-      if (!next || resourceState === 'scanning' || document.hidden) return
-      if (resourceListSignature(next) === resourceListSignature(resources)) return
-      // Advance listGeneration so an in-flight initial Promise.all([list, ping])
-      // cannot overwrite newer live-updated resources with a stale snapshot.
-      listGeneration += 1
-      resources = next
-      resourceState = 'ready'
-      renderList()
+      if (!next) return
+      applyLiveResources(next, scheduledGeneration)
     }, 150)
   }
   void browser.storage.session.get([downloadErrorKey, COOKIE_DOWNGRADED_HOSTS_KEY]).then(stored => {
@@ -1809,6 +1873,7 @@ async function main() {
   let listGeneration = 0
   rescanPage = async () => {
     if (!canScanPage || tab?.id == null || resourceState === 'scanning') return
+    cancelLiveResourceRefresh()
     listGeneration += 1
     const scanGeneration = listGeneration
     showCandidates = true
@@ -1979,7 +2044,10 @@ async function main() {
   }
   void refreshBrowserTransfers()
   const transfersTimer = window.setInterval(() => void refreshBrowserTransfers(), 1000)
-  window.addEventListener('pagehide', () => clearInterval(transfersTimer), { once: true })
+  window.addEventListener('pagehide', () => {
+    clearInterval(transfersTimer)
+    cancelLiveResourceRefresh()
+  }, { once: true })
   void browser.runtime.sendMessage({ type: 'download-states', tabId: tab?.id }).then(pending => {
     if (!Array.isArray(pending)) return
     const liveKeys = new Set(Object.keys(sending))

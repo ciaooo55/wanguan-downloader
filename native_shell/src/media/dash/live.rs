@@ -1316,7 +1316,7 @@ pub(super) fn refresh_live_manifest(
                 url,
                 headers,
                 proxy,
-                false,
+                true,
                 crate::media::MAX_MANIFEST_BYTES,
             ) {
                 Ok((status, body, final_url)) if status == 200 || status == 206 => {

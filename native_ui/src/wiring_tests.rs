@@ -1245,17 +1245,22 @@ mod control_interaction {
     use std::{cell::RefCell, rc::Rc};
 
     slint::slint! {
-        import { AppButton, ChoiceButton, HotCheckBox, HotComboBox } from "../ui/theme.slint";
+        import { AppButton, ChoiceButton, HotCheckBox, HotComboBox, HotSpinBox } from "../ui/theme.slint";
         export component ControlsWindow inherits Window {
-            width: 300px; height: 280px;
+            width: 300px; height: 340px;
             in property <bool> controls-enabled: true;
             in property <int> bound-index: 0;
+            in-out property <int> spin-value: 500;
             out property <int> current-index: combo.current-index;
             out property <string> current-value: combo.current-value;
             out property <bool> checked: checkbox.checked;
             callback fired(string);
+            callback spin-edited(int);
+            callback spin-applied(int);
             callback focus-combo();
+            callback focus-spin();
             focus-combo => { combo.focus(); }
+            focus-spin => { spin.focus(); }
             FocusScope {
                 width: parent.width; height: parent.height;
                 key-pressed(event) => {
@@ -1274,6 +1279,19 @@ mod control_interaction {
                     current-index: root.bound-index;
                     changed bound => { self.current-index = root.bound-index; }
                     selected(value) => { root.fired(value); }
+                }
+                spin := HotSpinBox {
+                    x: 20px; y: 274px; width: 160px;
+                    minimum: 0; maximum: 1000; step-size: 50;
+                    enabled: root.controls-enabled;
+                    value <=> root.spin-value;
+                    edited(v) => { root.spin-edited(v); }
+                }
+                AppButton {
+                    x: 190px; y: 274px; width: 90px;
+                    label: "应用";
+                    enabled: root.controls-enabled;
+                    clicked => { root.spin-applied(root.spin-value); }
                 }
             }
         }
@@ -1381,6 +1399,61 @@ mod control_interaction {
         assert_eq!(fired.borrow().len(), 1);
         window.hide().unwrap();
     }
+
+    #[test]
+    fn spinbox_arrow_keys_step_and_empty_commits_zero() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let window = ControlsWindow::new().unwrap();
+        let edits = Rc::new(RefCell::new(Vec::new()));
+        let applied = Rc::new(RefCell::new(Vec::new()));
+        window.on_spin_edited({
+            let edits = edits.clone();
+            move |v| edits.borrow_mut().push(v)
+        });
+        window.on_spin_applied({
+            let applied = applied.clone();
+            move |v| applied.borrow_mut().push(v)
+        });
+        window.show().unwrap();
+        window
+            .window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        slint::platform::update_timers_and_animations();
+        window.invoke_focus_spin();
+        press(&window, Key::UpArrow.into());
+        assert_eq!(window.get_spin_value(), 550);
+        press(&window, Key::DownArrow.into());
+        assert_eq!(window.get_spin_value(), 500);
+        // Clear all digits via Backspace (500 -> 50 -> 5 -> "") and immediately click the
+        // adjacent "应用" button without pressing Enter first: must submit 0, not stale 5/500.
+        for _ in 0..5 {
+            press(&window, Key::Backspace.into());
+            press(&window, Key::Delete.into());
+        }
+        assert_eq!(window.get_spin_value(), 0);
+        let apply_pos = slint::LogicalPosition::new(235., 290.);
+        window.window().dispatch_event(WindowEvent::PointerPressed {
+            position: apply_pos,
+            button: PointerEventButton::Left,
+        });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position: apply_pos,
+                button: PointerEventButton::Left,
+            });
+        assert_eq!(
+            *applied.borrow(),
+            [0],
+            "clearing SpinBox and clicking Apply must submit 0 immediately"
+        );
+        // Stepping up from cleared zero steps to 50 instead of jumping from stale 500.
+        window.invoke_focus_spin();
+        press(&window, Key::UpArrow.into());
+        assert_eq!(window.get_spin_value(), 50);
+        assert_eq!(edits.borrow().last().copied(), Some(50));
+        window.hide().unwrap();
+    }
 }
 
 #[test]
@@ -1451,63 +1524,4 @@ fn task_editor_focus_url_and_enter_submits_create() {
     press(Key::Return.into());
     assert_eq!(actions.borrow().len(), 1);
     editor.hide().unwrap();
-}
-
-mod spinbox_interaction {
-    use slint::{
-        platform::{Key, WindowEvent},
-        ComponentHandle,
-    };
-    use std::{cell::RefCell, rc::Rc};
-
-    slint::slint! {
-        import { HotSpinBox } from "../ui/theme.slint";
-        export component SpinBoxHost inherits Window {
-            width: 240px; height: 80px;
-            in-out property <int> value: 500;
-            callback edited(int);
-            public function focus-spin() { spin.focus(); }
-            spin := HotSpinBox {
-                x: 20px; y: 20px; width: 160px;
-                minimum: 0; maximum: 1000; step-size: 50;
-                value <=> root.value;
-                edited(v) => { root.edited(v); }
-            }
-        }
-    }
-
-    #[test]
-    fn spinbox_arrow_keys_step_and_empty_commits_zero() {
-        crate::offscreen::OffscreenPlatform::init_test();
-        let host = SpinBoxHost::new().unwrap();
-        let edits = Rc::new(RefCell::new(Vec::new()));
-        host.on_edited({
-            let edits = edits.clone();
-            move |v| edits.borrow_mut().push(v)
-        });
-        host.show().unwrap();
-        host.window()
-            .dispatch_event(WindowEvent::WindowActiveChanged(true));
-        slint::platform::update_timers_and_animations();
-        host.invoke_focus_spin();
-        let press = |text: slint::SharedString| {
-            host.window()
-                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
-            host.window()
-                .dispatch_event(WindowEvent::KeyReleased { text });
-        };
-        press(Key::UpArrow.into());
-        assert_eq!(host.get_value(), 550);
-        press(Key::DownArrow.into());
-        assert_eq!(host.get_value(), 500);
-        // Clear all digits and press Enter -> commits 0 instead of reverting to 500.
-        for _ in 0..5 {
-            press(Key::Backspace.into());
-            press(Key::Delete.into());
-        }
-        press(Key::Return.into());
-        assert_eq!(host.get_value(), 0);
-        assert_eq!(edits.borrow().last().copied(), Some(0));
-        host.hide().unwrap();
-    }
 }

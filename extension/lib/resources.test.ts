@@ -57,6 +57,40 @@ describe('resource rules', () => {
     const selected = selectMediaVariant(master, master.variants![0])
     expect(selected).toMatchObject({ url: 'https://cdn.test/video/720.m3u8',
       manifestUrl: master.url, preferredBandwidth: 2500000, preferredHeight: 720 })
+    // Selecting a lower variant must recalculate estimatedSize for that variant instead
+    // of inheriting stale parent 1080p size/width/quality.
+    const richMaster = resource({
+      kind: 'hls',
+      url: 'https://cdn.test/rich.m3u8',
+      width: 1920,
+      height: 1080,
+      bandwidth: 5_200_000,
+      quality: '最高 1080p',
+      duration: 600,
+      size: 400_000_000,
+      estimatedSize: 390_000_000,
+    })
+    const lowVariant = selectMediaVariant(richMaster, {
+      url: 'https://cdn.test/480.m3u8',
+      height: 480,
+      bandwidth: 1_200_000,
+    })
+    expect(lowVariant.size).toBeUndefined()
+    expect(lowVariant.width).toBeUndefined()
+    expect(lowVariant.quality).toBeUndefined()
+    expect(lowVariant.estimatedSize).toBe(Math.round((1_200_000 / 8) * 600))
+    const bitrateOnlyVariant = selectMediaVariant(richMaster, {
+      url: 'https://cdn.test/low-kbps.m3u8',
+      bandwidth: 800_000,
+    })
+    expect(bitrateOnlyVariant.width).toBeUndefined()
+    expect(bitrateOnlyVariant.height).toBeUndefined()
+    const liveVariant = selectMediaVariant({ ...richMaster, isLive: true }, {
+      url: 'https://cdn.test/live-720.m3u8',
+      height: 720,
+      bandwidth: 2_500_000,
+    })
+    expect(liveVariant.estimatedSize).toBeUndefined()
     const dash = resource({ kind: 'dash', url: 'https://cdn.test/manifest.mpd' })
     const low = selectMediaVariant(dash, { url: dash.url, bandwidth: 500000, height: 360 })
     const high = selectMediaVariant(dash, { url: dash.url, bandwidth: 6000000, height: 1080 })

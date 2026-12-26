@@ -82,6 +82,7 @@ pub(super) fn task_failure_from_error(
         || lower.contains("timeout")
         || lower.contains("超时")
         || lower.contains("curl response stalled")
+        || lower.contains("curl response headers stalled")
         || lower.contains("curl did not exit")
     {
         (
