@@ -496,28 +496,132 @@ pub struct ResourceProbe {
     pub last_modified: String,
 }
 
+fn is_transient_fetch_error(error: &EngineError) -> bool {
+    let EngineError::Failed(message) = error else {
+        return false;
+    };
+    let lower = message.to_ascii_lowercase();
+    if message.contains("允许的域名")
+        || message.contains("白名单")
+        || message.contains("未配置代理")
+        || message.contains("不支持的代理协议")
+        || message.contains("不支持 HTTPS 系统代理")
+        || message.contains("不支持的系统代理协议")
+        || message.contains("尚不支持到 HTTPS 代理")
+        || message.contains("代理地址无效")
+        || message.contains("代理主机无效")
+        || message.contains("代理认证失败")
+        || message.contains("拒绝认证方式")
+        || message.contains("系统代理解析失败")
+        || message.contains("请求体文件")
+        || lower.contains("allowed_hosts")
+        || lower.contains("private network")
+        || lower.contains("permitted network")
+        || lower.contains("punycode")
+        || lower.contains("disallowed")
+        || lower.contains("local host")
+        || lower.contains("not configured")
+        || lower.contains("invalid winhttp proxy")
+        || lower.contains("invalid proxy")
+        || lower.contains("unsupported proxy")
+        || lower.contains("url must be http")
+        || lower.contains("invalid url")
+        || lower.contains("redirect")
+    {
+        return false;
+    }
+    extract_http_status(message).is_none_or(retryable_http_status)
+}
+
+fn sleep_before_transient_fetch_retry(
+    job: &Job,
+    attempt: u32,
+    retry_after: Option<Duration>,
+) -> Result<(), EngineError> {
+    let base = if cfg!(test) {
+        Duration::from_millis(1)
+    } else {
+        Duration::from_millis(300 * u64::from(attempt))
+    };
+    let delay = match retry_after {
+        Some(server_delay) if cfg!(test) => server_delay.min(Duration::from_millis(5)),
+        Some(server_delay) => server_delay.min(Duration::from_secs(3)),
+        None => base,
+    };
+    let deadline = Instant::now() + delay;
+    while Instant::now() < deadline {
+        check_job_control(job)?;
+        let remaining = deadline.saturating_duration_since(Instant::now());
+        thread::sleep(remaining.min(Duration::from_millis(25)));
+    }
+    check_job_control(job)
+}
+
+fn fetch_with_transient_retry(
+    job: &Job,
+    range: Option<&str>,
+    max_attempts: u32,
+) -> Result<FetchResult, EngineError> {
+    let attempts = if request_method(job) == "GET" {
+        max_attempts.max(1)
+    } else {
+        1
+    };
+    let mut attempt = 0u32;
+    loop {
+        attempt += 1;
+        check_job_control(job)?;
+        match fetch(job, range) {
+            Ok(fetched) => {
+                let long_retry_after = fetched
+                    .retry_after
+                    .is_some_and(|delay| delay > Duration::from_secs(5));
+                if attempt < attempts && retryable_http_status(fetched.status) && !long_retry_after
+                {
+                    sleep_before_transient_fetch_retry(job, attempt, fetched.retry_after)?;
+                    continue;
+                }
+                return Ok(fetched);
+            }
+            Err(error) => {
+                if attempt < attempts && is_transient_fetch_error(&error) {
+                    sleep_before_transient_fetch_retry(job, attempt, None)?;
+                    continue;
+                }
+                return Err(error);
+            }
+        }
+    }
+}
+
 fn probe_resource_response(job: &Job) -> Result<(ResourceProbe, FetchResult), EngineError> {
     check_job_control(job)?;
-    let fetched = fetch(job, Some("bytes=0-0"))?;
-    if fetched.status == 416
-        && fetched.content_range.as_deref().is_some_and(|header| {
+    let mut fetched = fetch_with_transient_retry(job, Some("bytes=0-0"), 3)?;
+    if fetched.status == 416 {
+        let is_empty_file = fetched.content_range.as_deref().is_some_and(|header| {
             let mut parts = header.split_whitespace();
             parts
                 .next()
                 .is_some_and(|unit| unit.eq_ignore_ascii_case("bytes"))
                 && parts.next() == Some("*/0")
                 && parts.next().is_none()
-        })
-    {
-        return Ok((
-            ResourceProbe {
-                total: Some(0),
-                accept_ranges: false,
-                etag: fetched.etag.clone(),
-                last_modified: fetched.last_modified.clone(),
-            },
-            fetched,
-        ));
+        });
+        if is_empty_file {
+            return Ok((
+                ResourceProbe {
+                    total: Some(0),
+                    accept_ranges: false,
+                    etag: fetched.etag.clone(),
+                    last_modified: fetched.last_modified.clone(),
+                },
+                fetched,
+            ));
+        }
+        // Some servers reject `Range: bytes=0-0` with 416 instead of 200.
+        // Fall back to a plain GET once so sequential downloads still work.
+        if request_method(job) == "GET" {
+            fetched = fetch_with_transient_retry(job, None, 2)?;
+        }
     }
     if fetched.status != 200 && fetched.status != 206 {
         return Err(EngineError::Failed(format!("HTTP {}", fetched.status)));
@@ -1041,7 +1145,7 @@ pub(crate) fn fetch_index_bytes_range(
     control: &Path,
 ) -> Result<Vec<u8>, EngineError> {
     check_control(control)?;
-    fetch_bytes_range_with_transport(url, headers, proxy, start, length, false, Some(control))
+    fetch_bytes_range_with_transport(url, headers, proxy, start, length, true, Some(control))
 }
 
 fn fetch_bytes_range_with_transport(
@@ -1177,13 +1281,18 @@ fn fetch_exact_range(
 
 /// Download an exact media range without whole-resource fallback or buffering.
 /// The caller may publish/checkpoint the file only after this succeeds.
-pub(crate) fn download_bytes_range(job: &Job, start: u64, length: u64) -> Result<(), EngineError> {
+pub(crate) fn download_bytes_range_with_sync(
+    job: &Job,
+    start: u64,
+    length: u64,
+    sync: bool,
+) -> Result<(), EngineError> {
     let end = length
         .checked_sub(1)
         .and_then(|last| start.checked_add(last))
         .ok_or_else(|| EngineError::RangeUnsupported("byte range is empty or overflows".into()))?;
     check_job_control(job)?;
-    let fetched = fetch_exact_range(job, start, end, false)?;
+    let fetched = fetch_exact_range(job, start, end, true)?;
     let mut file =
         fs::File::create(&job.output).map_err(|error| EngineError::Failed(error.to_string()))?;
     let mut body = fetched.body.take(length.saturating_add(1));
@@ -1214,8 +1323,10 @@ pub(crate) fn download_bytes_range(job: &Job, start: u64, length: u64) -> Result
             "incomplete response body: byte range length {received} != {length}"
         )));
     }
-    file.sync_data()
-        .map_err(|error| EngineError::Failed(error.to_string()))?;
+    if sync {
+        file.sync_data()
+            .map_err(|error| EngineError::Failed(error.to_string()))?;
+    }
     Ok(())
 }
 
@@ -1337,7 +1448,7 @@ fn download_sequential(
     };
     let fetched = match initial_response {
         Some(response) => response,
-        None => fetch(job, range.as_deref())?,
+        None => fetch_with_transient_retry(job, range.as_deref(), 3)?,
     };
     if resume_from > 0 && fetched.status == 200 {
         return Err(EngineError::RangeUnsupported(
@@ -1691,73 +1802,6 @@ fn fetch(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
     let mut prepared = job.clone();
     prepared.proxy = initial_proxy.clone();
     apply_browser_profile(&mut prepared.headers);
-    let origin = http_origin(&job.url).unwrap_or_default();
-    let mut tried_curl = false;
-    if !proxy_needs_curl(&initial_proxy) && !origin.is_empty() && waf_curl_cache_hit(&origin) {
-        match fetch_curl_follow(&prepared, range) {
-            Some(Ok(fetched)) if curl_cached_direct_status(fetched.status) => {
-                if curl_cached_evict_status(fetched.status) {
-                    waf_curl_cache_invalidate(&origin);
-                }
-                return Ok(fetched);
-            }
-            Some(Ok(_)) => {
-                tried_curl = true;
-                waf_curl_cache_invalidate(&origin);
-            }
-            Some(Err(error @ (EngineError::Pause | EngineError::Cancel))) => return Err(error),
-            Some(Err(_)) | None => {
-                waf_curl_cache_invalidate(&origin);
-            }
-        }
-    }
-    let first = fetch_follow(&prepared, range)?;
-    if first.status != 403 || proxy_needs_curl(&initial_proxy) || tried_curl {
-        return Ok(first);
-    }
-    match fetch_curl_follow(&prepared, range) {
-        Some(Ok(via_curl)) => {
-            if (200..400).contains(&via_curl.status) && !origin.is_empty() {
-                waf_curl_cache_record(origin);
-            }
-            Ok(via_curl)
-        }
-        Some(Err(error @ (EngineError::Pause | EngineError::Cancel))) => Err(error),
-        Some(Err(_)) | None => Ok(first),
-    }
-}
-
-fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
-    if !url
-        .trim_start()
-        .to_ascii_lowercase()
-        .starts_with("https://")
-    {
-        return false;
-    }
-    let EngineError::Failed(message) = error else {
-        return false;
-    };
-    if let Some(code) = message
-        .strip_prefix("WinHttpSendRequest ")
-        .and_then(|rest| rest.trim().parse::<u32>().ok())
-    {
-        return matches!(code, 12030 | 12037..=12062 | 12152 | 12157 | 12175);
-    }
-    let lower = message.to_ascii_lowercase();
-    lower.contains("tls")
-        || lower.contains("ssl")
-        || lower.contains("handshake")
-        || lower.contains("certificate")
-        || lower.contains("secure")
-}
-
-fn fetch_browser_first(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
-    let initial_proxy = resolve_job_proxy(job, &job.url);
-    let _network = set_media_network_scope(Some(entry_network_scope(&job.url, &initial_proxy)));
-    let mut prepared = job.clone();
-    prepared.proxy = initial_proxy.clone();
-    apply_browser_profile(&mut prepared.headers);
     if proxy_needs_curl(&initial_proxy) {
         return fetch_follow(&prepared, range);
     }
@@ -1781,9 +1825,12 @@ fn fetch_browser_first(job: &Job, range: Option<&str>) -> Result<FetchResult, En
             }
         }
     }
+    let idempotent = matches!(request_method(&prepared), "GET" | "HEAD");
     match fetch_follow(&prepared, range) {
         Ok(first) => {
-            if !matches!(first.status, 403 | 429 | 503) || tried_curl {
+            let waf_retryable =
+                first.status == 403 || (idempotent && matches!(first.status, 429 | 503));
+            if !waf_retryable || tried_curl {
                 return Ok(first);
             }
             match fetch_curl_follow(&prepared, range) {
@@ -1816,6 +1863,35 @@ fn fetch_browser_first(job: &Job, range: Option<&str>) -> Result<FetchResult, En
             }
         }
     }
+}
+
+fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
+    if !url
+        .trim_start()
+        .to_ascii_lowercase()
+        .starts_with("https://")
+    {
+        return false;
+    }
+    let EngineError::Failed(message) = error else {
+        return false;
+    };
+    if let Some(code) = message
+        .strip_prefix("WinHttpSendRequest ")
+        .and_then(|rest| rest.trim().parse::<u32>().ok())
+    {
+        return matches!(code, 12030 | 12037..=12062 | 12152 | 12157 | 12175);
+    }
+    let lower = message.to_ascii_lowercase();
+    lower.contains("tls")
+        || lower.contains("ssl")
+        || lower.contains("handshake")
+        || lower.contains("certificate")
+        || lower.contains("secure")
+}
+
+fn fetch_browser_first(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
+    fetch(job, range)
 }
 
 #[cfg(windows)]

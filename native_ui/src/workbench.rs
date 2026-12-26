@@ -917,10 +917,17 @@ impl Workbench {
             }
             if self.state.borrow().view_revision != view_revision {
                 self.render();
-            } else if let Some(index) = self.positions.borrow().get(&id).copied() {
-                if let Some(task) = self.state.borrow().tasks.get(&id) {
-                    self.rows
-                        .set_row_data(index, row(task, self.state.borrow().selected.contains(&id)));
+            } else {
+                if let Some(index) = self.positions.borrow().get(&id).copied() {
+                    if let Some(task) = self.state.borrow().tasks.get(&id) {
+                        self.rows.set_row_data(
+                            index,
+                            row(task, self.state.borrow().selected.contains(&id)),
+                        );
+                    }
+                }
+                if !matches!(event.event, CoreEvent::TaskProgress { .. }) {
+                    self.render_status();
                 }
             }
             if self.state.borrow().selected.contains(&id) {

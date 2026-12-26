@@ -370,15 +370,29 @@ export default defineContentScript({
       replaceResources(mergeResources([...resources.values()], resource, 240, false, location.href))
       return before !== resourcePresentationSignature()
     }
+    const initialDocumentLocation = `${location.origin}${location.pathname}${location.search}`
     const pageMediaTitle = () => {
-      const metadata = [
+      const stripCount = (value: string) => value.trim().replace(/^\(\d+\)\s*/, '')
+      const cleanLiveTitle = (value: string) => stripCount(value)
+        .replace(/\s*(?:[-–—|_]\s*(?:YouTube|哔哩哔哩(?:_bilibili)?|bilibili|Twitch|Vimeo|Dailymotion))+\s*$/i, '')
+        .trim()
+      const currentDocumentLocation = `${location.origin}${location.pathname}${location.search}`
+      const navigatedSpa = currentDocumentLocation !== initialDocumentLocation
+      const h1Title = stripCount(document.querySelector<HTMLElement>('h1')?.innerText || '')
+      const docTitle = cleanLiveTitle(document.title || '')
+      if (navigatedSpa) {
+        return docTitle || h1Title || stripCount(document.title || '')
+      }
+      const ssrCandidates = [
         document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.content,
         document.querySelector<HTMLMetaElement>('meta[name="twitter:title"]')?.content,
         document.querySelector<HTMLElement>('[itemprop="name"]')?.getAttribute('content'),
-        document.title,
-        document.querySelector<HTMLElement>('h1')?.innerText,
       ]
-      return metadata.find(value => value?.trim())?.trim().replace(/^\(\d+\)\s*/, '') || ''
+        .map(value => stripCount(value || ''))
+        .filter(Boolean)
+      const genericBrand = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|twitch|vimeo)$/i
+      const specificSsr = ssrCandidates.find(value => !genericBrand.test(value))
+      return specificSsr || docTitle || h1Title || ssrCandidates[0] || ''
     }
     // 把页面里收集到的链接加入面板；已识别为媒体的同一地址不再重复列一行。
     const addLinkResources = (urls: string[], evidence: string, owner: string, confidence: number) => {
@@ -1178,7 +1192,7 @@ export default defineContentScript({
         if (state.oneClickChoice && state.choices[0]) {
           event.preventDefault()
           event.stopImmediatePropagation()
-          sendResource(state.choices[0], button)
+          sendResource(resolvePreferredVariant(state.choices[0]), button)
           return
         }
         // Multi-stream players still open the full evidence panel on main click,
@@ -1197,7 +1211,7 @@ export default defineContentScript({
         if (!event.isTrusted) return
         event.preventDefault()
         event.stopPropagation()
-        if (state.choices[0]) sendResource(state.choices[0], hoverDownload)
+        if (state.choices[0]) sendResource(resolvePreferredVariant(state.choices[0]), hoverDownload)
       })
       hoverCast.addEventListener('click', event => {
         if (!event.isTrusted) return
@@ -1307,11 +1321,13 @@ export default defineContentScript({
       }
 
       const primaryChoice = choices[0]
+      const selectedPrimaryChoice = primaryChoice ? resolvePreferredVariant(primaryChoice) : undefined
+      const effectivePrimaryChoice = selectedPrimaryChoice || primaryChoice
       const fallbackLabel = oneClickChoice ? '下载视频' : '选择资源'
-      if (oneClickChoice && primaryChoice) {
+      if (oneClickChoice && primaryChoice && effectivePrimaryChoice) {
         if (state.button.dataset.resourceId !== primaryChoice.id) state.button.dataset.resourceId = primaryChoice.id
-        setAttrIfChanged(state.button, 'aria-label', primaryChoice.isLive ? '录制当前直播' : '下载当前视频')
-        applySendState(primaryChoice, state.button, fallbackLabel)
+        setAttrIfChanged(state.button, 'aria-label', effectivePrimaryChoice.isLive ? '录制当前直播' : '下载当前视频')
+        applySendState(effectivePrimaryChoice, state.button, fallbackLabel)
       } else {
         delete state.button.dataset.resourceId
         delete state.button.dataset.sendKey
@@ -1326,11 +1342,11 @@ export default defineContentScript({
       if (choices.length > 1) setTextIfChanged(state.buttonCount, String(choices.length))
       state.moreButton.hidden = !oneClickChoice
 
-      const details = overlayResourceDetails(primaryChoice)
+      const details = overlayResourceDetails(effectivePrimaryChoice)
       const qualityOptions = overlayQualityOptions(choices, 6)
       const hasInlineQualities = qualityOptions.length > 0
-      const primarySendState = primaryChoice
-        ? resourceSendStates.get(overlaySendKey(resourceFingerprint(primaryChoice), 'download'))?.state
+      const primarySendState = effectivePrimaryChoice
+        ? resourceSendStates.get(overlaySendKey(resourceFingerprint(effectivePrimaryChoice), 'download'))?.state
         : undefined
       const hoverProgressLabel = primarySendState === 'sending'
         ? '发送中'
@@ -1386,7 +1402,6 @@ export default defineContentScript({
         updateQualityPill,
       )
 
-      const selectedPrimaryChoice = primaryChoice ? resolvePreferredVariant(primaryChoice) : undefined
       const playableChoice = Boolean(selectedPrimaryChoice && isPlayableMediaResource(selectedPrimaryChoice) && !selectedPrimaryChoice.drmProtected)
       state.hoverDownload.hidden = !oneClickChoice || hasInlineQualities || Boolean(primaryChoice?.drmProtected)
       state.hoverCast.hidden = !matched || !playableChoice
@@ -1394,7 +1409,7 @@ export default defineContentScript({
       state.hoverPanelBtn.className = !oneClickChoice && !hasInlineQualities ? 'hover-action primary' : 'hover-action'
       setTextIfChanged(state.hoverPanelBtn, !oneClickChoice && !hasInlineQualities ? '查看并选择' : '更多')
       if (primaryChoice && selectedPrimaryChoice) {
-        if (!state.hoverDownload.hidden) applySendState(primaryChoice, state.hoverDownload, '下载')
+        if (!state.hoverDownload.hidden) applySendState(selectedPrimaryChoice, state.hoverDownload, '下载')
         if (!state.hoverCast.hidden) applySendState(selectedPrimaryChoice, state.hoverCast, '投屏', 'cast')
         if (!state.hoverTvbox.hidden) applySendState(selectedPrimaryChoice, state.hoverTvbox, 'TVBox', 'tvbox')
       }

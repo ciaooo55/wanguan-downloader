@@ -248,6 +248,7 @@ pub(super) fn save_dash_ranged_segment(
     control: &Path,
     start: u64,
     length: u64,
+    sync: bool,
 ) -> Result<PathBuf, crate::http_engine::MediaTransferError> {
     use crate::http_engine::{EngineError, Job, MediaTransferError};
     match read_control(control).as_str() {
@@ -290,7 +291,7 @@ pub(super) fn save_dash_ranged_segment(
             installer_download: false,
             origin_boundary: String::new(),
         };
-        crate::http_engine::download_bytes_range(&job, start, length)?;
+        crate::http_engine::download_bytes_range_with_sync(&job, start, length, sync)?;
         match read_control(control).as_str() {
             "pause" => return Err(EngineError::Pause.into()),
             "cancel" => return Err(EngineError::Cancel.into()),
@@ -323,7 +324,7 @@ pub(super) fn save_dash_segment_with_retry(
         }
         let save_result = match byterange {
             Some((start, length)) => {
-                save_dash_ranged_segment(url, headers, proxy, path, control, start, length)
+                save_dash_ranged_segment(url, headers, proxy, path, control, start, length, sync)
             }
             None => crate::media::transfer::save_segment(
                 url, headers, proxy, path, control, None, None, sync,

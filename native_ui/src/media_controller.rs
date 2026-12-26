@@ -217,8 +217,12 @@ impl MediaController {
             }
             "escape" => {
                 if let Some(player) = self.player.borrow().as_ref() {
-                    player.set_fullscreen(false);
-                    player.window().set_fullscreen(false);
+                    if player.get_options_open() {
+                        player.set_options_open(false);
+                    } else {
+                        player.set_fullscreen(false);
+                        player.window().set_fullscreen(false);
+                    }
                 }
             }
             "stop" => {

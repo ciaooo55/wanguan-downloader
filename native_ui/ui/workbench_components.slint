@@ -151,6 +151,7 @@ export component SearchField inherits Rectangle {
     accessible-role: text-input;
     accessible-label: @tr("ui" => "搜索任务");
     accessible-value: root.text;
+    accessible-action-set-value(value) => { root.text = value; root.edited(value); }
     FocusRing { x: -3px; y: -3px; width: root.width + 6px; height: root.height + 6px; shown: input.has-focus; }
     search-touch := TouchArea { mouse-cursor: MouseCursor.text; clicked => { input.focus(); } }
     HorizontalLayout {
@@ -158,20 +159,42 @@ export component SearchField inherits Rectangle {
         WorkbenchIcon { name: "search"; ink: input.has-focus ? Tokens.accent : Tokens.faint; width: 14px; height: 14px; y: (parent.height - self.height) / 2; }
         Rectangle {
             horizontal-stretch: 1;
+            clip: true;
             Text {
                 width: parent.width; height: parent.height;
                 text: root.placeholder; color: Tokens.faint; font-size: Tokens.text-body;
                 vertical-alignment: center; overflow: elide;
-                opacity: root.text == "" ? 1 : 0;
+                opacity: root.text == "" && input.preedit-text == "" ? 1 : 0;
+                accessible-role: none;
                 animate opacity { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
             }
-            input := TextInput {
-                width: parent.width; height: parent.height;
-                text <=> root.text;
-                color: Tokens.ink; font-size: Tokens.text-body;
-                vertical-alignment: center; single-line: true;
-                selection-background-color: Tokens.accent-soft; selection-foreground-color: Tokens.ink;
-                edited => { root.edited(self.text); }
+            ContextMenuArea {
+                Menu {
+                    MenuItem { title: @tr("ui" => "剪切"); enabled: root.text != ""; activated => { input.cut(); } }
+                    MenuItem { title: @tr("ui" => "复制"); enabled: root.text != ""; activated => { input.copy(); } }
+                    MenuItem { title: @tr("ui" => "粘贴"); activated => { input.paste(); } }
+                    MenuItem { title: @tr("ui" => "全选"); enabled: root.text != ""; activated => { input.select-all(); } }
+                }
+                input := TextInput {
+                    private property <length> scroll-offset: 0px;
+                    private property <length> end-offset: parent.width - self.width - self.text-cursor-width;
+                    x: min(0px, max(self.end-offset, self.scroll-offset));
+                    width: max(parent.width - self.text-cursor-width, self.preferred-width);
+                    height: parent.height;
+                    text <=> root.text;
+                    color: Tokens.ink; font-size: Tokens.text-body;
+                    vertical-alignment: center; single-line: true;
+                    selection-background-color: Tokens.accent-fill; selection-foreground-color: Tokens.on-accent;
+                    accessible-role: none;
+                    cursor-position-changed(position) => {
+                        if position.x + self.scroll-offset < 0px {
+                            self.scroll-offset = -position.x;
+                        } else if position.x + self.scroll-offset > parent.width - self.text-cursor-width {
+                            self.scroll-offset = parent.width - position.x - self.text-cursor-width;
+                        }
+                    }
+                    edited => { root.edited(self.text); }
+                }
             }
         }
         // 清除：灰色实心圆 + 白叉（macOS NSSearchField），只在有内容时可见可点。

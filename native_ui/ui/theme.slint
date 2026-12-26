@@ -1381,6 +1381,26 @@ export component HotSpinBox inherits Rectangle {
             root.edited(root.value);
         }
     }
+    function commit-text() {
+        if !root.enabled {
+            input.text = "\{root.value}";
+            return;
+        }
+        if input.text == "" {
+            let next = Math.clamp(0, root.minimum, root.maximum);
+            if next != root.value {
+                root.value = next;
+                root.edited(root.value);
+            }
+        } else if input.text.is-float() {
+            let next = Math.clamp(round(input.text.to-float()), root.minimum, root.maximum);
+            if next != root.value {
+                root.value = next;
+                root.edited(root.value);
+            }
+        }
+        input.text = "\{root.value}";
+    }
     init => { input.text = "\{root.value}"; }
     changed value => {
         if !input.has-focus && input.text != "\{root.value}" {
@@ -1412,30 +1432,43 @@ export component HotSpinBox inherits Rectangle {
         padding-left: 8px; padding-right: 2px; spacing: 4px;
         Rectangle {
             horizontal-stretch: 1; clip: true;
-            input := TextInput {
+            FocusScope {
                 width: parent.width; height: parent.height;
-                enabled: root.enabled;
-                input-type: InputType.number;
-                font-size: Tokens.text-body; color: Tokens.ink;
-                single-line: true; vertical-alignment: center; horizontal-alignment: right;
-                selection-background-color: Tokens.accent-fill;
-                selection-foreground-color: Tokens.on-accent;
-                accessible-role: none;
-                changed has-focus => {
-                    if !self.has-focus { self.text = "\{root.value}"; }
+                focus-on-tab-navigation: false; focus-on-click: false;
+                capture-key-pressed(event) => {
+                    if !root.enabled { return reject; }
+                    if event.text == Key.UpArrow { root.step(root.step-size); return accept; }
+                    if event.text == Key.DownArrow { root.step(-root.step-size); return accept; }
+                    return reject;
                 }
-                edited => {
-                    if self.text != "" && self.text.is-float() {
-                        root.value = Math.clamp(round(self.text.to-float()), root.minimum, root.maximum);
-                        root.edited(root.value);
+                ContextMenuArea {
+                    enabled: root.enabled;
+                    Menu {
+                        MenuItem { title: @tr("ui" => "剪切"); enabled: root.enabled && input.text != ""; activated => { input.cut(); } }
+                        MenuItem { title: @tr("ui" => "复制"); enabled: input.text != ""; activated => { input.copy(); } }
+                        MenuItem { title: @tr("ui" => "粘贴"); enabled: root.enabled; activated => { input.paste(); } }
+                        MenuItem { title: @tr("ui" => "全选"); enabled: input.text != ""; activated => { input.select-all(); } }
                     }
-                }
-                accepted => {
-                    if self.text != "" && self.text.is-float() {
-                        root.value = Math.clamp(round(self.text.to-float()), root.minimum, root.maximum);
+                    input := TextInput {
+                        width: parent.width; height: parent.height;
+                        enabled: root.enabled;
+                        input-type: InputType.number;
+                        font-size: Tokens.text-body; color: Tokens.ink;
+                        single-line: true; vertical-alignment: center; horizontal-alignment: right;
+                        selection-background-color: Tokens.accent-fill;
+                        selection-foreground-color: Tokens.on-accent;
+                        accessible-role: none;
+                        changed has-focus => {
+                            if !self.has-focus { root.commit-text(); }
+                        }
+                        edited => {
+                            if self.text != "" && self.text.is-float() {
+                                root.value = Math.clamp(round(self.text.to-float()), root.minimum, root.maximum);
+                                root.edited(root.value);
+                            }
+                        }
+                        accepted => { root.commit-text(); }
                     }
-                    self.text = "\{root.value}";
-                    root.edited(root.value);
                 }
             }
         }

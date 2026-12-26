@@ -244,31 +244,9 @@ pub(super) fn range_worker(
     let mut transport_job = job.clone();
     transport_job.range_stop = Some(Arc::clone(&stop));
     let job = &transport_job;
-    // 每个 range worker 都是一条连接，各占一个全局 / 每主机连接预算名额，直到退出。
-    let _connection = match crate::net_policy::acquire(&job.url, || {
-        if outer_stop
-            .as_ref()
-            .is_some_and(|flag| flag.load(Ordering::SeqCst))
-        {
-            return Err(EngineError::Cancel);
-        }
-        check_job_control(job)
-    }) {
-        Ok(connection) => connection,
-        Err(error) => {
-            let code = match error {
-                EngineError::Pause => EngineErrorCode::Pause,
-                EngineError::Cancel => EngineErrorCode::Cancel,
-                other => EngineErrorCode::Failed(other.to_string()),
-            };
-            let mut slot = failed.lock().unwrap_or_else(|err| err.into_inner());
-            if slot.is_none() {
-                *slot = Some(code);
-            }
-            stop.store(true, Ordering::SeqCst);
-            return None;
-        }
-    };
+    // 只在 worker 被自适应并发允许且准备领取范围时持有连接名额；
+    // 休眠或被降并发停放的 worker 立即释放名额，避免饿死同主机其他下载任务。
+    let mut connection: Option<crate::net_policy::ConnectionGuard> = None;
     // 尚未领取范围的 worker 不打开文件或分配写缓冲；首次启用后复用同一个 writer。
     let mut writer: Option<BufWriter<File>> = None;
     loop {
@@ -305,7 +283,48 @@ pub(super) fn range_worker(
         if stop.load(Ordering::SeqCst) {
             return None;
         }
+        if !scheduler.can_claim(worker_index) {
+            connection = None;
+            if scheduler.is_idle() {
+                return None;
+            }
+            scheduler.wait_for_change();
+            continue;
+        }
+        if connection.is_none() {
+            match crate::net_policy::acquire(&job.url, || {
+                if outer_stop
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(Ordering::SeqCst))
+                {
+                    return Err(EngineError::Cancel);
+                }
+                if stop.load(Ordering::SeqCst) {
+                    return Err(EngineError::Cancel);
+                }
+                check_job_control(job)
+            }) {
+                Ok(guard) => connection = Some(guard),
+                Err(error) => {
+                    if stop.load(Ordering::SeqCst) {
+                        return None;
+                    }
+                    let code = match error {
+                        EngineError::Pause => EngineErrorCode::Pause,
+                        EngineError::Cancel => EngineErrorCode::Cancel,
+                        other => EngineErrorCode::Failed(other.to_string()),
+                    };
+                    let mut slot = failed.lock().unwrap_or_else(|err| err.into_inner());
+                    if slot.is_none() {
+                        *slot = Some(code);
+                    }
+                    stop.store(true, Ordering::SeqCst);
+                    return None;
+                }
+            }
+        }
         let Some(active) = scheduler.claim(worker_index) else {
+            connection = None;
             if scheduler.is_idle() {
                 return None;
             }

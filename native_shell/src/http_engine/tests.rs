@@ -295,7 +295,7 @@ fn ranged_file_download_rejects_whole_files_wrong_bounds_and_incomplete_bodies()
         });
         let (job, dir) = temp_job(&url, false, 1, 4);
         fs::write(&job.output, b"keep").unwrap();
-        let result = download_bytes_range(&job, 2, 4);
+        let result = download_bytes_range_with_sync(&job, 2, 4, true);
         server.join().unwrap();
         assert!(result.is_err(), "{case}: {result:?}");
         let bytes = fs::read(&job.output).unwrap();
@@ -307,15 +307,15 @@ fn ranged_file_download_rejects_whole_files_wrong_bounds_and_incomplete_bodies()
     fs::write(&job.output, b"keep").unwrap();
     fs::write(&job.control, "pause").unwrap();
     assert!(matches!(
-        download_bytes_range(&job, 0, 4),
+        download_bytes_range_with_sync(&job, 0, 4, true),
         Err(EngineError::Pause)
     ));
     assert!(matches!(
-        download_bytes_range(&job, 0, 0),
+        download_bytes_range_with_sync(&job, 0, 0, true),
         Err(EngineError::RangeUnsupported(_))
     ));
     assert!(matches!(
-        download_bytes_range(&job, u64::MAX, 2),
+        download_bytes_range_with_sync(&job, u64::MAX, 2, true),
         Err(EngineError::RangeUnsupported(_))
     ));
     assert_eq!(fs::read(&job.output).unwrap(), b"keep");
@@ -7153,4 +7153,95 @@ fn post_body_rejects_oversized_and_non_regular_files() {
     assert_eq!(post_body(&ok_job).unwrap(), b"hello=world");
 
     let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn probe_416_non_empty_falls_back_to_plain_get_and_transient_503_retries_get_only() {
+    let payload = b"plain-get-fallback-payload-ok";
+    // 1. Server rejects `Range: bytes=0-0` with non-empty 416, then serves 200 to plain GET.
+    let listener_416 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url_416 = format!("http://{}/strict.bin", listener_416.local_addr().unwrap());
+    let server_416 = thread::spawn(move || {
+        while let Ok((stream, _)) = listener_416.accept() {
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut has_range = false;
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line.trim().is_empty() {
+                    break;
+                }
+                if line.to_ascii_lowercase().starts_with("range:") {
+                    has_range = true;
+                }
+            }
+            let mut out = reader.into_inner();
+            if has_range {
+                let _ = out.write_all(
+                    b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else {
+                let _ = write!(
+                    out,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = out.write_all(payload);
+                break;
+            }
+        }
+    });
+    let (job_416, dir_416) = temp_job(&url_416, false, 0, 2);
+    run_job(&job_416).unwrap();
+    assert_eq!(fs::read(&job_416.output).unwrap(), payload);
+    let _ = server_416.join();
+    let _ = fs::remove_dir_all(&dir_416);
+
+    // 2. Transient 503 on GET probe retries and completes; POST never retries on 503.
+    let get_hits = Arc::new(AtomicUsize::new(0));
+    let get_hits_srv = Arc::clone(&get_hits);
+    let listener_503 = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url_503 = format!("http://{}/flaky.bin", listener_503.local_addr().unwrap());
+    let server_503 = thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener_503.accept() {
+            let mut buf = [0u8; 512];
+            let n = stream.read(&mut buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&buf[..n]);
+            let count = get_hits_srv.fetch_add(1, Ordering::SeqCst) + 1;
+            if req.starts_with("POST ") {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+                break;
+            } else if count == 1 {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 503 Busy\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else {
+                let _ = write!(
+                    stream,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    payload.len()
+                );
+                let _ = stream.write_all(payload);
+            }
+        }
+    });
+    let (job_get, dir_get) = temp_job(&url_503, false, 0, 1);
+    run_job(&job_get).unwrap();
+    assert_eq!(fs::read(&job_get.output).unwrap(), payload);
+    assert!(get_hits.load(Ordering::SeqCst) >= 2);
+    let _ = fs::remove_dir_all(&dir_get);
+
+    let before_post = get_hits.load(Ordering::SeqCst);
+    let (mut job_post, dir_post) = temp_job(&url_503, true, 0, 1);
+    job_post.method = "POST".into();
+    let post_err = run_job(&job_post).unwrap_err();
+    assert!(post_err.to_string().contains("503"), "got {post_err}");
+    assert_eq!(
+        get_hits.load(Ordering::SeqCst) - before_post,
+        1,
+        "POST must never retry automatically on transient 503"
+    );
+    let _ = server_503.join();
+    let _ = fs::remove_dir_all(&dir_post);
 }

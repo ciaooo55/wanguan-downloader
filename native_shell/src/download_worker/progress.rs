@@ -78,11 +78,18 @@ pub(super) fn task_failure_from_error(
             "OUTPUT_PERMISSION".into(),
             "更换到当前用户可写的下载目录后重试".into(),
         )
-    } else if lower.contains("timed out") || lower.contains("timeout") || lower.contains("超时") {
+    } else if lower.contains("timed out")
+        || lower.contains("timeout")
+        || lower.contains("超时")
+        || lower.contains("curl response stalled")
+        || lower.contains("curl did not exit")
+    {
         (
             "NETWORK_TIMEOUT".into(),
             "检查网络或代理设置，降低并发后重试".into(),
         )
+    } else if let Some(classified) = classify_winhttp_error(error) {
+        classified
     } else if is_drm_protection_error(&lower, error) {
         (
             "DRM_PROTECTED".into(),
@@ -116,6 +123,46 @@ pub(super) fn task_failure_from_error(
         http_status,
         attempt,
     }
+}
+
+pub(super) fn classify_winhttp_error(error: &str) -> Option<(String, String)> {
+    let mut rest = error;
+    while let Some(pos) = rest.find("WinHttp") {
+        let after = &rest[pos + "WinHttp".len()..];
+        let op_end = after
+            .find(|c: char| !c.is_ascii_alphabetic())
+            .unwrap_or(after.len());
+        let tail = after[op_end..].trim_start();
+        let digits_end = tail
+            .find(|c: char| !c.is_ascii_digit())
+            .unwrap_or(tail.len());
+        if op_end > 0 && digits_end > 0 {
+            if let Ok(code) = tail[..digits_end].parse::<u32>() {
+                return match code {
+                    12002 => Some((
+                        "NETWORK_TIMEOUT".into(),
+                        "连接或读取超时，请检查网络与代理设置，适当降低并发后重试".into(),
+                    )),
+                    12007 => Some((
+                        "DNS_FAILED".into(),
+                        "无法解析服务器域名，请检查网络连接、DNS 或代理设置后重试".into(),
+                    )),
+                    12029 | 12030 | 12031 | 12152 => Some((
+                        "NETWORK_ERROR".into(),
+                        "与服务器连接中断或被拒绝，请检查网络、防火墙或代理后重试".into(),
+                    )),
+                    12037..=12062 | 12157 | 12175 => Some((
+                        "TLS_ERROR".into(),
+                        "安全连接（TLS/证书）握手失败，请检查系统时间、代理或防火墙设置后重试"
+                            .into(),
+                    )),
+                    _ => None,
+                };
+            }
+        }
+        rest = after;
+    }
+    None
 }
 
 pub(super) fn is_drm_protection_error(lower: &str, raw: &str) -> bool {

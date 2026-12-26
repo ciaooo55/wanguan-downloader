@@ -273,6 +273,7 @@ impl Workbench {
             true,
             native_window::hwnd(self.window.window()),
         );
+        editor.invoke_focus_url();
         *self.editor.borrow_mut() = Some(editor.clone_strong());
         Some(editor)
     }

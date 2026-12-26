@@ -1402,3 +1402,112 @@ fn completion_action_choices_exclude_unsupported_exit_wire_value() {
     .unwrap();
     assert!(!queues.contains("退出程序"));
 }
+
+#[test]
+fn task_editor_focus_url_and_enter_submits_create() {
+    use crate::TaskEditorWindow;
+    use slint::{
+        platform::{Key, WindowEvent},
+        ComponentHandle,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    crate::offscreen::OffscreenPlatform::init_test();
+    let editor = TaskEditorWindow::new().unwrap();
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    editor.on_action({
+        let actions = actions.clone();
+        move |action| actions.borrow_mut().push(action.to_string())
+    });
+    editor.show().unwrap();
+    editor
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    editor.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(720., 560.),
+    });
+    slint::platform::update_timers_and_animations();
+    editor.invoke_focus_url();
+    let press = |text: slint::SharedString| {
+        editor
+            .window()
+            .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+        editor
+            .window()
+            .dispatch_event(WindowEvent::KeyReleased { text });
+    };
+    // Empty URL must not submit.
+    press(Key::Return.into());
+    assert!(actions.borrow().is_empty());
+    // Typing into the focused URL input and pressing Enter must submit "create".
+    for ch in "https://example.test/a.zip".chars() {
+        press(ch.to_string().into());
+    }
+    assert_eq!(editor.get_url().as_str(), "https://example.test/a.zip");
+    press(Key::Return.into());
+    assert_eq!(*actions.borrow(), ["create"]);
+    // While busy, Enter must not re-submit.
+    editor.set_busy(true);
+    press(Key::Return.into());
+    assert_eq!(actions.borrow().len(), 1);
+    editor.hide().unwrap();
+}
+
+mod spinbox_interaction {
+    use slint::{
+        platform::{Key, WindowEvent},
+        ComponentHandle,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    slint::slint! {
+        import { HotSpinBox } from "../ui/theme.slint";
+        export component SpinBoxHost inherits Window {
+            width: 240px; height: 80px;
+            in-out property <int> value: 500;
+            callback edited(int);
+            public function focus-spin() { spin.focus(); }
+            spin := HotSpinBox {
+                x: 20px; y: 20px; width: 160px;
+                minimum: 0; maximum: 1000; step-size: 50;
+                value <=> root.value;
+                edited(v) => { root.edited(v); }
+            }
+        }
+    }
+
+    #[test]
+    fn spinbox_arrow_keys_step_and_empty_commits_zero() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let host = SpinBoxHost::new().unwrap();
+        let edits = Rc::new(RefCell::new(Vec::new()));
+        host.on_edited({
+            let edits = edits.clone();
+            move |v| edits.borrow_mut().push(v)
+        });
+        host.show().unwrap();
+        host.window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        slint::platform::update_timers_and_animations();
+        host.invoke_focus_spin();
+        let press = |text: slint::SharedString| {
+            host.window()
+                .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            host.window()
+                .dispatch_event(WindowEvent::KeyReleased { text });
+        };
+        press(Key::UpArrow.into());
+        assert_eq!(host.get_value(), 550);
+        press(Key::DownArrow.into());
+        assert_eq!(host.get_value(), 500);
+        // Clear all digits and press Enter -> commits 0 instead of reverting to 500.
+        for _ in 0..5 {
+            press(Key::Backspace.into());
+            press(Key::Delete.into());
+        }
+        press(Key::Return.into());
+        assert_eq!(host.get_value(), 0);
+        assert_eq!(edits.borrow().last().copied(), Some(0));
+        host.hide().unwrap();
+    }
+}

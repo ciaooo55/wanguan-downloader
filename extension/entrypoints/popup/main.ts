@@ -1,11 +1,13 @@
 import { browser } from 'wxt/browser'
 import {
+  compactResources,
   downloadSelectionKey,
   isDefaultPopupResource,
   isExcludedHost,
   isPlayableMediaResource,
   normalizeExcludedHosts,
   normalizeHost,
+  pageResourceKey,
   resourceFingerprint,
   selectMediaVariant,
   visibleMediaResources,
@@ -891,13 +893,45 @@ async function main() {
     if (allVariants.length >= 2) {
       const sortedVariants = [...allVariants]
         .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0))
-      const topVariants = sortedVariants.slice(0, 4).map(variant => {
+      // Prefer one representative per distinct resolution so multi-codec 1080P variants
+      // do not crowd out 720P/480P from the 4 quick pills; fill any spare slots in order.
+      const quickVariants: MediaVariant[] = []
+      const seenHeights = new Set<number>()
+      for (const variant of sortedVariants) {
+        const height = Number(variant.height || 0)
+        if (height > 0 && !seenHeights.has(height)) {
+          seenHeights.add(height)
+          quickVariants.push(variant)
+          if (quickVariants.length >= 4) break
+        }
+      }
+      if (quickVariants.length < 4) {
+        for (const variant of sortedVariants) {
+          if (quickVariants.includes(variant)) continue
+          quickVariants.push(variant)
+          if (quickVariants.length >= 4) break
+        }
+      }
+      const rawLabels = quickVariants.map(compactQualityLabel)
+      const labelCounts = new Map<string, number>()
+      for (const label of rawLabels) labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
+      const duplicateCounters = new Map<string, number>()
+      const topVariants = quickVariants.map((variant, index) => {
         const variantResource = selectMediaVariant(item, variant)
+        const baseLabel = rawLabels[index]
+        let label = baseLabel
+        if ((labelCounts.get(baseLabel) || 0) > 1) {
+          const suffix = variant.bandwidth
+            ? formatBitrate(variant.bandwidth).replace(/\s+/g, '')
+            : `#${(duplicateCounters.get(baseLabel) || 0) + 1}`
+          duplicateCounters.set(baseLabel, (duplicateCounters.get(baseLabel) || 0) + 1)
+          label = `${baseLabel} ${suffix}`
+        }
         return {
           key: downloadSelectionKey(variantResource),
           variant,
           variantResource,
-          label: compactQualityLabel(variant),
+          label,
           detail: variantLabel(variant),
         }
       })
@@ -1073,7 +1107,9 @@ async function main() {
   }
 
   const renderList = () => {
-    const visible = visibleMediaResources(showCandidates ? resources : resources.filter(resource => isDefaultPopupResource(resource)))
+    const visible = showCandidates
+      ? compactResources(resources, 100)
+      : visibleMediaResources(resources.filter(resource => isDefaultPopupResource(resource)))
     setTextIfChanged(count, String(visible.length))
     quickDrawer.hidden = activePanelIndex !== 0
     const categoryCounts = countPopupCategories(visible)
@@ -1160,16 +1196,25 @@ async function main() {
     if (showCookieBanner) setTextIfChanged(cookieAuthQuickBtn, `授权 ${cookieHost}`)
     cookieAuthQuickBtn.disabled = !siteSettingsLoaded || Boolean(settingsBusy)
     if (!visible.length) {
+      const hiddenCandidateCount = !showCandidates ? resources.length : 0
       const heading = resourceState === 'loading'
         ? '\u6b63\u5728\u8bfb\u53d6\u5f53\u524d\u9875\u9762'
         : resourceState === 'scanning'
           ? '\u6b63\u5728嗅探全部资源'
           : resourceState === 'error'
             ? '\u672a\u80fd\u5b8c\u6210\u8bc6\u522b'
-            : !canScanPage ? '此页面不支持媒体识别' : '\u5f53\u524d\u9875\u9762\u8fd8\u6ca1\u6709\u53ef\u4e0b\u8f7d\u8d44\u6e90'
+            : !canScanPage
+              ? '此页面不支持媒体识别'
+              : hiddenCandidateCount > 0
+                ? `已发现 ${hiddenCandidateCount} 个候选资源`
+                : '\u5f53\u524d\u9875\u9762\u8fd8\u6ca1\u6709\u53ef\u4e0b\u8f7d\u8d44\u6e90'
       const description = resourceState === 'loading' || resourceState === 'scanning'
         ? '\u6b63\u5728\u68c0\u67e5\u89c6\u9891\u3001\u97f3\u9891\u548c\u5a92\u4f53\u6e05\u5355\u3002'
-        : !canScanPage ? '请切换到普通网页，播放媒体后再打开插件。' : '\u5148\u64ad\u653e\u9875\u9762\u4e2d\u7684\u5a92\u4f53\uff0c\u6216\u70b9\u51fb\u4e0b\u65b9嗅探全部资源\u3002'
+        : !canScanPage
+          ? '请切换到普通网页，播放媒体后再打开插件。'
+          : hiddenCandidateCount > 0
+            ? '点击下方「嗅探全部资源」即可展开全部媒体与文件。'
+            : '\u5148\u64ad\u653e\u9875\u9762\u4e2d\u7684\u5a92\u4f53\uff0c\u6216\u70b9\u51fb\u4e0b\u65b9嗅探全部资源\u3002'
       const showRetry = canScanPage && resourceState !== 'loading' && resourceState !== 'scanning'
       patchKeyedChildren(
         list,
@@ -1696,6 +1741,25 @@ async function main() {
   title.textContent = host || '当前页面不支持媒体识别'
   title.title = pageUrl
   const downloadErrorKey = `download-error:${tab?.id}`
+  const tabResourceKey = tab?.id !== undefined && tab.id >= 0 && pageUrl ? pageResourceKey(tab.id, pageUrl) : ''
+  let liveRefreshTimer: ReturnType<typeof setTimeout> | undefined
+  const scheduleLiveResourceRefresh = () => {
+    if (!tabResourceKey || resourceState === 'scanning' || document.hidden) return
+    if (liveRefreshTimer) clearTimeout(liveRefreshTimer)
+    liveRefreshTimer = setTimeout(() => {
+      liveRefreshTimer = undefined
+      if (resourceState === 'scanning' || document.hidden) return
+      const generation = listGeneration
+      void withDeadline(browser.runtime.sendMessage({ type: 'list', pageUrl, tabId: tab?.id }), 1_500)
+        .then(listed => {
+          if (generation !== listGeneration || resourceState === 'scanning' || !Array.isArray(listed)) return
+          resources = listed
+          resourceState = 'ready'
+          renderList()
+        })
+        .catch(() => undefined)
+    }, 150)
+  }
   void browser.storage.session.get([downloadErrorKey, COOKIE_DOWNGRADED_HOSTS_KEY]).then(stored => {
     if (stored[downloadErrorKey]) setError(String(stored[downloadErrorKey]))
     if (Array.isArray(stored[COOKIE_DOWNGRADED_HOSTS_KEY])) {
@@ -1709,6 +1773,9 @@ async function main() {
       if (changes[COOKIE_DOWNGRADED_HOSTS_KEY]) {
         cookieDowngradedHosts = normalizeCookiePermissionHosts(changes[COOKIE_DOWNGRADED_HOSTS_KEY].newValue)
         renderList()
+      }
+      if (tabResourceKey && changes[tabResourceKey]) {
+        scheduleLiveResourceRefresh()
       }
     }
     if (area === 'local' && !settingsBusy) {

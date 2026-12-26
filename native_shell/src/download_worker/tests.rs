@@ -13879,6 +13879,17 @@ fn auto_retry_governance_skips_permanent_failures_while_retrying_transient_error
         ),
         ("socket read timed out", "NETWORK_TIMEOUT"),
         ("代理连接或握手超时", "NETWORK_TIMEOUT"),
+        ("WinHttpSendRequest 12002", "NETWORK_TIMEOUT"),
+        (
+            "range 0-1023 failed after 5 attempts: WinHttpReadData 12002",
+            "NETWORK_TIMEOUT",
+        ),
+        ("curl response stalled", "NETWORK_TIMEOUT"),
+        ("curl did not exit", "NETWORK_TIMEOUT"),
+        ("WinHttpSendRequest 12007", "DNS_FAILED"),
+        ("WinHttpSendRequest 12029", "NETWORK_ERROR"),
+        ("WinHttpSendRequest 12030", "NETWORK_ERROR"),
+        ("WinHttpSendRequest 12175", "TLS_ERROR"),
         ("HTTP 503", "HTTP_503"),
         ("HTTP 429", "HTTP_429"),
     ] {

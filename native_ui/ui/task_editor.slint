@@ -78,6 +78,13 @@ export component TaskEditorWindow inherits Window {
     callback action(string);
     callback queue-selected(int);
     callback url-edited(string);
+    public function focus-url() {
+        if root.mode == "new" {
+            url-input.focus();
+        } else {
+            url-multiline.focus();
+        }
+    }
     FocusScope {
         width: parent.width; height: parent.height;
         focus-on-tab-navigation: false; focus-on-click: false;
@@ -110,62 +117,63 @@ export component TaskEditorWindow inherits Window {
                                 enabled: !root.busy && root.url != ""; clicked => { root.action("probe"); }
                             }
                         }
-                        if root.mode == "new": HorizontalLayout {
-                            spacing: Tokens.control-gap;
-                            LineEdit {
-                                enabled: !root.busy; height: 36px; text <=> root.url;
+                        VerticalLayout {
+                            spacing: 0px;
+                            url-input := LineEdit {
+                                visible: root.mode == "new";
+                                enabled: !root.busy && root.mode == "new";
+                                height: root.mode == "new" ? 36px : 0px;
+                                text <=> root.url;
                                 accessible-label: @tr("ui" => "下载地址"); placeholder-text: @tr("ui" => "HTTP、HLS、DASH、FTP 或 SFTP 下载链接");
                                 edited(value) => { root.url-edited(value); }
+                                accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } }
                             }
-                        }
-                        if root.mode != "new": HorizontalLayout {
-                            spacing: Tokens.control-gap;
-                            VerticalLayout {
-                                spacing: 6px;
-                                TextEdit { enabled: !root.busy;
-                                    text <=> root.url;
-                                    accessible-label: @tr("ui" => "下载地址");
-                                    min-height: 132px;
-                                    preferred-height: 132px;
-                                    edited(value) => { root.url-edited(value); }
-                                }
-                                if root.mode == "curl": Text {
-                                    text: @tr("ui" => "导入时从命令读取请求方法和正文。探测链接时不会使用命令中的请求头和正文。");
-                                    color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap;
-                                }
-                                // 批量预览只占一行（省略 + 悬停看全文），窄窗口下不被裁成半行。
-                                if root.mode == "batch": Rectangle {
-                                    height: Tokens.control-height;
-                                    border-radius: Tokens.control-radius;
-                                    background: root.batch-preview-warning ? Tokens.warn-surface : root.batch-preview-active ? Tokens.info-surface : Tokens.surface-2;
-                                    border-width: 1px;
-                                    border-color: root.batch-preview-warning ? Tokens.warn.with-alpha(Tokens.dark ? 0.38 : 0.28) : root.batch-preview-active ? Tokens.accent-border : Tokens.hairline;
-                                    animate background, border-color { duration: Tokens.motion-fast; }
-                                    HorizontalLayout {
-                                        padding-left: 10px;
-                                        padding-right: 10px;
-                                        padding-top: 4px;
-                                        padding-bottom: 4px;
-                                        spacing: 6px;
-                                        WorkbenchIcon {
-                                            name: root.batch-preview-warning ? "failed" : root.batch-preview-active ? "batch" : "info";
-                                            ink: root.batch-preview-warning ? Tokens.warn : root.batch-preview-active ? Tokens.accent : Tokens.faint;
-                                            width: 13px;
-                                            height: 13px;
-                                            y: (parent.height - self.height) / 2;
-                                        }
-                                        Text {
-                                            text: root.batch-preview;
-                                            color: root.batch-preview-warning ? Tokens.warn : root.batch-preview-active ? Tokens.accent : Tokens.faint;
-                                            font-size: Tokens.text-caption;
-                                            font-weight: root.batch-preview-active || root.batch-preview-warning ? 600 : 400;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                            horizontal-stretch: 1;
-                                        }
+                            url-multiline := TextEdit {
+                                visible: root.mode != "new";
+                                enabled: !root.busy && root.mode != "new";
+                                text <=> root.url;
+                                accessible-label: @tr("ui" => "下载地址");
+                                height: root.mode != "new" ? 132px : 0px;
+                                edited(value) => { root.url-edited(value); }
+                            }
+                            if root.mode == "curl": Rectangle { height: 6px; }
+                            if root.mode == "curl": Text {
+                                text: @tr("ui" => "导入时从命令读取请求方法和正文。探测链接时不会使用命令中的请求头和正文。");
+                                color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap;
+                            }
+                            if root.mode == "batch": Rectangle { height: 6px; }
+                            // 批量预览只占一行（省略 + 悬停看全文），窄窗口下不被裁成半行。
+                            if root.mode == "batch": Rectangle {
+                                height: Tokens.control-height;
+                                border-radius: Tokens.control-radius;
+                                background: root.batch-preview-warning ? Tokens.warn-surface : root.batch-preview-active ? Tokens.info-surface : Tokens.surface-2;
+                                border-width: 1px;
+                                border-color: root.batch-preview-warning ? Tokens.warn.with-alpha(Tokens.dark ? 0.38 : 0.28) : root.batch-preview-active ? Tokens.accent-border : Tokens.hairline;
+                                animate background, border-color { duration: Tokens.motion-fast; }
+                                HorizontalLayout {
+                                    padding-left: 10px;
+                                    padding-right: 10px;
+                                    padding-top: 4px;
+                                    padding-bottom: 4px;
+                                    spacing: 6px;
+                                    WorkbenchIcon {
+                                        name: root.batch-preview-warning ? "failed" : root.batch-preview-active ? "batch" : "info";
+                                        ink: root.batch-preview-warning ? Tokens.warn : root.batch-preview-active ? Tokens.accent : Tokens.faint;
+                                        width: 13px;
+                                        height: 13px;
+                                        y: (parent.height - self.height) / 2;
                                     }
-                                    Tooltip { text: @markdown("\{root.batch-preview}"); }
+                                    Text {
+                                        text: root.batch-preview;
+                                        color: root.batch-preview-warning ? Tokens.warn : root.batch-preview-active ? Tokens.accent : Tokens.faint;
+                                        font-size: Tokens.text-caption;
+                                        font-weight: root.batch-preview-active || root.batch-preview-warning ? 600 : 400;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                        horizontal-stretch: 1;
+                                    }
                                 }
+                                Tooltip { text: @markdown("\{root.batch-preview}"); }
                             }
                         }
                         Rectangle { height: 1px; background: Tokens.line; }
@@ -174,6 +182,7 @@ export component TaskEditorWindow inherits Window {
                             FieldLabel { label: @tr("ui" => "保存位置"); width: 88px; }
                             LineEdit { enabled: !root.busy; height: Tokens.control-height; text <=> root.download-dir; accessible-label: @tr("ui" => "保存位置");
                                 placeholder-text: root.default-dir == "" ? @tr("ui" => "自动选择保存位置") : @tr("ui" => "自动 · ") + root.default-dir;
+                                accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } }
                                 Tooltip { text: @markdown("\{root.download-dir == "" ? @tr("ui" => "自动按站点和分类选择目录，默认 {}", root.default-dir) : root.download-dir}"); }
                              }
                             AppButton { label: @tr("ui" => "浏览…"); icon: "folder"; enabled: !root.busy; clicked => { root.action("folder"); } }
@@ -187,6 +196,7 @@ export component TaskEditorWindow inherits Window {
                                     enabled: !root.busy; height: Tokens.control-height; text <=> root.filename;
                                     accessible-label: @tr("ui" => "文件名"); placeholder-text: @tr("ui" => "留空自动确定");
                                     edited(_) => { root.suggested-filename = false; }
+                                    accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } }
                                 }
                             }
                             VerticalLayout {
@@ -207,7 +217,7 @@ export component TaskEditorWindow inherits Window {
                         }
                         if root.mode != "batch" && root.variants.length > 0: HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "清晰度"); width: 88px; } HotComboBox { enabled: !root.busy; height: Tokens.control-height; model: root.variants; current-index <=> root.variant-index; } }
                         if root.mode == "new" && root.audio-labels.length > 0: HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "音轨"); width: 88px; } HotComboBox { enabled: !root.busy; height: Tokens.control-height; a11y-label: @tr("ui" => "音轨"); model: root.audio-labels; current-index <=> root.audio-index; } }
-                        if root.mode == "new" && root.audio-labels.length == 0: HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "音轨"); width: 88px; } LineEdit { enabled: !root.busy; height: Tokens.control-height; text <=> root.audio; accessible-label: @tr("ui" => "音轨标识"); placeholder-text: @tr("ui" => "语言或音轨标识，留空自动选择"); } }
+                        if root.mode == "new" && root.audio-labels.length == 0: HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "音轨"); width: 88px; } LineEdit { enabled: !root.busy; height: Tokens.control-height; text <=> root.audio; accessible-label: @tr("ui" => "音轨标识"); placeholder-text: @tr("ui" => "语言或音轨标识，留空自动选择"); accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } } }
                     }
                 }
                 // 高级选项折叠卡片：新建默认收起，已有高级参数时由 Rust 初始展开，用户可随时自由收起或展开。
@@ -290,9 +300,9 @@ export component TaskEditorWindow inherits Window {
                                         enabled: !root.busy && root.show-advanced;
                                         options <=> root.transfer;
                                     }
-                                    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: "Cookie"; width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.cookie; accessible-label: "Cookie"; input-type: password; } }
-                                    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "校验值"); width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.checksum; accessible-label: @tr("ui" => "校验值"); placeholder-text: @tr("ui" => "SHA-256、SHA-1 或 MD5"); } }
-                                    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "镜像地址"); width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.mirrors; accessible-label: @tr("ui" => "镜像地址"); placeholder-text: @tr("ui" => "多个地址使用 | 分隔"); } }
+                                    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: "Cookie"; width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.cookie; accessible-label: "Cookie"; input-type: password; accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } } }
+                                    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "校验值"); width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.checksum; accessible-label: @tr("ui" => "校验值"); placeholder-text: @tr("ui" => "SHA-256、SHA-1 或 MD5"); accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } } }
+                                    HorizontalLayout { spacing: Tokens.control-gap; FieldLabel { label: @tr("ui" => "镜像地址"); width: 88px; } LineEdit { enabled: !root.busy && root.show-advanced; height: Tokens.control-height; text <=> root.mirrors; accessible-label: @tr("ui" => "镜像地址"); placeholder-text: @tr("ui" => "多个地址使用 | 分隔"); accepted(_) => { if !root.busy && root.url != "" { root.action("create"); } } } }
                                     HorizontalLayout {
                                         spacing: Tokens.control-gap;
                                         FieldLabel { label: @tr("ui" => "下载队列"); width: 88px; }

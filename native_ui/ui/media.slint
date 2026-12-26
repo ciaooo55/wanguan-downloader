@@ -64,7 +64,7 @@ export component MediaSeek inherits FocusScope {
     pointer := TouchArea {
         enabled: root.enabled;
         mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => { root.focus(); root.seek(root.target); }
+        clicked => { if !root.cinema { root.focus(); } root.seek(root.target); }
         moved => { if self.pressed { root.seek(root.target); } }
     }
 }
@@ -102,7 +102,7 @@ component MediaButton inherits Rectangle {
         focus-lost(reason) => { root.focus-visible = false; }
         key-pressed(event) => { if !root.enabled { return reject; } if event.text == Key.Return || event.text == " " { root.clicked(); return accept; } return reject; }
     }
-    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { focus.focus(); root.clicked(); } }
+    touch := TouchArea { enabled: root.enabled; mouse-cursor: pointer; clicked => { root.clicked(); } }
 }
 
 export component MediaSurface inherits Rectangle {

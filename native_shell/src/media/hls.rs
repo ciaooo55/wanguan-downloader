@@ -219,12 +219,48 @@ fn download_hls_scoped_with_control(
     fs::create_dir_all(task_dir).map_err(|error| error.to_string())?;
     let saved_timeline = LiveTimeline::load(task_dir);
     let load_initial = |target: &str| -> Result<Option<Playlist>, String> {
-        let loaded = load_playlist(target, headers, proxy);
-        match live_ctl.effective_action().as_str() {
-            "cancel" => Err("canceled".into()),
-            "pause" => Err("paused".into()),
-            "finish" if options.live || !saved_timeline.entries.is_empty() => Ok(None),
-            _ => loaded.map(Some),
+        let mut attempt = 0u32;
+        loop {
+            attempt += 1;
+            let loaded = load_playlist(target, headers, proxy);
+            match live_ctl.effective_action().as_str() {
+                "cancel" => return Err("canceled".into()),
+                "pause" => return Err("paused".into()),
+                "finish" if options.live || !saved_timeline.entries.is_empty() => return Ok(None),
+                _ => {}
+            }
+            match loaded {
+                Ok(playlist) => return Ok(Some(playlist)),
+                Err(error)
+                    if attempt < 3
+                        && crate::media::transfer::is_retryable_live_manifest_error(&error) =>
+                {
+                    let delay = if cfg!(test) {
+                        std::time::Duration::from_millis(1)
+                    } else {
+                        std::time::Duration::from_millis(400 * u64::from(attempt))
+                    };
+                    if sleep_checked(delay, || {
+                        if live_ctl.effective_action() == "run" {
+                            Ok(())
+                        } else {
+                            Err(())
+                        }
+                    })
+                    .is_err()
+                    {
+                        return match live_ctl.effective_action().as_str() {
+                            "cancel" => Err("canceled".into()),
+                            "pause" => Err("paused".into()),
+                            "finish" if options.live || !saved_timeline.entries.is_empty() => {
+                                Ok(None)
+                            }
+                            _ => Err(error),
+                        };
+                    }
+                }
+                Err(error) => return Err(error),
+            }
         }
     };
     let mut current = url.to_string();

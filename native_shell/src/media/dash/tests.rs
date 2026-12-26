@@ -2311,6 +2311,15 @@ fn dash_live_periods_expire_only_with_an_explicit_buffer_depth() {
 }
 
 #[test]
+fn dash_representation_inherits_adaptation_set_height() {
+    let xml = r#"<MPD type="static" mediaPresentationDuration="PT4S"><Period><AdaptationSet mimeType="video/mp4" height="1080"><SegmentTemplate duration="2" media="$RepresentationID$-$Number$.m4s"/><Representation id="hd" bandwidth="4000000"/></AdaptationSet><AdaptationSet mimeType="video/mp4" height="720"><SegmentTemplate duration="2" media="$RepresentationID$-$Number$.m4s"/><Representation id="sd" bandwidth="1500000"/></AdaptationSet></Period></MPD>"#;
+    let parsed = parse_mpd_at(xml, "https://cdn.test/vod.mpd", 0.0).unwrap();
+    assert_eq!(parsed.representations.len(), 2);
+    assert_eq!(parsed.representations[0].height, 1080);
+    assert_eq!(parsed.representations[1].height, 720);
+}
+
+#[test]
 fn dash_live_start_window_spans_periods_without_selecting_old_codecs() {
     let (url, server) = dash_status_server(vec![200, 200, 200, 200, 200, 200, 403]);
     let xml = format!(

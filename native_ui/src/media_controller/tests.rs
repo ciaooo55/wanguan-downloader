@@ -487,3 +487,75 @@ fn shrinking_the_fullscreen_video_exposes_parent_pixels() {
     assert!(!docked.exposes_parent_pixels(&fullscreen));
     assert!(!docked.exposes_parent_pixels(&docked));
 }
+
+#[test]
+fn escape_closes_options_drawer_before_exiting_fullscreen_and_click_keeps_space_shortcut() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    crate::offscreen::OffscreenPlatform::init_test();
+    let main = WorkbenchWindow::new().unwrap();
+    let ids = Rc::new(Cell::new(0));
+    let controller = MediaController::new(
+        main,
+        Rc::new(|_| true),
+        Rc::new(move || {
+            let id = ids.get() + 1;
+            ids.set(id);
+            id
+        }),
+    );
+    controller.event(&track_event(1, "English"));
+    let player = controller.player.borrow().as_ref().unwrap().clone_strong();
+    player.set_fullscreen(true);
+    player.set_options_open(true);
+    controller.action("escape");
+    assert!(
+        !player.get_options_open(),
+        "first Escape must close the track/speed options drawer"
+    );
+    assert!(
+        player.get_fullscreen(),
+        "first Escape while options are open must keep fullscreen active"
+    );
+    controller.action("escape");
+    assert!(
+        !player.get_fullscreen(),
+        "second Escape must exit fullscreen"
+    );
+
+    // Clicking the Mute button must not steal Space from Play/Pause.
+    let actions = Rc::new(RefCell::new(Vec::new()));
+    player.on_action({
+        let actions = actions.clone();
+        move |action| actions.borrow_mut().push(action.to_string())
+    });
+    player
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    player.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(760., 480.),
+    });
+    slint::platform::update_timers_and_animations();
+    // Mute button sits just left of the 72px volume slider (around x=520, y=438).
+    let mute_pos = slint::LogicalPosition::new(518., 438.);
+    for event in [
+        WindowEvent::PointerPressed {
+            position: mute_pos,
+            button: PointerEventButton::Left,
+        },
+        WindowEvent::PointerReleased {
+            position: mute_pos,
+            button: PointerEventButton::Left,
+        },
+    ] {
+        player.window().dispatch_event(event);
+    }
+    player
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: " ".into() });
+    assert_eq!(
+        *actions.borrow(),
+        ["mute", "pause"],
+        "clicking Mute must keep Space bound to playback pause/resume"
+    );
+    player.hide().unwrap();
+}

@@ -67,6 +67,9 @@ export component TaskRowContent inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 StatusBadge { label: root.task.status; status-code: root.code; show-icon: false; }
+                if !root.processing && root.code != "completed" && root.code != "queued" && root.determinate: Text {
+                    text: root.percent; color: root.tone; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center;
+                }
                 // 有原因时显示原因（悬停看全文），否则显示大小；大小放不下就整段隐藏，不留一个孤零零的「…」。
                 Rectangle {
                     horizontal-stretch: 1; min-width: 0px;

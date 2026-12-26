@@ -1103,6 +1103,42 @@ fn master_prefers_resolution_over_audio_only() {
 }
 
 #[test]
+fn is_audio_only_handles_mp4a_first_muxed_and_modern_video_codecs() {
+    let text = concat!(
+        "#EXTM3U\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=6000000,RESOLUTION=1920x1080,CODECS=\"mp4a.40.2,avc1.640028\"\n",
+        "1080p-mp4a-first.m3u8\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=4500000,CODECS=\"mp4a.40.2,hev1.1.6.L120.90\"\n",
+        "hevc-no-res.m3u8\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=4000000,CODECS=\"av01.0.08M.08,opus\"\n",
+        "av1-no-res.m3u8\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=1200000,RESOLUTION=1280x720,CODECS=\"avc1.4d401f,mp4a.40.2\"\n",
+        "720p.m3u8\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=128000,CODECS=\"mp4a.40.2\"\n",
+        "audio-only.m3u8\n",
+        "#EXT-X-STREAM-INF:BANDWIDTH=96000,CODECS=\"opus\"\n",
+        "opus-only.m3u8\n",
+    );
+    let playlist = parse_playlist(text, "https://cdn.test/master.m3u8").unwrap();
+    // 1080p stream with mp4a listed first must NOT be classified as audio-only.
+    assert_eq!(
+        select_variant_for(&playlist, 0, 0, "").unwrap().uri,
+        "https://cdn.test/1080p-mp4a-first.m3u8"
+    );
+    assert_eq!(
+        select_variant_for(&playlist, 0, 1080, "").unwrap().uri,
+        "https://cdn.test/1080p-mp4a-first.m3u8"
+    );
+    let choices = variant_choices(&playlist);
+    assert_eq!(choices.len(), 4);
+    assert_eq!(choices[0].height, 1080);
+    assert!(is_audio_only(&playlist.variants[4]));
+    assert!(is_audio_only(&playlist.variants[5]));
+    assert!(!is_audio_only(&playlist.variants[1]));
+    assert!(!is_audio_only(&playlist.variants[2]));
+}
+
+#[test]
 fn exact_variant_survives_rotated_query_and_relative_paths() {
     let text = "#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\na.m3u8?token=new\n#EXT-X-STREAM-INF:BANDWIDTH=5000000,RESOLUTION=1920x1080\nb.m3u8?token=new\n";
     let playlist = parse_playlist(text, "https://cdn.test/media/master.m3u8").unwrap();

@@ -3356,3 +3356,54 @@ fn batch_partial_success_trims_created_urls_and_worker_keeps_accurate_item_numbe
     ));
     workbench.window.hide().unwrap();
 }
+
+#[test]
+fn discrete_task_update_refreshes_status_and_selection_bar_immediately() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let initial = TaskSnapshot {
+        task_id: "status-sync-1".into(),
+        filename: "archive.tar.gz".into(),
+        status: "downloading".into(),
+        speed_bytes_per_sec: 1024 * 1024,
+        available_actions: vec!["pause".into(), "cancel".into(), "delete".into()],
+        ..Default::default()
+    };
+    let workbench = Workbench::new(vec![initial.clone()], 1, true, false, false).unwrap();
+    workbench
+        .state
+        .borrow_mut()
+        .select("status-sync-1", false, false);
+    workbench.render_selection();
+    assert!(workbench.window.get_can_pause());
+    assert!(!workbench.window.get_can_start());
+    assert_eq!(workbench.window.get_pause_count(), 1);
+    assert_eq!(workbench.window.get_start_count(), 0);
+
+    let mut paused = initial;
+    paused.status = "paused".into();
+    paused.speed_bytes_per_sec = 0;
+    paused.available_actions = vec!["resume".into(), "cancel".into(), "delete".into()];
+    workbench.apply(&EventEnvelope {
+        sequence: 2,
+        event: CoreEvent::TaskUpdated { snapshot: paused },
+    });
+    assert!(
+        !workbench.window.get_can_pause(),
+        "selection bar must drop pause immediately on discrete state transition"
+    );
+    assert!(
+        workbench.window.get_can_start(),
+        "selection bar must enable start immediately on discrete state transition"
+    );
+    assert_eq!(workbench.window.get_pause_count(), 0);
+    assert_eq!(workbench.window.get_start_count(), 1);
+    let nav_count = |id: &str| {
+        (0..workbench.navigation.row_count())
+            .filter_map(|i| workbench.navigation.row_data(i))
+            .find(|row| row.id.as_str() == id)
+            .map(|row| row.count)
+    };
+    assert_eq!(nav_count("running"), Some(0));
+    assert_eq!(nav_count("paused"), Some(1));
+    workbench.window.hide().unwrap();
+}

@@ -713,12 +713,42 @@ pub(super) fn variant_origin_path(uri: &str) -> Option<(String, String)> {
 }
 
 pub(super) fn is_audio_only(variant: &Variant) -> bool {
-    let codecs = variant.codecs.to_ascii_lowercase();
-    codecs.starts_with("mp4a")
-        || (variant.resolution == (0, 0)
-            && codecs.contains("mp4a")
-            && !codecs.contains("avc")
-            && !codecs.contains("hvc"))
+    if variant.resolution != (0, 0) {
+        return false;
+    }
+    let mut has_audio = false;
+    let mut has_video = false;
+    for raw in variant.codecs.split(',') {
+        let codec = raw.trim().to_ascii_lowercase();
+        if codec.is_empty() {
+            continue;
+        }
+        if codec.starts_with("avc")
+            || codec.starts_with("hvc")
+            || codec.starts_with("hev")
+            || codec.starts_with("dvh")
+            || codec.starts_with("dva")
+            || codec.starts_with("vp08")
+            || codec.starts_with("vp09")
+            || codec.starts_with("vp8")
+            || codec.starts_with("vp9")
+            || codec.starts_with("av01")
+            || codec.starts_with("av1")
+            || codec.starts_with("mp4v")
+        {
+            has_video = true;
+        } else if codec.starts_with("mp4a")
+            || codec.starts_with("ac-3")
+            || codec.starts_with("ec-3")
+            || codec.starts_with("opus")
+            || codec.starts_with("vorbis")
+            || codec.starts_with("flac")
+            || codec.starts_with("mp3")
+        {
+            has_audio = true;
+        }
+    }
+    has_audio && !has_video
 }
 
 pub fn variant_choices(playlist: &Playlist) -> Vec<crate::StreamVariant> {

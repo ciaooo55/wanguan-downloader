@@ -102,7 +102,7 @@ export component QueueWindow inherits Window {
                                 FieldLabel { label: @tr("ui" => "生效星期"); }
                                 HorizontalLayout {
                                     spacing: 6px;
-                                    for day[index] in [@tr("ui" => "一"), @tr("ui" => "二"), @tr("ui" => "三"), @tr("ui" => "四"), @tr("ui" => "五"), @tr("ui" => "六"), @tr("ui" => "日")]: AppButton { horizontal-stretch: 1;
+                                    for day[index] in [@tr("ui" => "一"), @tr("ui" => "二"), @tr("ui" => "三"), @tr("ui" => "四"), @tr("ui" => "五"), @tr("ui" => "六"), @tr("ui" => "日")]: AppButton { horizontal-stretch: 1; min-width: 36px;
                                         label: day;
                                         hint: @tr("ui" => "周{}", day);
                                         checked: index < root.active-day-flags.length && root.active-day-flags[index];

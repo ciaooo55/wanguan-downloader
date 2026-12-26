@@ -253,6 +253,29 @@ impl RangeScheduler {
         }
     }
 
+    pub(super) fn can_claim(&self, worker_index: usize) -> bool {
+        if !self.connections.permits(worker_index) {
+            return false;
+        }
+        let pending = self.pending.lock().unwrap_or_else(|err| err.into_inner());
+        if !pending.is_empty() {
+            return true;
+        }
+        drop(pending);
+        let Some(minimum) = self.split_minimum else {
+            return false;
+        };
+        let active = self.active.lock().unwrap_or_else(|err| err.into_inner());
+        let now = Instant::now();
+        active.iter().any(|item| {
+            item.progress
+                .lock()
+                .unwrap_or_else(|err| err.into_inner())
+                .available_tail(now, minimum)
+                .is_some()
+        })
+    }
+
     pub(super) fn claim(&self, worker_index: usize) -> Option<ActiveRange> {
         if !self.connections.permits(worker_index) {
             return None;
