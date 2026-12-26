@@ -1710,16 +1710,25 @@ async function main() {
         item.url,
         item.title || '',
         item.filename || '',
+        item.audioUrl || '',
+        item.height || 0,
+        item.bandwidth || 0,
         item.size || item.estimatedSize || 0,
         item.variants?.length || 0,
+        item.inspected ? '1' : '0',
+        isDefaultPopupResource(item) ? '1' : '0',
+        item.isLive === true ? '1' : item.isLive === false ? '0' : '',
         item.drmProtected ? '1' : '0',
       ].join('\u001f'))
       .join('\n')
   let liveRefreshTimer: ReturnType<typeof setTimeout> | undefined
   let pendingLiveResources: MediaResource[] | null = null
   const scheduleLiveResourceRefresh = (rawNext: unknown) => {
-    if (!tabResourceKey || resourceState === 'scanning' || document.hidden || !Array.isArray(rawNext)) return
-    pendingLiveResources = compactResources(pruneExpiredResources(rawNext as MediaResource[]), 40)
+    if (!tabResourceKey || resourceState === 'scanning' || document.hidden) return
+    if (rawNext !== undefined && !Array.isArray(rawNext)) return
+    pendingLiveResources = Array.isArray(rawNext)
+      ? compactResources(pruneExpiredResources(rawNext as MediaResource[]), 40)
+      : []
     if (liveRefreshTimer) clearTimeout(liveRefreshTimer)
     liveRefreshTimer = setTimeout(() => {
       liveRefreshTimer = undefined

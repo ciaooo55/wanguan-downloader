@@ -293,36 +293,29 @@ pub(super) fn range_worker(
         }
         if connection.is_none() {
             match crate::net_policy::acquire(&job.url, || {
-                if outer_stop
-                    .as_ref()
-                    .is_some_and(|flag| flag.load(Ordering::SeqCst))
-                {
-                    return Err(EngineError::Cancel);
-                }
-                if stop.load(Ordering::SeqCst) {
-                    return Err(EngineError::Cancel);
-                }
-                check_job_control(job)
+                // Check the task control file before `stop` so a Pause signalled via the
+                // progress thread is never downgraded into Cancel.
+                check_transfer_control_with_outer(&job.control, Some(&stop), outer_stop.as_deref())
             }) {
                 Ok(guard) => connection = Some(guard),
                 Err(error) => {
+                    let control = read_control(&job.control);
                     let outer_stopped = outer_stop
                         .as_ref()
-                        .is_some_and(|flag| flag.load(Ordering::SeqCst));
-                    if !outer_stopped
-                        && read_control(&job.control) == Control::Run
-                        && stop.load(Ordering::SeqCst)
-                    {
+                        .is_some_and(|flag| flag.load(Ordering::SeqCst))
+                        || range_outer_stopped();
+                    if control == Control::Run && !outer_stopped && stop.load(Ordering::SeqCst) {
                         return None;
                     }
-                    let code = if outer_stopped {
-                        EngineErrorCode::Cancel
-                    } else {
-                        match error {
+                    let code = match control {
+                        Control::Pause => EngineErrorCode::Pause,
+                        Control::Cancel => EngineErrorCode::Cancel,
+                        Control::Run if outer_stopped => EngineErrorCode::Cancel,
+                        Control::Run => match error {
                             EngineError::Pause => EngineErrorCode::Pause,
                             EngineError::Cancel => EngineErrorCode::Cancel,
                             other => EngineErrorCode::Failed(other.to_string()),
-                        }
+                        },
                     };
                     let mut slot = failed.lock().unwrap_or_else(|err| err.into_inner());
                     if slot.is_none() {

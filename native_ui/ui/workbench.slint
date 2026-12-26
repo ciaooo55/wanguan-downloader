@@ -613,7 +613,7 @@ export component WorkbenchWindow inherits Window {
                                                             text: @tr("ui" => "下载任务"); font-size: Tokens.text-caption; font-weight: 600; color: Tokens.muted;
                                                             vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide;
                                                         }
-                                                        for item in (parent.width >= 400px ? [
+                                                        for item in (parent.width >= 320px ? [
                                                             { id: "name", label: @tr("ui" => "名称"), width: 56px, active-width: 72px },
                                                             { id: "progress", label: @tr("ui" => "进度"), width: 68px, active-width: 86px },
                                                             { id: "speed", label: @tr("ui" => "速度"), width: 58px, active-width: 74px },
