@@ -57,22 +57,31 @@ Set-CargoLockLocalVersion 'Cargo.lock' 'wanguan-client'
 Set-CargoLockLocalVersion 'Cargo.lock' 'wanguan-native-clients'
 
 $featurePath = 'config\release\feature-parity.json'
-$feature = Read-Utf8 $featurePath | ConvertFrom-Json
 # Checks from the previous version cannot attest to a new candidate.
 $evidencePath = 'docs\validation\current-evidence.json'
 $evidence = Read-Utf8 $evidencePath | ConvertFrom-Json
 if ($evidence.version -ne $Version) {
-    $evidence = [ordered]@{ version = $Version; status = 'unpublished'; checks = [ordered]@{} }
-    Write-Utf8 $evidencePath (($evidence | ConvertTo-Json -Depth 20) + "`n")
+    $evidenceJson = @"
+{
+  "version": "$Version",
+  "status": "unpublished",
+  "checks": {}
 }
-$feature.product_version = $Version
-$feature.release_ready = [bool]$ReleaseReady
-$feature.audit_state = if ($ReleaseReady) {
+"@.Replace("`r`n", "`n") + "`n"
+    Write-Utf8 $evidencePath $evidenceJson
+}
+$releaseReadyLiteral = if ($ReleaseReady) { 'true' } else { 'false' }
+$auditState = if ($ReleaseReady) {
     'v' + ($Version -replace '\.', '_') + '_release_ready'
 } else {
     'v' + ($Version -replace '\.', '_') + '_iteration_in_progress'
 }
-Write-Utf8 $featurePath (($feature | ConvertTo-Json -Depth 20) + "`n")
+# Update only the version-contract fields in place so both Windows PowerShell 5.1
+# and PowerShell 7 preserve the canonical 2-space UTF-8 JSON formatting.
+Replace-Required $featurePath '(?m)^  "product_version": "\d+\.\d+\.\d+",$' "  `"product_version`": `"$Version`","
+Replace-Required $featurePath '(?m)^  "release_ready": (?:true|false),$' "  `"release_ready`": $releaseReadyLiteral,"
+Replace-Required $featurePath '(?m)^  "audit_state": "[^"]+",$' "  `"audit_state`": `"$auditState`","
+[void](Read-Utf8 $featurePath | ConvertFrom-Json)
 
 foreach ($path in $pending.Keys) {
     [IO.File]::WriteAllText((Join-Path $repo $path), $pending[$path], $utf8)

@@ -306,12 +306,14 @@ def run(args):
                 def changed_sftp_account():
                     original, replacement = media.stat(), account_media.stat()
                     assert (original.st_size, int(original.st_mtime)) == (replacement.st_size, int(replacement.st_mtime))
-                    task = create(f"sftp://qa:test-password@127.0.0.1:{sftp_port}/payload.bin", resource_kind="sftp")
+                    # Keep a rate limit until paused so a fast local runner cannot finish all 8 MiB before pause stops the worker.
+                    task = create(f"sftp://qa:test-password@127.0.0.1:{sftp_port}/payload.bin", resource_kind="sftp", speed_limit_kib=256)
                     action(task, "start")
                     wait_task(ipc, task["task_id"], lambda t: t["downloaded_bytes"] >= 262144 or t["status"] == "failed", 4)
                     action(task, "pause")
                     paused = wait_task(ipc, task["task_id"], lambda t: t["status"] == "paused" and t["active_workers"] == 0, 5)
                     assert 0 < paused["downloaded_bytes"] < len(payload), paused
+                    action(task, "speed:0")
                     command("refresh_task_request", task_id=task["task_id"],
                             url=f"sftp://qa-other:test-password@127.0.0.1:{sftp_port}/payload.bin", auto_resume=True)
                     done = terminal(task)
