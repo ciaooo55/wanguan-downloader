@@ -67,7 +67,7 @@ export component TaskRowContent inherits Rectangle {
             HorizontalLayout {
                 spacing: 8px;
                 StatusBadge { label: root.task.status; status-code: root.code; show-icon: false; }
-                if !root.processing && root.code != "completed" && root.code != "queued" && root.determinate: Text {
+                if !root.processing && root.code != "completed" && root.code != "queued" && root.determinate && (root.task.progress > 0 || (root.code != "failed" && root.code != "canceled")): Text {
                     text: root.percent; color: root.tone; font-size: Tokens.text-caption; font-weight: 600; vertical-alignment: center;
                 }
                 // 有原因时显示原因（悬停看全文），否则显示大小；大小放不下就整段隐藏，不留一个孤零零的「…」。
@@ -81,7 +81,7 @@ export component TaskRowContent inherits Rectangle {
                     }
                     if root.task.note != "": Tooltip { text: @markdown("\{root.task.note}"); }
                 }
-                Text { text: root.task.speed == "—" ? "" : root.task.eta == "" ? root.task.speed : root.task.speed + @tr("ui" => " · 剩余 ") + root.task.eta; color: Tokens.ink; font-size: Tokens.text-caption; }
+                Text { text: root.task.speed == "—" ? "" : root.task.eta == "" ? root.task.speed : root.task.speed + @tr("ui" => " · 剩余 ") + root.task.eta; color: Tokens.ink; font-size: Tokens.text-caption; min-width: 0px; overflow: elide; }
             }
             ProgressTrack {
                 height: 3px;

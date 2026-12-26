@@ -138,7 +138,7 @@ pub(super) fn classify_winhttp_error(error: &str) -> Option<(String, String)> {
             .unwrap_or(tail.len());
         if op_end > 0 && digits_end > 0 {
             if let Ok(code) = tail[..digits_end].parse::<u32>() {
-                return match code {
+                let matched = match code {
                     12002 => Some((
                         "NETWORK_TIMEOUT".into(),
                         "连接或读取超时，请检查网络与代理设置，适当降低并发后重试".into(),
@@ -151,13 +151,23 @@ pub(super) fn classify_winhttp_error(error: &str) -> Option<(String, String)> {
                         "NETWORK_ERROR".into(),
                         "与服务器连接中断或被拒绝，请检查网络、防火墙或代理后重试".into(),
                     )),
-                    12037..=12062 | 12157 | 12175 => Some((
+                    12037..=12043
+                    | 12045..=12062
+                    | 12157
+                    | 12169
+                    | 12170
+                    | 12175
+                    | 12179
+                    | 12188 => Some((
                         "TLS_ERROR".into(),
                         "安全连接（TLS/证书）握手失败，请检查系统时间、代理或防火墙设置后重试"
                             .into(),
                     )),
                     _ => None,
                 };
+                if matched.is_some() {
+                    return matched;
+                }
             }
         }
         rest = after;

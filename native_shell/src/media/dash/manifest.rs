@@ -432,6 +432,7 @@ pub(super) fn parse_mpd_for_recording(
             .unwrap_or(0);
         let height = node
             .attribute("height")
+            .filter(|value| !value.trim().is_empty())
             .or_else(|| set.and_then(|set| set.attribute("height")))
             .and_then(|value| value.parse().ok())
             .unwrap_or(0);

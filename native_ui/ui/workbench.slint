@@ -605,21 +605,27 @@ export component WorkbenchWindow inherits Window {
                                                         }
                                                         Rectangle { horizontal-stretch: 1; }
                                                     }
-                                                    // 紧凑行：左侧标签与行内文件名对齐，右侧保留常用排序列头（与宽表格相同的升序/降序/队列顺序循环）。
-                                                    if root.compact-task-rows: Text { x: 88px; height: parent.height; text: @tr("ui" => "下载任务"); font-size: Tokens.text-caption; font-weight: 600; color: Tokens.muted; vertical-alignment: center; }
+                                                    // 紧凑行：左侧标签自适应省略，右侧按表头可用宽度展示排序列头（不裁切、不与停靠检视抽屉冲突）。
                                                     if root.compact-task-rows: HorizontalLayout {
-                                                        x: 148px; width: max(0px, parent.width - 156px); height: parent.height;
-                                                        alignment: end; spacing: 2px;
-                                                        for item in [
-                                                            { id: "name", label: @tr("ui" => "名称"), width: 64px },
-                                                            { id: "progress", label: @tr("ui" => "进度"), width: 76px },
-                                                            { id: "speed", label: @tr("ui" => "速度"), width: 64px },
-                                                            { id: "size", label: @tr("ui" => "大小"), width: 64px },
-                                                        ]: HeaderCell {
+                                                        x: 88px; width: max(0px, parent.width - 96px); height: parent.height;
+                                                        spacing: 2px;
+                                                        Text {
+                                                            text: @tr("ui" => "下载任务"); font-size: Tokens.text-caption; font-weight: 600; color: Tokens.muted;
+                                                            vertical-alignment: center; horizontal-stretch: 1; min-width: 0px; overflow: elide;
+                                                        }
+                                                        for item in (parent.width >= 400px ? [
+                                                            { id: "name", label: @tr("ui" => "名称"), width: 56px, active-width: 72px },
+                                                            { id: "progress", label: @tr("ui" => "进度"), width: 68px, active-width: 86px },
+                                                            { id: "speed", label: @tr("ui" => "速度"), width: 58px, active-width: 74px },
+                                                            { id: "size", label: @tr("ui" => "大小"), width: 52px, active-width: 68px },
+                                                        ] : [
+                                                            { id: "name", label: @tr("ui" => "名称"), width: 56px, active-width: 72px },
+                                                            { id: "speed", label: @tr("ui" => "速度"), width: 58px, active-width: 74px },
+                                                        ]): HeaderCell {
                                                             label: item.label;
                                                             label-x: 8px;
                                                             hit-x: 0px;
-                                                            width: item.width;
+                                                            width: root.sort-column == item.id ? item.active-width : item.width;
                                                             horizontal-stretch: 0;
                                                             sort-direction: root.sort-column == item.id ? (root.sort-descending ? "desc" : "asc") : "";
                                                             clicked => { root.sort(item.id); }

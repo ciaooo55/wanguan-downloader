@@ -1386,7 +1386,7 @@ export component HotSpinBox inherits Rectangle {
             input.text = "\{root.value}";
             return;
         }
-        if input.text == "" {
+        if input.text == "" && root.minimum <= 0 {
             let next = Math.clamp(0, root.minimum, root.maximum);
             if next != root.value {
                 root.value = next;

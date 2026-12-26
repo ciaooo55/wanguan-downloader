@@ -59,6 +59,7 @@ pub(super) fn is_retryable_live_manifest_error(error: &str) -> bool {
         || error.contains("超过长度上限")
         || error.contains("不是 UTF-8")
         || error.contains("不是有效的 M3U8")
+        || lower.contains("not an hls playlist")
         || error.contains("不支持")
         || lower.contains("allowed_hosts")
         || lower.contains("private network")

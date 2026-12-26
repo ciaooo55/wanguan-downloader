@@ -178,6 +178,12 @@ export component SearchField inherits Rectangle {
                 input := TextInput {
                     private property <length> scroll-offset: 0px;
                     private property <length> end-offset: parent.width - self.width - self.text-cursor-width;
+                    private property <string> bound-text: root.text;
+                    changed bound-text => {
+                        if self.bound-text == "" {
+                            self.scroll-offset = 0px;
+                        }
+                    }
                     x: min(0px, max(self.end-offset, self.scroll-offset));
                     width: max(parent.width - self.text-cursor-width, self.preferred-width);
                     height: parent.height;

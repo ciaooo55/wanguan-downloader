@@ -1,4 +1,5 @@
-import type { MediaResource } from './resources'
+import type { MediaResource, MediaVariant } from './resources'
+import { formatBitrate } from './format'
 
 export type ResourceFilterCategory = 'all' | 'stream' | 'video' | 'audio' | 'file'
 
@@ -69,4 +70,84 @@ export function countPopupCategories(items: MediaResource[]): Record<ResourceFil
     counts[classifyResourceCategory(item)] += 1
   }
   return counts
+}
+
+export function compactQualityLabel(variant: MediaVariant): string {
+  const raw = String(variant.quality || '').replace(/^最高\s*/, '').trim()
+  const height = Number(variant.height || 0)
+  if (/^2160p$/i.test(raw) || (!raw && height >= 2160)) return '4K'
+  if (/^1440p$/i.test(raw) || (!raw && height >= 1440)) return '2K'
+  if (raw) return raw.replace(/^(\d{3,4})p(\d*)$/i, (_, h, fps) => `${h}P${fps}`)
+  if (height > 0) return `${height}P`
+  return variant.bandwidth ? formatBitrate(variant.bandwidth) : '线路'
+}
+
+export interface QuickQualityPill {
+  variant: MediaVariant
+  label: string
+}
+
+/**
+ * Pick up to `maxCount` quick-select variants, preferring one per distinct height
+ * while keeping strict descending (height, bandwidth) order and unique labels.
+ */
+export function selectQuickQualityPills(
+  variants: MediaVariant[],
+  maxCount = 4,
+): QuickQualityPill[] {
+  const sorted = [...variants].sort(
+    (a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0),
+  )
+  const picked: MediaVariant[] = []
+  const seenHeights = new Set<number>()
+  for (const variant of sorted) {
+    const height = Number(variant.height || 0)
+    if (height > 0 && !seenHeights.has(height)) {
+      seenHeights.add(height)
+      picked.push(variant)
+      if (picked.length >= maxCount) break
+    }
+  }
+  if (picked.length < maxCount) {
+    for (const variant of sorted) {
+      if (picked.includes(variant)) continue
+      picked.push(variant)
+      if (picked.length >= maxCount) break
+    }
+  }
+  // Keep final pills in strict descending (height, bandwidth) order.
+  picked.sort(
+    (a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0),
+  )
+
+  const baseLabels = picked.map(compactQualityLabel)
+  const baseCounts = new Map<string, number>()
+  for (const label of baseLabels) baseCounts.set(label, (baseCounts.get(label) || 0) + 1)
+
+  // Step 1: for colliding resolution/quality labels, disambiguate with compact bitrate
+  // only when the base label does not already come from bandwidth.
+  const step1Labels = picked.map((variant, index) => {
+    const base = baseLabels[index]
+    if ((baseCounts.get(base) || 0) <= 1) return base
+    const hasResolutionOrQuality = Boolean(String(variant.quality || '').trim()) || Number(variant.height || 0) > 0
+    if (hasResolutionOrQuality && variant.bandwidth) {
+      return `${base} ${formatBitrate(variant.bandwidth).replace(/\s+/g, '')}`
+    }
+    return base
+  })
+
+  // Step 2: if any labels still collide (e.g. same height + same bitrate, or same
+  // heightless bitrate), append deterministic #1, #2, ... suffixes.
+  const finalCounts = new Map<string, number>()
+  for (const label of step1Labels) finalCounts.set(label, (finalCounts.get(label) || 0) + 1)
+  const seenFinal = new Map<string, number>()
+  return picked.map((variant, index) => {
+    const candidate = step1Labels[index]
+    if ((finalCounts.get(candidate) || 0) > 1) {
+      const n = (seenFinal.get(candidate) || 0) + 1
+      seenFinal.set(candidate, n)
+      return { variant, label: `${candidate} #${n}` }
+    }
+    return { variant, label: candidate }
+  })
 }

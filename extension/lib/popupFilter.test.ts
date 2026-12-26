@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { classifyResourceCategory, countPopupCategories, filterPopupResources } from './popupFilter'
+import { classifyResourceCategory, countPopupCategories, filterPopupResources, selectQuickQualityPills } from './popupFilter'
 import type { MediaResource } from './resources'
 
 function item(overrides: Partial<MediaResource>): MediaResource {
@@ -75,5 +75,30 @@ describe('popup resource filtering', () => {
     expect(filterPopupResources(withVariants, 'all', '3840x2160').map(r => r.id)).toEqual(['adaptive'])
     expect(filterPopupResources(withVariants, 'all', '480p').map(r => r.id)).toEqual(['plain'])
     expect(filterPopupResources(withVariants, 'all', '1080p')).toEqual([])
+  })
+
+  it('selectQuickQualityPills preserves strict descending order and guarantees unique labels', () => {
+    // 3 distinct heights + second 1080p codec: must keep 1080p variants adjacent & descending.
+    const mixed = selectQuickQualityPills([
+      { url: 'https://cdn.example/480.m3u8', height: 480, bandwidth: 1_500_000 },
+      { url: 'https://cdn.example/1080-low.m3u8', height: 1080, bandwidth: 5_000_000 },
+      { url: 'https://cdn.example/720.m3u8', height: 720, bandwidth: 3_000_000 },
+      { url: 'https://cdn.example/1080-high.m3u8', height: 1080, bandwidth: 8_000_000 },
+    ], 4)
+    expect(mixed.map(p => p.label)).toEqual(['1080P 8.0Mbps', '1080P 5.0Mbps', '720P', '480P'])
+
+    // Same height AND same bandwidth (e.g. H.264 vs HEVC) must still be disambiguated.
+    const sameBitrate = selectQuickQualityPills([
+      { url: 'https://cdn.example/avc.m3u8', height: 1080, bandwidth: 5_000_000 },
+      { url: 'https://cdn.example/hevc.m3u8', height: 1080, bandwidth: 5_000_000 },
+    ], 4)
+    expect(sameBitrate.map(p => p.label)).toEqual(['1080P 5.0Mbps #1', '1080P 5.0Mbps #2'])
+
+    // Heightless bitrate-only variants must never self-duplicate ("2.0 Mbps 2.0Mbps").
+    const heightless = selectQuickQualityPills([
+      { url: 'https://cdn.example/a.m3u8', bandwidth: 2_000_000 },
+      { url: 'https://cdn.example/b.m3u8', bandwidth: 2_000_000 },
+    ], 4)
+    expect(heightless.map(p => p.label)).toEqual(['2.0 Mbps #1', '2.0 Mbps #2'])
   })
 })

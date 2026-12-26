@@ -1910,3 +1910,15 @@ msgstr ". Click to manage browser extensions"
 msgctxt "ui"
 msgid "，降序"
 msgstr ", descending"
+
+msgctxt "ui"
+msgid "名称"
+msgstr "Name"
+
+msgctxt "ui"
+msgid "进度"
+msgstr "Progress"
+
+msgctxt "ui"
+msgid "大小"
+msgstr "Size"

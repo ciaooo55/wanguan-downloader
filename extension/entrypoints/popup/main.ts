@@ -8,11 +8,11 @@ import {
   normalizeExcludedHosts,
   normalizeHost,
   pageResourceKey,
+  pruneExpiredResources,
   resourceFingerprint,
   selectMediaVariant,
   visibleMediaResources,
   type MediaResource,
-  type MediaVariant,
 } from '../../lib/resources'
 import { patchKeyedChildren, setAttrIfChanged, setTextIfChanged, syncSelectOptions } from '../../lib/domPatch'
 import { resourceQuality } from '../../lib/hlsManifest'
@@ -32,7 +32,12 @@ import { waitForDownloadConfirmation } from '../../lib/downloadConfirmation'
 import { safeResourceLocation } from '../../lib/mediaOverlay'
 import { MEDIA_PUSH_COPY, waitForMediaPushResult, type MediaPushKind } from '../../lib/mediaPush'
 import { formatBitrate, formatBytes, formatDuration } from '../../lib/format'
-import { countPopupCategories, filterPopupResources, type ResourceFilterCategory } from '../../lib/popupFilter'
+import {
+  countPopupCategories,
+  filterPopupResources,
+  selectQuickQualityPills,
+  type ResourceFilterCategory,
+} from '../../lib/popupFilter'
 import { mountSubtitlePopup } from '../../lib/subtitlePopup'
 import {
   canForceResend,
@@ -150,16 +155,6 @@ function resourceSuffix(item: MediaResource) {
   } catch {
     return ''
   }
-}
-
-function compactQualityLabel(variant: MediaVariant): string {
-  const raw = String(variant.quality || '').replace(/^最高\s*/, '').trim()
-  const height = Number(variant.height || 0)
-  if (/^2160p$/i.test(raw) || (!raw && height >= 2160)) return '4K'
-  if (/^1440p$/i.test(raw) || (!raw && height >= 1440)) return '2K'
-  if (raw) return raw.replace(/^(\d{3,4})p(\d*)$/i, (_, h, fps) => `${h}P${fps}`)
-  if (height > 0) return `${height}P`
-  return variant.bandwidth ? formatBitrate(variant.bandwidth) : '线路'
 }
 
 function el<K extends keyof HTMLElementTagNameMap>(tag: K, className = '', text = '') {
@@ -891,42 +886,8 @@ async function main() {
     state.drmBadge.hidden = !isDrmProtected
     const allVariants = isDrmProtected ? [] : (item.variants || [])
     if (allVariants.length >= 2) {
-      const sortedVariants = [...allVariants]
-        .sort((a, b) => (b.height || 0) - (a.height || 0) || (b.bandwidth || 0) - (a.bandwidth || 0))
-      // Prefer one representative per distinct resolution so multi-codec 1080P variants
-      // do not crowd out 720P/480P from the 4 quick pills; fill any spare slots in order.
-      const quickVariants: MediaVariant[] = []
-      const seenHeights = new Set<number>()
-      for (const variant of sortedVariants) {
-        const height = Number(variant.height || 0)
-        if (height > 0 && !seenHeights.has(height)) {
-          seenHeights.add(height)
-          quickVariants.push(variant)
-          if (quickVariants.length >= 4) break
-        }
-      }
-      if (quickVariants.length < 4) {
-        for (const variant of sortedVariants) {
-          if (quickVariants.includes(variant)) continue
-          quickVariants.push(variant)
-          if (quickVariants.length >= 4) break
-        }
-      }
-      const rawLabels = quickVariants.map(compactQualityLabel)
-      const labelCounts = new Map<string, number>()
-      for (const label of rawLabels) labelCounts.set(label, (labelCounts.get(label) || 0) + 1)
-      const duplicateCounters = new Map<string, number>()
-      const topVariants = quickVariants.map((variant, index) => {
+      const topVariants = selectQuickQualityPills(allVariants, 4).map(({ variant, label }) => {
         const variantResource = selectMediaVariant(item, variant)
-        const baseLabel = rawLabels[index]
-        let label = baseLabel
-        if ((labelCounts.get(baseLabel) || 0) > 1) {
-          const suffix = variant.bandwidth
-            ? formatBitrate(variant.bandwidth).replace(/\s+/g, '')
-            : `#${(duplicateCounters.get(baseLabel) || 0) + 1}`
-          duplicateCounters.set(baseLabel, (duplicateCounters.get(baseLabel) || 0) + 1)
-          label = `${baseLabel} ${suffix}`
-        }
         return {
           key: downloadSelectionKey(variantResource),
           variant,
@@ -1108,7 +1069,7 @@ async function main() {
 
   const renderList = () => {
     const visible = showCandidates
-      ? compactResources(resources, 100)
+      ? compactResources(resources, 40)
       : visibleMediaResources(resources.filter(resource => isDefaultPopupResource(resource)))
     setTextIfChanged(count, String(visible.length))
     quickDrawer.hidden = activePanelIndex !== 0
@@ -1196,7 +1157,7 @@ async function main() {
     if (showCookieBanner) setTextIfChanged(cookieAuthQuickBtn, `授权 ${cookieHost}`)
     cookieAuthQuickBtn.disabled = !siteSettingsLoaded || Boolean(settingsBusy)
     if (!visible.length) {
-      const hiddenCandidateCount = !showCandidates ? resources.length : 0
+      const hiddenCandidateCount = !showCandidates ? compactResources(resources, 40).length : 0
       const heading = resourceState === 'loading'
         ? '\u6b63\u5728\u8bfb\u53d6\u5f53\u524d\u9875\u9762'
         : resourceState === 'scanning'
@@ -1742,22 +1703,36 @@ async function main() {
   title.title = pageUrl
   const downloadErrorKey = `download-error:${tab?.id}`
   const tabResourceKey = tab?.id !== undefined && tab.id >= 0 && pageUrl ? pageResourceKey(tab.id, pageUrl) : ''
+  const resourceListSignature = (items: MediaResource[]) =>
+    items
+      .map(item => [
+        item.id,
+        item.url,
+        item.title || '',
+        item.filename || '',
+        item.size || item.estimatedSize || 0,
+        item.variants?.length || 0,
+        item.drmProtected ? '1' : '0',
+      ].join('\u001f'))
+      .join('\n')
   let liveRefreshTimer: ReturnType<typeof setTimeout> | undefined
-  const scheduleLiveResourceRefresh = () => {
-    if (!tabResourceKey || resourceState === 'scanning' || document.hidden) return
+  let pendingLiveResources: MediaResource[] | null = null
+  const scheduleLiveResourceRefresh = (rawNext: unknown) => {
+    if (!tabResourceKey || resourceState === 'scanning' || document.hidden || !Array.isArray(rawNext)) return
+    pendingLiveResources = compactResources(pruneExpiredResources(rawNext as MediaResource[]), 40)
     if (liveRefreshTimer) clearTimeout(liveRefreshTimer)
     liveRefreshTimer = setTimeout(() => {
       liveRefreshTimer = undefined
-      if (resourceState === 'scanning' || document.hidden) return
-      const generation = listGeneration
-      void withDeadline(browser.runtime.sendMessage({ type: 'list', pageUrl, tabId: tab?.id }), 1_500)
-        .then(listed => {
-          if (generation !== listGeneration || resourceState === 'scanning' || !Array.isArray(listed)) return
-          resources = listed
-          resourceState = 'ready'
-          renderList()
-        })
-        .catch(() => undefined)
+      const next = pendingLiveResources
+      pendingLiveResources = null
+      if (!next || resourceState === 'scanning' || document.hidden) return
+      if (resourceListSignature(next) === resourceListSignature(resources)) return
+      // Advance listGeneration so an in-flight initial Promise.all([list, ping])
+      // cannot overwrite newer live-updated resources with a stale snapshot.
+      listGeneration += 1
+      resources = next
+      resourceState = 'ready'
+      renderList()
     }, 150)
   }
   void browser.storage.session.get([downloadErrorKey, COOKIE_DOWNGRADED_HOSTS_KEY]).then(stored => {
@@ -1775,7 +1750,7 @@ async function main() {
         renderList()
       }
       if (tabResourceKey && changes[tabResourceKey]) {
-        scheduleLiveResourceRefresh()
+        scheduleLiveResourceRefresh(changes[tabResourceKey].newValue)
       }
     }
     if (area === 'local' && !settingsBusy) {

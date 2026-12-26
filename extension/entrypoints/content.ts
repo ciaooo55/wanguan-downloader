@@ -376,12 +376,14 @@ export default defineContentScript({
       const cleanLiveTitle = (value: string) => stripCount(value)
         .replace(/\s*(?:[-–—|_]\s*(?:YouTube|哔哩哔哩(?:_bilibili)?|bilibili|Twitch|Vimeo|Dailymotion))+\s*$/i, '')
         .trim()
+      const genericBrand = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|twitch|vimeo)$/i
+      const readH1 = () => stripCount(document.querySelector<HTMLElement>('h1')?.innerText || '')
       const currentDocumentLocation = `${location.origin}${location.pathname}${location.search}`
       const navigatedSpa = currentDocumentLocation !== initialDocumentLocation
-      const h1Title = stripCount(document.querySelector<HTMLElement>('h1')?.innerText || '')
       const docTitle = cleanLiveTitle(document.title || '')
+      const specificDocTitle = docTitle && !genericBrand.test(docTitle) ? docTitle : ''
       if (navigatedSpa) {
-        return docTitle || h1Title || stripCount(document.title || '')
+        return specificDocTitle || readH1() || docTitle || stripCount(document.title || '')
       }
       const ssrCandidates = [
         document.querySelector<HTMLMetaElement>('meta[property="og:title"]')?.content,
@@ -390,9 +392,8 @@ export default defineContentScript({
       ]
         .map(value => stripCount(value || ''))
         .filter(Boolean)
-      const genericBrand = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|twitch|vimeo)$/i
       const specificSsr = ssrCandidates.find(value => !genericBrand.test(value))
-      return specificSsr || docTitle || h1Title || ssrCandidates[0] || ''
+      return specificSsr || specificDocTitle || readH1() || docTitle || ssrCandidates[0] || ''
     }
     // 把页面里收集到的链接加入面板；已识别为媒体的同一地址不再重复列一行。
     const addLinkResources = (urls: string[], evidence: string, owner: string, confidence: number) => {
@@ -1415,11 +1416,12 @@ export default defineContentScript({
       }
 
       const errorKeys = [
-        ...(primaryChoice ? [resourceFingerprint(primaryChoice)] : []),
         ...(selectedPrimaryChoice ? [
+          resourceFingerprint(selectedPrimaryChoice),
           overlaySendKey(resourceFingerprint(selectedPrimaryChoice), 'cast'),
           overlaySendKey(resourceFingerprint(selectedPrimaryChoice), 'tvbox'),
         ] : []),
+        ...(primaryChoice ? [resourceFingerprint(primaryChoice)] : []),
         ...qualityOptions.map(option => resourceFingerprint(option.resource)),
       ]
       const error = errorKeys.map(key => resourceSendStates.get(key)?.error || '').find(Boolean) || ''

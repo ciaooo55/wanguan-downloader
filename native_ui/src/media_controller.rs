@@ -219,6 +219,7 @@ impl MediaController {
                 if let Some(player) = self.player.borrow().as_ref() {
                     if player.get_options_open() {
                         player.set_options_open(false);
+                        player.invoke_focus_keys();
                     } else {
                         player.set_fullscreen(false);
                         player.window().set_fullscreen(false);

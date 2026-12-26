@@ -530,7 +530,26 @@ fn is_transient_fetch_error(error: &EngineError) -> bool {
     {
         return false;
     }
-    extract_http_status(message).is_none_or(retryable_http_status)
+    if let Some(status) = extract_http_status(message) {
+        return retryable_http_status(status);
+    }
+    // Only retry fast, genuinely transient transport drops/resets — never multiply
+    // 60s response timeouts (12002), permanent DNS failures (12007), or cert mismatches.
+    lower.contains("winhttpsendrequest 12029")
+        || lower.contains("winhttpsendrequest 12030")
+        || lower.contains("winhttpsendrequest 12031")
+        || lower.contains("winhttpsendrequest 12152")
+        || lower.contains("winhttpreceiveresponse 12030")
+        || lower.contains("winhttpreceiveresponse 12031")
+        || lower.contains("winhttpreceiveresponse 12152")
+        || lower.contains("connection reset")
+        || lower.contains("connection aborted")
+        || lower.contains("broken pipe")
+        || lower.contains("unexpected eof")
+        || lower.contains("early eof")
+        || lower.contains("connection closed")
+        || lower.contains("os error 10053")
+        || lower.contains("os error 10054")
 }
 
 fn sleep_before_transient_fetch_retry(
@@ -1796,7 +1815,11 @@ fn curl_cached_evict_status(status: u16) -> bool {
     matches!(status, 401 | 404 | 410 | 451)
 }
 
-fn fetch(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
+fn fetch_inner(
+    job: &Job,
+    range: Option<&str>,
+    browser_first: bool,
+) -> Result<FetchResult, EngineError> {
     let initial_proxy = resolve_job_proxy(job, &job.url);
     let _network = set_media_network_scope(Some(entry_network_scope(&job.url, &initial_proxy)));
     let mut prepared = job.clone();
@@ -1828,8 +1851,15 @@ fn fetch(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
     let idempotent = matches!(request_method(&prepared), "GET" | "HEAD");
     match fetch_follow(&prepared, range) {
         Ok(first) => {
-            let waf_retryable =
-                first.status == 403 || (idempotent && matches!(first.status, 429 | 503));
+            // Regular HTTP downloads/ranges only switch to curl-impersonate on 403 so transient
+            // CDN 429/503 overload never doubles request rate or poisons waf_curl_cache for 5m.
+            // Media manifest/segment fetches (browser_first) may also bypass Cloudflare 429/503
+            // challenges, except when the server explicitly sent a Retry-After header.
+            let waf_retryable = first.status == 403
+                || (browser_first
+                    && idempotent
+                    && matches!(first.status, 429 | 503)
+                    && first.retry_after.is_none());
             if !waf_retryable || tried_curl {
                 return Ok(first);
             }
@@ -1845,7 +1875,8 @@ fn fetch(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
             }
         }
         Err(first_error) => {
-            if matches!(first_error, EngineError::Pause | EngineError::Cancel)
+            if !idempotent
+                || matches!(first_error, EngineError::Pause | EngineError::Cancel)
                 || tried_curl
                 || !is_tls_handshake_error(&job.url, &first_error)
             {
@@ -1865,6 +1896,10 @@ fn fetch(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
     }
 }
 
+fn fetch(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
+    fetch_inner(job, range, false)
+}
+
 fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
     if !url
         .trim_start()
@@ -1880,7 +1915,10 @@ fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
         .strip_prefix("WinHttpSendRequest ")
         .and_then(|rest| rest.trim().parse::<u32>().ok())
     {
-        return matches!(code, 12030 | 12037..=12062 | 12152 | 12157 | 12175);
+        return matches!(
+            code,
+            12030 | 12037..=12062 | 12152 | 12157 | 12169 | 12170 | 12175 | 12179 | 12188
+        );
     }
     let lower = message.to_ascii_lowercase();
     lower.contains("tls")
@@ -1891,7 +1929,7 @@ fn is_tls_handshake_error(url: &str, error: &EngineError) -> bool {
 }
 
 fn fetch_browser_first(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
-    fetch(job, range)
+    fetch_inner(job, range, true)
 }
 
 #[cfg(windows)]

@@ -13890,6 +13890,14 @@ fn auto_retry_governance_skips_permanent_failures_while_retrying_transient_error
         ("WinHttpSendRequest 12029", "NETWORK_ERROR"),
         ("WinHttpSendRequest 12030", "NETWORK_ERROR"),
         ("WinHttpSendRequest 12175", "TLS_ERROR"),
+        ("WinHttpSendRequest 12169", "TLS_ERROR"),
+        ("WinHttpSendRequest 12170", "TLS_ERROR"),
+        ("WinHttpSendRequest 12179", "TLS_ERROR"),
+        ("WinHttpSendRequest 12188", "TLS_ERROR"),
+        (
+            "WinHttpSetOption 87; WinHttpSendRequest 12002",
+            "NETWORK_TIMEOUT",
+        ),
         ("HTTP 503", "HTTP_503"),
         ("HTTP 429", "HTTP_429"),
     ] {

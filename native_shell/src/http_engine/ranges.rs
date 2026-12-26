@@ -306,13 +306,23 @@ pub(super) fn range_worker(
             }) {
                 Ok(guard) => connection = Some(guard),
                 Err(error) => {
-                    if stop.load(Ordering::SeqCst) {
+                    let outer_stopped = outer_stop
+                        .as_ref()
+                        .is_some_and(|flag| flag.load(Ordering::SeqCst));
+                    if !outer_stopped
+                        && read_control(&job.control) == Control::Run
+                        && stop.load(Ordering::SeqCst)
+                    {
                         return None;
                     }
-                    let code = match error {
-                        EngineError::Pause => EngineErrorCode::Pause,
-                        EngineError::Cancel => EngineErrorCode::Cancel,
-                        other => EngineErrorCode::Failed(other.to_string()),
+                    let code = if outer_stopped {
+                        EngineErrorCode::Cancel
+                    } else {
+                        match error {
+                            EngineError::Pause => EngineErrorCode::Pause,
+                            EngineError::Cancel => EngineErrorCode::Cancel,
+                            other => EngineErrorCode::Failed(other.to_string()),
+                        }
                     };
                     let mut slot = failed.lock().unwrap_or_else(|err| err.into_inner());
                     if slot.is_none() {

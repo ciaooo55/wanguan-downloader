@@ -522,7 +522,8 @@ fn escape_closes_options_drawer_before_exiting_fullscreen_and_click_keeps_space_
         "second Escape must exit fullscreen"
     );
 
-    // Clicking the Mute button must not steal Space from Play/Pause.
+    // Even after Tab-focusing a control button, clicking Mute with the mouse must
+    // return focus to `keys` so Space still toggles Play/Pause.
     let actions = Rc::new(RefCell::new(Vec::new()));
     player.on_action({
         let actions = actions.clone();
@@ -535,6 +536,14 @@ fn escape_closes_options_drawer_before_exiting_fullscreen_and_click_keeps_space_
         size: slint::LogicalSize::new(760., 480.),
     });
     slint::platform::update_timers_and_animations();
+    for _ in 0..3 {
+        player.window().dispatch_event(WindowEvent::KeyPressed {
+            text: slint::platform::Key::Tab.into(),
+        });
+        player.window().dispatch_event(WindowEvent::KeyReleased {
+            text: slint::platform::Key::Tab.into(),
+        });
+    }
     // Mute button sits just left of the 72px volume slider (around x=520, y=438).
     let mute_pos = slint::LogicalPosition::new(518., 438.);
     for event in [

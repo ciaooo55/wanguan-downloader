@@ -7244,4 +7244,108 @@ fn probe_416_non_empty_falls_back_to_plain_get_and_transient_503_retries_get_onl
     );
     let _ = server_503.join();
     let _ = fs::remove_dir_all(&dir_post);
+
+    // 3. `is_transient_fetch_error` retries fast transport drops only — never slow 60s timeouts,
+    // permanent DNS errors, or TLS cert mismatches.
+    assert!(is_transient_fetch_error(&EngineError::Failed(
+        "WinHttpSendRequest 12030".into()
+    )));
+    assert!(is_transient_fetch_error(&EngineError::Failed(
+        "connection reset by peer".into()
+    )));
+    assert!(!is_transient_fetch_error(&EngineError::Failed(
+        "WinHttpSendRequest 12007".into()
+    )));
+    assert!(!is_transient_fetch_error(&EngineError::Failed(
+        "WinHttpReceiveResponse 12002".into()
+    )));
+    assert!(!is_transient_fetch_error(&EngineError::Failed(
+        "WinHttpSendRequest 12038".into()
+    )));
+}
+
+#[test]
+fn regular_fetch_does_not_fallback_to_curl_or_poison_cache_on_503_or_429() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = Arc::clone(&hits);
+    let _server = thread::spawn(move || {
+        while let Ok((mut stream, _)) = listener.accept() {
+            let mut buf = [0u8; 512];
+            let _ = stream.read(&mut buf);
+            let n = hits_srv.fetch_add(1, Ordering::SeqCst);
+            let status = if n == 0 {
+                "503 Service Unavailable"
+            } else {
+                "429 Too Many Requests"
+            };
+            let _ = write!(
+                stream,
+                "HTTP/1.1 {status}\r\nRetry-After: 60\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            );
+        }
+    });
+
+    let case_dir = std::env::temp_dir().join(format!(
+        "wanguan-no-503-poison-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&case_dir).unwrap();
+    let curl_log = case_dir.join("curl.log");
+    fs::write(&curl_log, "").unwrap();
+    let fake_curl = case_dir.join(if cfg!(windows) {
+        "fake-curl.cmd"
+    } else {
+        "fake-curl.sh"
+    });
+    fs::write(
+        &fake_curl,
+        if cfg!(windows) {
+            format!(
+                "@echo off\r\necho hit>>\"{}\"\r\nexit /b 1\r\n",
+                curl_log.display()
+            )
+        } else {
+            format!(
+                "#!/bin/sh\necho hit >> \"{}\"\nexit 1\n",
+                curl_log.display()
+            )
+        },
+    )
+    .unwrap();
+
+    let origin_url = format!("http://127.0.0.1:{}/", addr.port());
+    let origin_key = http_origin(&origin_url).unwrap();
+    waf_curl_cache_invalidate(&origin_key);
+    TEST_CURL_OVERRIDES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .push((origin_url.clone(), fake_curl));
+
+    let (job, dir) = temp_job(&format!("{origin_url}file.bin"), true, 0, 1);
+    let r1 = fetch(&job, None).unwrap();
+    assert_eq!(r1.status, 503);
+    assert!(!waf_curl_cache_hit(&origin_key));
+    // Even fetch_browser_first must respect an explicit Retry-After header without hitting curl.
+    let r2 = fetch_browser_first(&job, None).unwrap();
+    assert_eq!(r2.status, 429);
+    assert!(!waf_curl_cache_hit(&origin_key));
+    assert_eq!(
+        fs::read_to_string(&curl_log).unwrap().trim(),
+        "",
+        "curl-impersonate must not be invoked on regular 503 or explicit Retry-After 429"
+    );
+
+    waf_curl_cache_invalidate(&origin_key);
+    TEST_CURL_OVERRIDES
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .retain(|(item, _)| item != &origin_url);
+    let _ = fs::remove_dir_all(&dir);
+    let _ = fs::remove_dir_all(&case_dir);
 }
