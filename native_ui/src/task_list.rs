@@ -24,6 +24,8 @@ pub struct TaskList {
 pub struct TaskChange {
     pub id: String,
     pub notice: Option<String>,
+    /// True when sidebar buckets, queue/category membership, or action flags changed.
+    pub status_changed: bool,
 }
 
 fn terminal_notice(status: &str) -> Option<&'static str> {
@@ -138,6 +140,24 @@ impl TaskList {
             return None;
         }
         self.versions.insert(id.clone(), envelope.sequence);
+        let status_changed = match (self.tasks.get(&id), snapshot) {
+            (Some(prev), Some(next)) => {
+                prev.status != next.status
+                    || prev.queue_id != next.queue_id
+                    || prev.available_actions != next.available_actions
+                    || wanguan_client::download_category(
+                        &prev.filename,
+                        &prev.url,
+                        prev.resource_kind,
+                    ) != wanguan_client::download_category(
+                        &next.filename,
+                        &next.url,
+                        next.resource_kind,
+                    )
+            }
+            (None, None) => false,
+            _ => true,
+        };
         let mut notice = None;
         if let Some(task) = snapshot {
             if let Some(label) = terminal_notice(&task.status) {
@@ -167,7 +187,11 @@ impl TaskList {
         ) {
             self.resort_pending = true;
         }
-        Some(TaskChange { id, notice })
+        Some(TaskChange {
+            id,
+            notice,
+            status_changed,
+        })
     }
 
     /// Applies a re-sort deferred by progress events. Returns whether it ran.

@@ -911,7 +911,12 @@ impl Workbench {
         }
         let view_revision = self.state.borrow().view_revision;
         let changed = self.state.borrow_mut().apply(event);
-        if let Some(crate::task_list::TaskChange { id, notice }) = changed {
+        if let Some(crate::task_list::TaskChange {
+            id,
+            notice,
+            status_changed,
+        }) = changed
+        {
             if let (Some(system), Some(notice)) = (self.system.borrow().as_ref(), notice) {
                 system.notify(notice);
             }
@@ -926,7 +931,7 @@ impl Workbench {
                         );
                     }
                 }
-                if !matches!(event.event, CoreEvent::TaskProgress { .. }) {
+                if status_changed || !matches!(event.event, CoreEvent::TaskProgress { .. }) {
                     self.render_status();
                 }
             }

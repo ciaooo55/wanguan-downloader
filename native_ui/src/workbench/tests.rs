@@ -3405,5 +3405,46 @@ fn discrete_task_update_refreshes_status_and_selection_bar_immediately() {
     };
     assert_eq!(nav_count("running"), Some(0));
     assert_eq!(nav_count("paused"), Some(1));
+
+    // Engine progress events also carry transitions such as paused -> downloading -> completed;
+    // sidebar buckets and toolbar counters must synchronize on the exact same frame as the row.
+    let mut downloading = TaskSnapshot {
+        task_id: "status-sync-1".into(),
+        filename: "archive.tar.gz".into(),
+        status: "downloading".into(),
+        downloaded_bytes: 512,
+        total_bytes: Some(1024),
+        speed_bytes_per_sec: 1024,
+        available_actions: vec!["pause".into(), "cancel".into(), "delete".into()],
+        ..Default::default()
+    };
+    workbench.apply(&EventEnvelope {
+        sequence: 3,
+        event: CoreEvent::TaskProgress {
+            snapshot: downloading.clone(),
+        },
+    });
+    assert_eq!(nav_count("running"), Some(1));
+    assert_eq!(nav_count("paused"), Some(0));
+    assert_eq!(workbench.window.get_pause_count(), 1);
+    assert_eq!(workbench.window.get_start_count(), 0);
+
+    downloading.status = "completed".into();
+    downloading.downloaded_bytes = 1024;
+    downloading.speed_bytes_per_sec = 0;
+    downloading.available_actions = vec!["open".into(), "open_folder".into(), "delete".into()];
+    workbench.apply(&EventEnvelope {
+        sequence: 4,
+        event: CoreEvent::TaskProgress {
+            snapshot: downloading,
+        },
+    });
+    assert_eq!(nav_count("running"), Some(0));
+    assert_eq!(nav_count("completed"), Some(1));
+    assert_eq!(workbench.window.get_pause_count(), 0);
+    assert_eq!(workbench.window.get_start_count(), 0);
+    assert!(!workbench.window.get_can_pause());
+    assert!(!workbench.window.get_can_start());
+    assert!(workbench.window.get_can_clear_completed());
     workbench.window.hide().unwrap();
 }
