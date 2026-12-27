@@ -105,18 +105,18 @@ try {
     }
     $notesSections = New-Object 'System.Collections.Generic.List[string]'
     $notesSections.Add(@"
-# 🚀 Wanguan Downloader $version
+# Wanguan Downloader $version
 
 > [!NOTE]
 > Windows 安装包暂未数字签名。请从本发布页下载安装包，运行前与 ``SHA256SUMS.txt`` 核对 SHA-256。已有安装的用户可直接运行新版 EXE，保留任务与设置。
 
-## 📦 快速下载
+## 快速下载
 
 | 组件 | 推荐文件 / 入口 | 说明 |
 | :--- | :--- | :--- |
-| 🖥️ **Windows 桌面端 (x64)** | ``Wanguan-$version-Windows-x64.exe`` | 独立安装包，支持自选目录与直接覆盖升级 |
-| 🧩 **Chrome / Edge 扩展** | ``Wanguan-Extension-$version-Chromium.zip`` | 解压后在扩展页开启「开发者模式」→「加载已解压的扩展」 |
-| 🦊 **Firefox 扩展** | [Firefox 扩展商店](https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/) | 商店暂不可用时可[临时加载 Firefox.zip](https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox)，重启后失效 |
+| **Windows 桌面端 (x64)** | ``Wanguan-$version-Windows-x64.exe`` | 独立安装包，支持自选目录与直接覆盖升级 |
+| **Chrome / Edge 扩展** | ``Wanguan-Extension-$version-Chromium.zip`` | 解压后在扩展页开启「开发者模式」→「加载已解压的扩展」 |
+| **Firefox 扩展** | [Firefox 扩展商店](https://addons.mozilla.org/zh-CN/firefox/addon/wanguan-downloader/) | 商店暂不可用时可[临时加载 Firefox.zip](https://github.com/ciaooo55/wanguan-downloader/blob/main/extension/README.md#firefox)，重启后失效 |
 "@.Trim())
     if (-not [String]::IsNullOrWhiteSpace($changelogBody)) {
         $notesSections.Add($changelogBody)
@@ -125,7 +125,7 @@ try {
 ---
 
 <details>
-<summary>🔍 构建溯源、验收范围与文件校验</summary>
+<summary>构建溯源、验收范围与文件校验</summary>
 
 - **源码提交**：``$currentCommit``
 - **源码树**：``$currentTree``

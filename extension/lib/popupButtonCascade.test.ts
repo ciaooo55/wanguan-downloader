@@ -38,16 +38,17 @@ function rules(css: string): Map<string, string> {
 }
 
 describe('popup button cascade', () => {
-  it('keeps the purple push/cast variants specific enough to survive injection order', () => {
-    // TVBox 推送 / 投屏：紫色淡底 + purple ink 是"推送到电视"的色觉提示，
-    // 被通用按钮规则盖掉后两个按钮会退化成和"下载"一样的灰底。
+  it('keeps secondary push/cast variants specific enough to survive injection order', () => {
+    // TVBox 推送 / 投屏：静息态保持中性克制，避免与主下载按钮抢夺焦点；
+    // 悬停态仍显露紫色语义反馈，且特异性高于 THEME_BASE_CSS 的通用按钮规则。
     for (const variant of ['push-button', 'cast-button']) {
       const rest = rules(popupCss).get(`.wanguan-button.${variant}`)
       const hover = rules(popupCss).get(`.wanguan-button.${variant}:hover:not(:disabled)`)
       expect(rest, `${variant} rest rule`).toBeDefined()
       expect(hover, `${variant} hover rule`).toBeDefined()
-      expect(rest).toMatch(/background:\s*color-mix\(/)
-      expect(rest).toMatch(/color:\s*var\(--purple-ink\)/)
+      expect(rest).toMatch(/border:\s*1px solid var\(--border\)/)
+      expect(rest).toMatch(/background:\s*var\(--surface\)/)
+      expect(rest).toMatch(/color:\s*var\(--text\)/)
       expect(hover).toMatch(/background:\s*var\(--purple\)/)
       expect(hover).toMatch(/color:\s*var\(--on-primary\)/)
     }
@@ -70,5 +71,20 @@ describe('popup button cascade', () => {
     expect(popupCss).toContain('button:focus-visible { outline: 2px solid var(--primary); outline-offset: 1px; }')
     expect(rules(popupCss).get('.update-notice button:focus-visible')).toContain('outline-offset: 2px')
     expect(rules(popupCss).get('select:focus-visible')).toContain('outline: 2px solid var(--primary)')
+  })
+
+  it('preserves queued/done/retry state styling on quality chips inside .article-actions', () => {
+    const map = rules(popupCss)
+    expect(map.get('.article-actions .quality-chip[data-selected=true][data-state=queued]')).toMatch(/color:\s*var\(--green-ink\)/)
+    expect(map.get('.article-actions .quality-chip[data-selected=true][data-state=done]')).toMatch(/color:\s*var\(--green-ink\)/)
+    expect(map.get('.article-actions .quality-chip[data-selected=true][data-state=retry]')).toMatch(/color:\s*var\(--red-ink\)/)
+  })
+
+  it('keeps hover/active feedback on already-selected tabs, filter chips, and quick-setting pills', () => {
+    const map = rules(popupCss)
+    expect(map.get('.view-tab[aria-selected=true]:hover')).toMatch(/background:/)
+    expect(map.get('.view-tab[aria-selected=true]:active')).toMatch(/transform:\s*scale\(/)
+    expect(map.get('.filter-chip[aria-pressed=true]:hover')).toMatch(/background:/)
+    expect(map.get('.quick-setting-pill[aria-pressed=true]:active:not(:disabled)')).toMatch(/background:\s*var\(--surface-3\)/)
   })
 })

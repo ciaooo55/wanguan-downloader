@@ -15,7 +15,6 @@ export component SettingsWindow inherits Window {
     in property <[SettingField]> fields;
     in-out property <string> selected-group: "通用";
     private property <bool> web: selected-group == "网页下载规则";
-    private property <string> description: web ? @tr("ui" => "管理手动下载的请求头、站点规则和登录信息。") : selected-group == "通用" ? @tr("ui" => "启动、通知与外观。") : selected-group == "下载" ? @tr("ui" => "保存位置、连接、速度与同名文件处理。") : selected-group == "计划" ? @tr("ui" => "按时段限速、定时开始或停止队列、全部完成后的动作。") : selected-group == "浏览器" ? @tr("ui" => "浏览器扩展与下载接管。") : selected-group == "媒体" ? @tr("ui" => "视频封装、字幕、直播录制与 TVBox。") : @tr("ui" => "网络代理与 HTTP 分段大小。");
     changed selected-group => { content.viewport-y = 0px; }
     in property <string> status;
     // 页脚状态语气：info / success / warning / error，由 Rust 随状态文字一起设置。
@@ -35,12 +34,11 @@ export component SettingsWindow inherits Window {
         spacing: 0px;
         VerticalLayout {
             spacing: 0px;
-            Rectangle {
+            if !root.web: Rectangle {
                 height: 48px; background: Tokens.rail;
                 HorizontalLayout {
-                    padding-left: 24px; padding-right: 24px; spacing: 24px;
-                    Text { text: root.title; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
-                    if !root.web: SegmentedControl {
+                    padding-left: 24px; padding-right: 24px;
+                    SegmentedControl {
                         labels: root.groups; enabled: !root.busy;
                         current: root.selected-group == "通用" ? 0 : root.selected-group == "下载" ? 1 : root.selected-group == "计划" ? 2 : root.selected-group == "浏览器" ? 3 : root.selected-group == "媒体" ? 4 : 5;
                         y: (parent.height - self.height) / 2;
@@ -48,13 +46,10 @@ export component SettingsWindow inherits Window {
                         selected(index) => { root.group-selected(index); }
                     }
                 }
+                Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.line; }
             }
             VerticalLayout {
-            padding: 12px; padding-left: 24px; padding-right: 24px; spacing: 8px;
-            VerticalLayout {
-                spacing: 6px;
-                Text { text: root.description; color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap; }
-            }
+            padding-top: root.web ? 14px : 10px; padding-bottom: 12px; padding-left: 24px; padding-right: 24px; spacing: 8px;
             FadePanel {
                 page: root.selected-group;
                 rise: 6px;
@@ -103,8 +98,21 @@ export component SettingsWindow inherits Window {
                                         HotSwitch { enabled: !root.busy; label: field.label; checked <=> field.checked; toggled => { root.edited(field.key, self.checked ? "true" : "false"); } }
                                     }
                                 }
-                                // 控件列有上限、可收缩：最小宽度 640 时不挤出卡片。
-                                if field.kind == "choice": VerticalLayout {
+                                // 2–3 项短选项直接用分段控件一步点选，长选项或 4+ 项保持下拉框；最小宽度 640 时不挤出卡片。
+                                if field.kind == "choice" && (field.key == "theme_mode" || field.key == "ui_language" || field.key == "proxy_mode"): VerticalLayout {
+                                    alignment: center; preferred-width: 366px; max-width: 366px; min-width: 264px; horizontal-stretch: 0;
+                                    SegmentedControl {
+                                        a11y-label: field.label; enabled: !root.busy;
+                                        labels: field.choices;
+                                        current: field.choice-index;
+                                        selected(index) => {
+                                            if index >= 0 && index < field.choices.length {
+                                                root.edited(field.key, field.choices[index]);
+                                            }
+                                        }
+                                    }
+                                }
+                                if field.kind == "choice" && field.key != "theme_mode" && field.key != "ui_language" && field.key != "proxy_mode": VerticalLayout {
                                     alignment: center; preferred-width: 240px; max-width: 240px; min-width: 140px; horizontal-stretch: 0;
                                     HotComboBox {
                                         a11y-label: field.label; enabled: !root.busy;

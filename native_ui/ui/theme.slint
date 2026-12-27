@@ -99,9 +99,8 @@ export global Tokens {
     out property <color> info-bg: dark ? #432f26 : #fbf1ec;
     // 进度条轨道：暗色下要和任务行底拉开。
     out property <color> track: dark ? #4a4945 : surface-3;
-    // 进度条填充上的横向高光（从左往右渐隐），主按钮顶部的竖向高光。
+    // 进度条不定扫光的高光。
     out property <color> progress-sheen: dark ? #ffffff26 : #ffffff52;
-    out property <color> button-sheen: dark ? #ffffff1a : #ffffff24;
     out property <color> info-surface: info-bg;
 
     out property <color> media-ink: accent;
@@ -307,11 +306,8 @@ export component AppButton inherits Rectangle {
             : root.checked ? (root.down ? Tokens.accent-soft.darker(0.15) : Tokens.accent-soft)
             : root.flat ? (root.down ? (root.inverse ? Tokens.on-accent-pressed : Tokens.control-pressed) : root.hover ? (root.inverse ? Tokens.on-accent-hover : Tokens.control-hover) : transparent)
             : (root.down ? Tokens.control-fill-pressed : root.hover ? Tokens.control-fill-hover : Tokens.control-fill);
-        border-width: root.flat || root.checked ? 0px : 1px;
-        border-color: root.primary ? (root.down ? transparent : Tokens.button-sheen) : Tokens.hairline;
-        drop-shadow-offset-y: root.primary && !root.down ? 1px : 0px;
-        drop-shadow-blur: root.primary && !root.down ? 4px : 0px;
-        drop-shadow-color: root.primary ? (root.danger ? Tokens.fail-fill : Tokens.accent-fill).with-alpha(Tokens.dark ? 0.30 : 0.24) : Tokens.shadow;
+        border-width: root.flat || root.checked || root.primary ? 0px : 1px;
+        border-color: Tokens.hairline;
         animate background { duration: Tokens.motion-fast; easing: cubic-bezier(0.32, 0.72, 0, 1); }
     }
     // 内容不随按钮体内收（否则文字宽度少 2px 会被截断）；子元素不用 if：每个 if 在 Slint 生成代码里都会为每个使用处生成独立子组件。
@@ -422,6 +418,9 @@ export component SegmentedControl inherits Rectangle {
                 fill: index != root.current && root.enabled && (touch.pressed || touch.has-hover) ? (touch.pressed ? Tokens.control-pressed : Tokens.control-hover) : transparent;
             }
             Text {
+                x: 6px;
+                width: max(0px, parent.width - 12px);
+                height: parent.height;
                 text: label;
                 color: Tokens.ink;
                 font-size: Tokens.text-body;
@@ -950,7 +949,7 @@ export component ProgressTrack inherits Rectangle {
     background: Tokens.track;
     clip: true;
     private property <length> sweep-x: root.determinate || Tokens.reduce-motion || root.paused || root.failed ? self.width * 0.35 : (self.width * 1.32) * Math.mod(animation-tick() / 1600ms, 1) - self.width * 0.32;
-    // 确定进度：填充主体用纯色平滑过渡颜色，上方叠一层极轻的横向高光渐变。
+    // 确定进度：纯色语义填充，平滑过渡宽度与颜色。
     Rectangle {
         x: 0px;
         width: root.progress <= 0 ? 0px : max(parent.height, parent.width * Math.clamp(root.progress, 0, 1));
@@ -960,11 +959,6 @@ export component ProgressTrack inherits Rectangle {
         opacity: root.determinate ? 1 : 0;
         animate width { duration: root.snap ? 0ms : Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }
         animate background, opacity { duration: Tokens.motion; easing: cubic-bezier(0.32, 0.72, 0, 1); }
-        Rectangle {
-            visible: parent.width > 4px;
-            border-radius: parent.border-radius;
-            background: @linear-gradient(90deg, transparent 0%, Tokens.progress-sheen 100%);
-        }
     }
     // 不定进度扫光（未知大小 / 合并 / 校验中）。
     Rectangle {

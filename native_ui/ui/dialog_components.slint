@@ -1,13 +1,6 @@
 import { Tokens } from "theme.slint";
 import { WorkbenchIcon } from "workbench_components.slint";
 
-export component DialogHeader inherits Rectangle {
-    in property <string> title;
-    height: 28px;
-    background: Tokens.rail;
-    Text { x: 24px; width: parent.width - 48px; height: parent.height; text: root.title; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; vertical-alignment: center; }
-}
-
 export component DialogFooter inherits Rectangle {
     in property <string> status;
     // 状态语气：info（说明，中性灰，不能像报错）、success（完成，绿）、warning（需注意，琥珀）、error（失败，红）。

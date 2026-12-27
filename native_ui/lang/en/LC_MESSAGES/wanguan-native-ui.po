@@ -1922,3 +1922,31 @@ msgstr "Progress"
 msgctxt "ui"
 msgid "大小"
 msgstr "Size"
+
+msgctxt "ui"
+msgid "分段连接"
+msgstr "Connections"
+
+msgctxt "ui"
+msgid "投屏页面"
+msgstr "Casting view"
+
+msgctxt "ui"
+msgid "媒体来源"
+msgstr "Media source"
+
+msgctxt "ui"
+msgid "接收方式"
+msgstr "Receiver mode"
+
+msgctxt "ui"
+msgid "系统页面"
+msgstr "System section"
+
+msgctxt "ui"
+msgid "Chrome / Edge：解压 Chromium.zip，在扩展页开启开发者模式并加载已解压文件夹。\nFirefox：优先从扩展商店安装；安装或重载后请刷新正在播放的网页。"
+msgstr "Chrome / Edge: Extract Chromium.zip, enable Developer mode on the extensions page, and load the unpacked folder.\nFirefox: Install from the add-ons store first; reload active media tabs after installing or reloading."
+
+msgctxt "ui"
+msgid "点击下方「检查更新」核对 GitHub 最新版本"
+msgstr "Click Check for updates below to check the latest GitHub release"

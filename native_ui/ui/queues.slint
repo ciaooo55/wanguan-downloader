@@ -1,5 +1,5 @@
 import { HotLineEdit as LineEdit, Tokens, AppButton, FieldLabel, FocusRing, HotCheckBox, HotScrollView, HotComboBox, Panel } from "theme.slint";
-import { DialogHeader, DialogFooter } from "dialog_components.slint";
+import { DialogFooter } from "dialog_components.slint";
 import { NavigationItem } from "workbench_components.slint";
 
 export component QueueWindow inherits Window {
@@ -37,7 +37,6 @@ export component QueueWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
-        DialogHeader { title: root.title; }
         HorizontalLayout {
             spacing: 0px;
             Rectangle {
@@ -71,7 +70,7 @@ export component QueueWindow inherits Window {
                 viewport-width: self.width;
                 enabled: !root.busy;
                 VerticalLayout {
-                    padding: 20px; padding-top: 8px; padding-left: 24px; padding-right: 24px; spacing: 14px; alignment: start;
+                    padding: 20px; padding-top: 16px; padding-left: 24px; padding-right: 24px; spacing: 14px; alignment: start;
                     Panel {
                         VerticalLayout {
                             padding: 16px; spacing: 12px;

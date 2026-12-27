@@ -1,12 +1,12 @@
-import { HotLineEdit as LineEdit, Tokens, AppButton, HotCheckBox, FieldLabel, WorkbenchIcon, HotScrollView, HotComboBox } from "theme.slint";
-import { DialogHeader, DialogFooter } from "dialog_components.slint";
+import { HotLineEdit as LineEdit, Tokens, AppButton, HotCheckBox, FieldLabel, HotScrollView, HotComboBox, SegmentedControl } from "theme.slint";
+import { DialogFooter } from "dialog_components.slint";
 
 export component ServiceSettingsWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
     title: root.mode == "subtitle" ? @tr("ui" => "字幕翻译设置") : @tr("ui" => "站点凭据");
     default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
     background: Tokens.dialog;
-    preferred-width: 650px; preferred-height: 620px; min-width: 440px; min-height: 360px;
+    preferred-width: 650px; preferred-height: 620px; min-width: 480px; min-height: 360px;
     in property <string> mode;
     in property <bool> busy;
     in property <bool> loaded;
@@ -45,43 +45,37 @@ export component ServiceSettingsWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
-        DialogHeader { title: root.title; }
         HotScrollView {
             horizontal-scrollbar-policy: always-off;
             viewport-width: self.width;
             // 内容顶端对齐：窗口变高时不再把多余高度平均塞进标签与输入框之间。
             // 每个“标签 + 控件”成组（6px），组与组之间 14px，标签统一用 FieldLabel。
             VerticalLayout {
-                padding: 24px; padding-top: 12px; spacing: 14px; alignment: start;
-                if root.key-status != "": Rectangle {
-                    background: Tokens.info-surface; border-radius: Tokens.card-radius;
-                    // 与详情页诊断横幅同样带一圈同色系细边，浅色画布上不会“消失”。
-                    border-width: 1px; border-color: Tokens.accent.with-alpha(Tokens.dark ? 0.30 : 0.22);
-                    HorizontalLayout {
-                        padding: 12px; spacing: 10px;
-                        WorkbenchIcon { name: "info"; ink: Tokens.accent; width: 16px; height: 16px; y: 13px; }
-                        Text { text: root.key-status; color: Tokens.ink; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
-                    }
+                padding: 24px; padding-top: 16px; spacing: 14px; alignment: start;
+                if root.key-status != "": HorizontalLayout {
+                    spacing: 10px;
+                    Rectangle { width: 3px; border-radius: 1.5px; background: Tokens.accent; }
+                    Text { text: root.key-status; color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
                 }
                 if root.mode == "subtitle": VerticalLayout {
                     spacing: 14px; alignment: start;
-                    VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "服务提供方"); } HotComboBox {
+                    VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "服务提供方"); } SegmentedControl {
                         // 显示产品名称，内部仍保存服务标识；Rust 重新读取配置时同步选中项。
-                        height: Tokens.control-height; model: [@tr("ui" => "阿里云百炼"), "QwenCloud"]; enabled: root.loaded && !root.busy;
-                        property <string> bound: root.provider;
-                        current-index: root.provider == "qwencloud" ? 1 : 0;
-                        changed bound => { self.current-index = root.provider == "qwencloud" ? 1 : 0; }
-                        selected(value) => { root.provider = self.current-index == 1 ? "qwencloud" : "dashscope"; }
+                        labels: [@tr("ui" => "阿里云百炼"), "QwenCloud"];
+                        current: root.provider == "qwencloud" ? 1 : 0;
+                        enabled: root.loaded && !root.busy;
+                        a11y-label: @tr("ui" => "服务提供方");
+                        selected(index) => { root.provider = index == 1 ? "qwencloud" : "dashscope"; }
                     } }
-                    if root.provider == "dashscope": HorizontalLayout {
-                        spacing: 12px;
+                    if root.provider == "dashscope": VerticalLayout {
+                        spacing: 14px;
                         VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "百炼业务空间 ID"); } LineEdit { height: Tokens.control-height; text <=> root.workspace; enabled: root.loaded && !root.busy; accessible-label: @tr("ui" => "百炼业务空间 ID"); } }
-                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "服务区域"); } HotComboBox {
-                            height: Tokens.control-height; model: [@tr("ui" => "华北 2（北京）"), @tr("ui" => "新加坡")]; enabled: root.loaded && !root.busy;
-                            property <string> bound: root.region;
-                            current-index: root.region == "ap-southeast-1" ? 1 : 0;
-                            changed bound => { self.current-index = root.region == "ap-southeast-1" ? 1 : 0; }
-                            selected(value) => { root.region = self.current-index == 1 ? "ap-southeast-1" : "cn-beijing"; }
+                        VerticalLayout { spacing: 6px; FieldLabel { label: @tr("ui" => "服务区域"); } SegmentedControl {
+                            labels: [@tr("ui" => "华北 2（北京）"), @tr("ui" => "新加坡")];
+                            current: root.region == "ap-southeast-1" ? 1 : 0;
+                            enabled: root.loaded && !root.busy;
+                            a11y-label: @tr("ui" => "服务区域");
+                            selected(index) => { root.region = index == 1 ? "ap-southeast-1" : "cn-beijing"; }
                         } }
                     }
                     VerticalLayout {

@@ -1,5 +1,5 @@
-import { Tokens, AppButton, ChoiceButton, WorkbenchIcon, HotScrollView, FadePanel } from "theme.slint";
-import { DialogHeader, DialogFooter } from "dialog_components.slint";
+import { Tokens, AppButton, WorkbenchIcon, HotScrollView, FadePanel, SegmentedControl } from "theme.slint";
+import { DialogFooter } from "dialog_components.slint";
 
 export component SystemWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
@@ -8,7 +8,7 @@ export component SystemWindow inherits Window {
     default-font-size: Tokens.text-body;
     background: Tokens.dialog;
     preferred-width: 780px; preferred-height: 560px;
-    min-width: 620px; min-height: 450px;
+    min-width: 660px; min-height: 450px;
     in-out property <string> page: "browser";
     changed page => { scroller.viewport-y = 0px; }
     in property <string> browser-status;
@@ -29,31 +29,30 @@ export component SystemWindow inherits Window {
         key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }
     VerticalLayout {
         spacing: 0px;
-        DialogHeader { title: root.title; }
-        VerticalLayout {
-        padding: 18px; padding-top: 6px; padding-left: 24px; padding-right: 24px; spacing: 14px;
-        // 页签按内容宽度靠左排列，不再被拉伸成宽窄不一的四段。
-        HorizontalLayout {
-            spacing: 8px; alignment: start;
-            for item in [
-                { page: "browser", label: @tr("ui" => "浏览器插件"), icon: "extension" },
-                { page: "notices", label: @tr("ui" => "通知"), icon: "notices" },
-                { page: "updates", label: @tr("ui" => "更新"), icon: "refresh" },
-                { page: "about", label: @tr("ui" => "关于"), icon: "info" },
-            ]: ChoiceButton {
-                label: item.label; icon: item.icon;
-                selected: root.page == item.page;
-                clicked => { root.action("page:" + item.page); }
+        Rectangle {
+            height: 48px; background: Tokens.rail;
+            HorizontalLayout {
+                padding-left: 24px; padding-right: 24px;
+                SegmentedControl {
+                    labels: [@tr("ui" => "浏览器插件"), @tr("ui" => "通知"), @tr("ui" => "更新"), @tr("ui" => "关于")];
+                    current: root.page == "notices" ? 1 : root.page == "updates" ? 2 : root.page == "about" ? 3 : 0;
+                    enabled: !root.busy;
+                    y: (parent.height - self.height) / 2;
+                    horizontal-stretch: 1; a11y-label: @tr("ui" => "系统页面");
+                    selected(index) => {
+                        root.action(index == 1 ? "page:notices" : index == 2 ? "page:updates" : index == 3 ? "page:about" : "page:browser");
+                    }
+                }
             }
+            Rectangle { y: parent.height - 1px; height: 1px; background: Tokens.line; }
         }
         FadePanel {
             page: root.page;
             rise: 6px;
             vertical-stretch: 1;
-            background: Tokens.surface; border-radius: Tokens.panel-radius;
-            border-width: 1px; border-color: Tokens.line;
+            background: transparent;
             scroller := HotScrollView {
-                x: 16px; y: 16px; width: parent.width - 32px; height: parent.height - 32px;
+                x: 24px; y: 16px; width: parent.width - 48px; height: parent.height - 28px;
                 horizontal-scrollbar-policy: always-off;
                 viewport-width: self.visible-width;
                 viewport-height: contents.preferred-height;
@@ -62,15 +61,11 @@ export component SystemWindow inherits Window {
                     padding-right: 12px;
                     height: self.preferred-height; spacing: 14px; alignment: start;
                     if root.page == "browser": VerticalLayout {
-                        spacing: 14px; alignment: start;
+                        spacing: 12px; alignment: start;
                         HorizontalLayout {
                             spacing: 8px;
                             Text { text: root.browser-status; color: Tokens.ink; font-size: Tokens.text-subtitle; font-weight: 600; wrap: word-wrap; vertical-alignment: center; horizontal-stretch: 1; }
                             AppButton { label: @tr("ui" => "刷新接管状态"); icon: "refresh"; subtle: true; y: (parent.height - self.height) / 2; clicked => { root.action("handoffs"); } }
-                        }
-                        Text {
-                            text: @tr("ui" => "识别网页音视频、HLS、DASH 和播放器；接管下载并保留请求身份。\n安装或重载扩展后，请刷新正在播放的网页。");
-                            color: Tokens.muted; wrap: word-wrap;
                         }
                         HorizontalLayout {
                             spacing: 8px; alignment: start;
@@ -78,11 +73,11 @@ export component SystemWindow inherits Window {
                             AppButton { label: @tr("ui" => "Firefox 扩展商店"); icon: "extension"; clicked => { root.action("firefox"); } }
                             AppButton { label: @tr("ui" => "临时安装说明"); subtle: true; clicked => { root.action("firefox_guide"); } }
                         }
-                        Rectangle { height: 1px; background: Tokens.line; }
                         Text {
-                            text: @tr("ui" => "Chrome / Edge：在 GitHub 发布页下载 Chromium.zip 结尾的扩展包，解压后在扩展管理页开启开发者模式，加载解压后的文件夹。\nFirefox：优先从扩展商店安装。如果页面暂不可用，可按临时安装说明加载 Firefox.zip，重启浏览器后需重新加载。");
-                            color: Tokens.muted; wrap: word-wrap;
+                            text: @tr("ui" => "Chrome / Edge：解压 Chromium.zip，在扩展页开启开发者模式并加载已解压文件夹。\nFirefox：优先从扩展商店安装；安装或重载后请刷新正在播放的网页。");
+                            color: Tokens.muted; font-size: Tokens.text-caption; wrap: word-wrap;
                         }
+                        if root.content != "": Rectangle { height: 1px; background: Tokens.line; }
                         if root.content != "": Text {
                             text: root.content; color: Tokens.ink; wrap: char-wrap;
                         }
@@ -100,21 +95,17 @@ export component SystemWindow inherits Window {
                     }
                 }
             }
-            // 空状态居中显示图标与说明，而不是贴在卡片左上角的一行字。
+            // 空状态居中显示图标与说明，不再套外框。
             if root.content == "" && root.page != "browser": VerticalLayout {
                 width: parent.width; height: parent.height;
-                alignment: center; spacing: 10px;
+                alignment: center; spacing: 8px;
                 HorizontalLayout {
                     alignment: center;
-                    Rectangle {
-                        width: 48px; height: 48px; border-radius: Tokens.card-radius; background: Tokens.surface-2;
-                        WorkbenchIcon { name: root.page == "notices" ? "notices" : root.page == "updates" ? "refresh" : "info"; ink: Tokens.faint; width: 24px; height: 24px; x: 12px; y: 12px; }
-                    }
+                    WorkbenchIcon { name: root.page == "notices" ? "notices" : root.page == "updates" ? "refresh" : "info"; ink: Tokens.faint; width: 28px; height: 28px; }
                 }
                 Text { text: root.page == "notices" ? @tr("ui" => "暂无通知") : root.page == "updates" ? @tr("ui" => "尚未检查更新") : @tr("ui" => "正在读取版本信息…"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; horizontal-alignment: center; }
-                Text { text: root.page == "notices" ? @tr("ui" => "任务完成、失败和系统消息会显示在这里") : root.page == "updates" ? @tr("ui" => "点击「检查更新」查看可用版本") : ""; color: Tokens.faint; font-size: Tokens.text-caption; horizontal-alignment: center; }
+                Text { text: root.page == "notices" ? @tr("ui" => "任务完成、失败和系统消息会显示在这里") : root.page == "updates" ? @tr("ui" => "点击下方「检查更新」核对 GitHub 最新版本") : ""; color: Tokens.faint; font-size: Tokens.text-caption; horizontal-alignment: center; }
             }
-        }
         }
         DialogFooter {
             status: root.notice; tone: root.notice-tone;

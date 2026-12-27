@@ -919,7 +919,7 @@ fn task_editor_advanced_panel_can_collapse_even_with_values() {
     };
     // Focus the audio field immediately before the disclosure, without activating
     // unrelated buttons or inserting spaces while searching for a tab stop.
-    let position = slint::LogicalPosition::new(250., 270.);
+    let position = slint::LogicalPosition::new(250., 250.);
     for event in [
         WindowEvent::PointerPressed {
             position,
