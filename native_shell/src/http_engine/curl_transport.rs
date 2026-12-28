@@ -217,9 +217,12 @@ pub(super) fn fetch_via_curl_impersonate(
         command.arg("-A").arg(request_user_agent(headers));
         // Request headers (Cookie, Authorization, ...) go through stdin like the
         // proxy, so they never appear in process listings or audit logs.
+        let method = request_method(job);
         let mut config = String::new();
         for (key, value) in headers {
-            if key.eq_ignore_ascii_case("user-agent") || !header_allowed_on_request(key, value) {
+            if key.eq_ignore_ascii_case("user-agent")
+                || !header_allowed_on_request(key, value, method)
+            {
                 continue;
             }
             config.push_str(&curl_config_line("header", &format!("{key}: {value}")));

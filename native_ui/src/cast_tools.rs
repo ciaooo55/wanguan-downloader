@@ -454,6 +454,7 @@ impl CastTools {
         self.sync_appearance();
         self.apply_state_to_window(&window);
         let _ = window.show();
+        window.invoke_focus_keys();
         native_window::prepare_dialog(&window, true, true, native_window::hwnd(self.main.window()));
     }
 

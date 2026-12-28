@@ -56,8 +56,10 @@ pub(super) fn http_get(
             header.push_str(&format!("If-Range: {validator}\r\n"));
         }
     }
+    let method = request_method(job);
     for (key, value) in &job.headers {
-        if key.eq_ignore_ascii_case("user-agent") || !header_allowed_on_request(key, value) {
+        if key.eq_ignore_ascii_case("user-agent") || !header_allowed_on_request(key, value, method)
+        {
             continue;
         }
         header.push_str(&format!("{key}: {value}\r\n"));

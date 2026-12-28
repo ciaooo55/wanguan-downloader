@@ -100,14 +100,14 @@ pub fn probe_with_context(
         variants = crate::media::representation_choices(&manifest);
         variants.extend(crate::media::dash_audio_choices(&manifest));
     } else if kind == ResourceKind::File && is_http_resource_url(url) {
-        match crate::http_engine::fetch_manifest_bytes(
+        match crate::http_engine::sniff_manifest_bytes(
             url,
             headers,
             proxy,
             true,
             crate::media::MAX_MANIFEST_BYTES,
         ) {
-            Ok((status, body, final_url)) if status == 200 || status == 206 => {
+            Ok(Some((status, body, final_url))) if status == 200 || status == 206 => {
                 let text = String::from_utf8_lossy(&body);
                 if text.contains("#EXTM3U") {
                     if let Ok(playlist) = crate::media::parse_playlist(&text, &final_url) {

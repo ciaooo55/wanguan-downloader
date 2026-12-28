@@ -26,7 +26,8 @@ export component SettingsWindow inherits Window {
     callback action(string);
     callback site-rule-edited(int, string, string);
     callback site-rule-action(int, string);
-    FocusScope {
+    forward-focus: keys;
+    keys := FocusScope {
         width: parent.width; height: parent.height;
         focus-on-tab-navigation: false; focus-on-click: false;
         key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }

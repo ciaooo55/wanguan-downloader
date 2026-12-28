@@ -59,7 +59,7 @@ export component TaskRowContent inherits Rectangle {
 
     if root.compact: HorizontalLayout {
         padding-left: 12px; padding-right: 8px; spacing: 12px;
-        HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: @tr("ui" => "选择 ") + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
+        HotCheckBox { checked: root.task.selected; auto-toggle: false; width: 20px; accessible-label: @tr("ui" => "选择 ") + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
         FileTile { width: 28px; height: 28px; kind: root.task.kind; tint: Tokens.muted; y: (parent.height - self.height) / 2; }
         VerticalLayout {
             alignment: center; spacing: 4px; horizontal-stretch: 1; min-width: 0px;
@@ -117,7 +117,7 @@ export component TaskRowContent inherits Rectangle {
 
             if column.id == "name": HorizontalLayout {
                 padding-left: 12px; padding-right: 12px; spacing: 12px;
-                HotCheckBox { checked: root.task.selected; width: 20px; accessible-label: @tr("ui" => "选择 ") + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
+                HotCheckBox { checked: root.task.selected; auto-toggle: false; width: 20px; accessible-label: @tr("ui" => "选择 ") + root.task.name; toggled => { root.select-row(root.task.id, true, false); } }
                 FileTile { width: 28px; height: 28px; kind: root.task.kind; tint: Tokens.muted; y: (parent.height - self.height) / 2; }
                 VerticalLayout {
                     alignment: center; spacing: 2px; horizontal-stretch: 1; min-width: 0px;

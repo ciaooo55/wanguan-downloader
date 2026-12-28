@@ -1085,9 +1085,34 @@ export function compactResources(resources: MediaResource[], limit = 40, separat
     const mergedHashes = (olderHashes.length || newerHashes.length)
       ? [...new Set([...olderHashes, ...newerHashes])].slice(-512)
       : undefined
+    const isAdaptive = newer.kind === 'hls' || newer.kind === 'dash'
+    const resolvedIsLive = newer.isLive ?? older.isLive
+    const pickRichText = (next?: string, prev?: string) => {
+      const a = typeof next === 'string' ? next.trim() : ''
+      const b = typeof prev === 'string' ? prev.trim() : ''
+      if (a && !isGenericMediaName(a)) return a
+      if (b && !isGenericMediaName(b)) return b
+      return a || b
+    }
     byKey.set(key, {
       ...older,
       ...newer,
+      size: isAdaptive ? undefined : ((newer.size && newer.size > 0) ? newer.size : older.size),
+      mimeType: newer.mimeType || older.mimeType,
+      filename: pickRichText(newer.filename, older.filename),
+      title: pickRichText(newer.title, older.title),
+      inspected: Boolean(newer.inspected || older.inspected) || undefined,
+      manifestType: newer.manifestType || older.manifestType,
+      isLive: resolvedIsLive,
+      lowLatencyLive: resolvedIsLive === false ? false : (newer.lowLatencyLive ?? older.lowLatencyLive),
+      partOnlyLive: resolvedIsLive === false ? false : (newer.partOnlyLive ?? older.partOnlyLive),
+      duration: resolvedIsLive === true ? undefined : (newer.duration || older.duration),
+      estimatedSize: resolvedIsLive === true ? undefined : (newer.estimatedSize || older.estimatedSize),
+      width: newer.width || older.width,
+      height: newer.height || older.height,
+      bandwidth: newer.bandwidth || older.bandwidth,
+      quality: newer.quality || older.quality,
+      audioTracks: newer.audioTracks?.length ? newer.audioTracks : older.audioTracks,
       ...(older.drmProtected || newer.drmProtected ? { drmProtected: true } : {}),
       ...(mergedHeaders !== undefined ? { requestHeaders: mergedHeaders } : {}),
       statusCode: newer.statusCode ?? older.statusCode,
@@ -1104,6 +1129,69 @@ export function compactResources(resources: MediaResource[], limit = 40, separat
       playbackPatterns: [...new Set([...(newer.playbackPatterns || []), ...(older.playbackPatterns || [])])].slice(0, 48),
       seenAt: Math.max(previous.seenAt || 0, resource.seenAt || 0),
     })
+  }
+  // PerformanceObserver 常把 .mp4/.webm/.mp3 归为 file，而播放/抓包归为 media；
+  // 同 URL（及同 frame）同时存在时合并到 media 条目，避免全量嗅探出现重复卡片，同时完整保留鉴权与重放元信息。
+  const mediaKeysByStableUrl = new Map<string, string>()
+  for (const [key, item] of byKey) {
+    if (item.kind !== 'media') continue
+    const stable = resourceFingerprint({ url: item.url, kind: 'media' })
+    const scopeKey = separateFrames ? `${stable}:frame:${frameKey(item)}` : stable
+    mediaKeysByStableUrl.set(scopeKey, key)
+  }
+  for (const [key, item] of [...byKey.entries()]) {
+    if (item.kind !== 'file') continue
+    const stable = resourceFingerprint({ url: item.url, kind: 'media' })
+    const scopeKey = separateFrames ? `${stable}:frame:${frameKey(item)}` : stable
+    const mediaKey = mediaKeysByStableUrl.get(scopeKey)
+    if (!mediaKey) continue
+    const media = byKey.get(mediaKey)
+    if (!media) continue
+    const newer = (item.seenAt || 0) >= (media.seenAt || 0) ? item : media
+    const older = newer === item ? media : item
+    const explicitCredentialClear = newer.replayContext?.request_id === ''
+    const mergedHeaders = explicitCredentialClear
+      ? (newer.requestHeaders ?? {})
+      : (Object.keys(newer.requestHeaders || {}).length
+        ? newer.requestHeaders
+        : (Object.keys(older.requestHeaders || {}).length ? older.requestHeaders : newer.requestHeaders))
+    const mergedReplayContext = {
+      ...(older.replayContext || {}),
+      ...(newer.replayContext || {}),
+      ...(explicitCredentialClear
+        ? { request_id: '' }
+        : (newer.replayContext?.request_id || !older.replayContext?.request_id
+          ? {}
+          : { request_id: older.replayContext.request_id })),
+    }
+    // 合并 file → media 时，优先保留 media 侧的页面标题，避免 PerformanceObserver 产生的纯文件名覆盖视频标题。
+    const mergedTitle = media.title && !isGenericMediaName(media.title)
+      ? media.title
+      : (item.title && !isGenericMediaName(item.title) ? item.title : (media.title || item.title))
+    const mergedFilename = newer.filename && !isGenericMediaName(newer.filename)
+      ? newer.filename
+      : (older.filename && !isGenericMediaName(older.filename) ? older.filename : (newer.filename || older.filename))
+    byKey.set(mediaKey, {
+      ...older,
+      ...newer,
+      id: media.id,
+      kind: 'media',
+      url: newer.url || older.url,
+      size: (newer.size && newer.size > 0) ? newer.size : older.size,
+      mimeType: newer.mimeType || older.mimeType,
+      title: mergedTitle,
+      filename: mergedFilename,
+      statusCode: newer.statusCode ?? older.statusCode,
+      method: newer.method || older.method,
+      owner: newer.owner || older.owner,
+      responseIdentity: newer.responseIdentity || older.responseIdentity,
+      ...(mergedHeaders !== undefined ? { requestHeaders: mergedHeaders } : {}),
+      replayContext: mergedReplayContext,
+      confidence: Math.max(boundedConfidence(older.confidence), boundedConfidence(newer.confidence)),
+      evidence: [...new Set([...(older.evidence || []), ...(newer.evidence || [])])].slice(-16),
+      seenAt: Math.max(media.seenAt || 0, item.seenAt || 0),
+    })
+    byKey.delete(key)
   }
   const result = [...byKey.values()]
   const childToParents = new Map<string, number[]>()

@@ -83,7 +83,7 @@ pub struct MediaController {
 impl MediaController {
     pub fn sync_appearance(&self) {
         if let Some(window) = self.player.borrow().as_ref() {
-            native_window::inherit_appearance(window, &self.main);
+            native_window::apply_cinema_appearance(window, &self.main);
         }
     }
 
@@ -306,10 +306,10 @@ impl MediaController {
         }
         if let Some(player) = self.player.borrow().as_ref() {
             player.set_state(self.view.borrow().clone());
-            native_window::inherit_appearance(player, &self.main);
+            native_window::apply_cinema_appearance(player, &self.main);
             player.set_notice(self.notice_text.borrow().clone());
             let _ = player.show();
-            native_window::prepare_dialog(player, true, true, None);
+            native_window::prepare_cinema_dialog(player, true, true, None);
         }
     }
 

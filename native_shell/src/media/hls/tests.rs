@@ -795,6 +795,7 @@ fn buffered_preview_waits_for_contiguous_segments_and_external_audio() {
                 slot,
                 path,
                 init_map_path: None,
+                init_map_identity: None,
                 key_bytes: None,
                 needs_download: true,
             }
@@ -1316,6 +1317,7 @@ fn vod_ts_rejects_bad_segments_and_preserves_unrelated_checkpoints() {
         duration: 1.0,
         discontinuity: false,
         init_map_path: None,
+        init_map_identity: None,
     });
     // 正常分片的首尾视频 PES 时间戳相隔 65536 个时钟周期。
     let packet = |tick: u8| {
@@ -2221,6 +2223,7 @@ fn live_state_v2_is_atomic_and_invalid_state_is_discarded() {
             duration: 0.5,
             discontinuity: false,
             init_map_path: None,
+            init_map_identity: None,
         }],
         next_slot: 1,
         ..Default::default()
@@ -2738,6 +2741,7 @@ fn vod_cancel_overrides_paused_worker_error() {
         slot: 0,
         path: root.join("segments/000000.ts"),
         init_map_path: None,
+        init_map_identity: None,
         key_bytes: None,
         needs_download: true,
     }];
@@ -3252,6 +3256,7 @@ fn ll_hls_ad_policy_and_timeline_insert_preserve_discontinuity_across_parts() {
         duration: 0.5,
         discontinuity: true,
         init_map_path: None,
+        init_map_identity: None,
     });
     timeline.insert(TimelineEntry {
         identity: "id-p1".into(),
@@ -3262,6 +3267,7 @@ fn ll_hls_ad_policy_and_timeline_insert_preserve_discontinuity_across_parts() {
         duration: 0.5,
         discontinuity: false,
         init_map_path: None,
+        init_map_identity: None,
     });
     timeline.insert(TimelineEntry {
         identity: "id-full".into(),
@@ -3272,6 +3278,7 @@ fn ll_hls_ad_policy_and_timeline_insert_preserve_discontinuity_across_parts() {
         duration: 1.0,
         discontinuity: false,
         init_map_path: None,
+        init_map_identity: None,
     });
     assert_eq!(timeline.entries.len(), 1);
     assert!(
@@ -3313,6 +3320,7 @@ fn live_hls_sequence_reset_appends_monotonically_without_overwriting_and_persist
             duration: seg.duration,
             discontinuity: seg.discontinuity,
             init_map_path: None,
+            init_map_identity: None,
         });
     }
     timeline.next_slot = 2;
@@ -3345,6 +3353,7 @@ fn live_hls_sequence_reset_appends_monotonically_without_overwriting_and_persist
             duration: seg.duration,
             discontinuity: discont,
             init_map_path: None,
+            init_map_identity: None,
         });
     }
 
@@ -4404,6 +4413,7 @@ fn live_window_that_slid_past_unfetched_segments_marks_a_gap() {
         duration: 2.0,
         discontinuity: false,
         init_map_path: None,
+        init_map_identity: None,
     };
     let mut timeline = LiveTimeline {
         entries: vec![entry(4), entry(5)],
@@ -4669,5 +4679,90 @@ fn finish_before_playlist_on_resumed_live_hls_preserves_saved_subtitles_and_audi
     let audio_local = fs::read_to_string(root.join("audio").join("local.m3u8"))
         .expect("saved live audio playlist must be materialized before merge");
     assert!(audio_local.contains("00000000.ts"), "{audio_local}");
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn ensure_init_map_retries_transient_503_and_live_timeline_persists_identity() {
+    use std::io::{BufRead, BufReader, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for attempt in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            if attempt == 0 {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else {
+                let body = b"ftypiso5initdata";
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body);
+            }
+        }
+    });
+
+    let root = std::env::temp_dir().join(format!("wanguan-hls-init-retry-{}", addr.port()));
+    let segments = root.join("segments");
+    fs::create_dir_all(&segments).unwrap();
+    let control = root.join("control");
+    fs::write(&control, "run").unwrap();
+    let map = InitMap {
+        uri: format!("http://{addr}/init.mp4"),
+        byterange: None,
+        key: None,
+    };
+    let mut keys = HashMap::new();
+    let mut maps = HashMap::new();
+    let saved = ensure_init_map(
+        &map,
+        &HashMap::new(),
+        "",
+        &segments,
+        &control,
+        &mut keys,
+        &mut maps,
+    )
+    .expect("transient 503 on EXT-X-MAP should retry and succeed");
+    assert_eq!(fs::read(&saved).unwrap(), b"ftypiso5initdata");
+    server.join().unwrap();
+
+    // Verify LiveTimeline saves and reloads init_map_identity so resume warms map_cache cleanly.
+    let seg_path = segments.join("00000000.m4s");
+    fs::write(&seg_path, b"segment-data").unwrap();
+    let id = init_map_identity(&map);
+    let mut timeline = LiveTimeline::default();
+    timeline.insert(TimelineEntry {
+        identity: "seg-0".into(),
+        uri: format!("http://{addr}/seg0.m4s"),
+        media_sequence: 0,
+        part_index: None,
+        path: seg_path,
+        duration: 4.0,
+        discontinuity: false,
+        init_map_path: Some(saved.clone()),
+        init_map_identity: Some(id.clone()),
+    });
+    timeline.save(&root.join("live_state.json")).unwrap();
+    let reloaded = LiveTimeline::load(&root);
+    assert_eq!(reloaded.entries.len(), 1);
+    assert_eq!(
+        reloaded.entries[0].init_map_identity.as_deref(),
+        Some(id.as_str())
+    );
+    assert_eq!(reloaded.entries[0].init_map_path.as_ref(), Some(&saved));
     let _ = fs::remove_dir_all(root);
 }

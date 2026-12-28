@@ -543,14 +543,20 @@ export function siteManifestCandidates(url: string, pageUrl: string, body: unkno
     try { body = JSON.parse(body.replace(/^\)\]\}'\s*\n/, '')) } catch { return [] }
   }
   if (!body || typeof body !== 'object') return []
-  const player = body as { videoDetails?: { videoId?: unknown }; streamingData?: Record<string, unknown> }
+  const player = body as { videoDetails?: { videoId?: unknown; title?: unknown }; streamingData?: Record<string, unknown> }
   const videoId = youtubePageVideoId(pageUrl)
   if (player.videoDetails?.videoId !== videoId) return []
+  const videoTitle = typeof player.videoDetails?.title === 'string' ? player.videoDetails.title.trim() : ''
   const candidates: SiteManifestCandidate[] = []
   for (const [field, kind] of [['hlsManifestUrl', 'hls'], ['dashManifestUrl', 'dash']] as const) {
     const value = player.streamingData?.[field]
     if (typeof value === 'string' && isYouTubeManifestUrl(value, kind)) {
-      candidates.push({ url: value, mimeType: manifestMimeType(kind), videoId })
+      candidates.push({
+        url: value,
+        mimeType: manifestMimeType(kind),
+        videoId,
+        ...(videoTitle ? { inspection: { title: videoTitle } } : {}),
+      })
     }
   }
   return candidates

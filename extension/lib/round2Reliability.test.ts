@@ -161,4 +161,92 @@ describe('Round 2 extension reliability regressions', () => {
     expect(cleared[0].requestHeaders).toEqual({})
     expect(cleared[0].replayContext?.request_id).toBe('')
   })
+
+  it('compactResources preserves rich metadata against empty/zero/undefined clobbers and deduplicates file+media progressive pairs', () => {
+    const inspectedHls: MediaResource = {
+      id: 'hls-1',
+      url: 'https://cdn.example.com/hls/master.m3u8',
+      kind: 'hls',
+      mimeType: 'application/vnd.apple.mpegurl',
+      title: 'Mountain Morning',
+      filename: 'mountain.m3u8',
+      size: 1240, // bogus playlist Content-Length
+      inspected: true,
+      manifestType: 'master',
+      isLive: false,
+      duration: 1800,
+      estimatedSize: 900_000_000,
+      width: 1920,
+      height: 1080,
+      bandwidth: 4_000_000,
+      quality: '1080p',
+      seenAt: 1000,
+    }
+    const masterOnlyRescan: MediaResource = {
+      id: 'hls-1',
+      url: 'https://cdn.example.com/hls/master.m3u8',
+      kind: 'hls',
+      mimeType: '',
+      title: 'master.m3u8',
+      filename: '',
+      size: 0,
+      inspected: true,
+      isLive: undefined,
+      duration: undefined,
+      estimatedSize: undefined,
+      width: undefined,
+      height: undefined,
+      bandwidth: undefined,
+      quality: undefined,
+      seenAt: 2000,
+    }
+    const mergedHls = compactResources([inspectedHls, masterOnlyRescan])
+    expect(mergedHls).toHaveLength(1)
+    expect(mergedHls[0].size).toBeUndefined()
+    expect(mergedHls[0].mimeType).toBe('application/vnd.apple.mpegurl')
+    expect(mergedHls[0].title).toBe('Mountain Morning')
+    expect(mergedHls[0].filename).toBe('mountain.m3u8')
+    expect(mergedHls[0].isLive).toBe(false)
+    expect(mergedHls[0].duration).toBe(1800)
+    expect(mergedHls[0].estimatedSize).toBe(900_000_000)
+    expect(mergedHls[0].height).toBe(1080)
+
+    // Progressive MP4 observed as both media (webRequest/video) and file (PerformanceObserver) collapses to one media card.
+    const mediaObs: MediaResource = {
+      id: 'mp4-media',
+      url: 'https://cdn.example.com/v/clip.mp4',
+      kind: 'media',
+      mimeType: 'video/mp4',
+      size: 25_000_000,
+      title: 'Clip Title',
+      filename: 'clip.mp4',
+      seenAt: 1000,
+    }
+    const fileObs: MediaResource = {
+      id: 'mp4-file',
+      url: 'https://cdn.example.com/v/clip.mp4',
+      kind: 'file',
+      mimeType: '',
+      size: 0,
+      title: 'clip.mp4',
+      filename: 'clip.mp4',
+      requestHeaders: { authorization: 'Bearer file-token' },
+      replayContext: { request_id: 'req-file-1' },
+      seenAt: 1500,
+    }
+    const malformed: MediaResource = {
+      id: 'bad-url',
+      url: 'not a valid url',
+      kind: 'file',
+      seenAt: 1600,
+    }
+    const mergedProg = compactResources([mediaObs, fileObs, malformed])
+    expect(mergedProg).toHaveLength(2)
+    const prog = mergedProg.find(item => item.kind === 'media')!
+    expect(prog.size).toBe(25_000_000)
+    expect(prog.title).toBe('Clip Title')
+    expect(prog.mimeType).toBe('video/mp4')
+    expect(prog.requestHeaders).toEqual({ authorization: 'Bearer file-token' })
+    expect(prog.replayContext?.request_id).toBe('req-file-1')
+  })
 })

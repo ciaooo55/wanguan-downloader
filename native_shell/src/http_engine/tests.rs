@@ -1915,8 +1915,107 @@ fn header_injection_values_are_not_wire_safe() {
     assert_eq!(request_user_agent(&headers), CHROME_UA);
     assert!(!header_allowed_on_request(
         "Proxy-Authorization",
-        "credentials"
+        "credentials",
+        "GET",
     ));
+    assert!(!header_allowed_on_request("If-None-Match", "\"v1\"", "GET"));
+    assert!(!header_allowed_on_request(
+        "If-Modified-Since",
+        "Wed, 21 Oct 2015 07:28:00 GMT",
+        "HEAD",
+    ));
+    assert!(header_allowed_on_request("If-None-Match", "*", "POST"));
+}
+
+#[test]
+fn sniff_manifest_bytes_short_circuits_binary_and_detects_opaque_playlists() {
+    use std::io::{BufRead, BufReader};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    let bytes_sent_binary = Arc::new(AtomicUsize::new(0));
+    let bytes_sent_octet = Arc::new(AtomicUsize::new(0));
+    let bin_counter = Arc::clone(&bytes_sent_binary);
+    let oct_counter = Arc::clone(&bytes_sent_octet);
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        for _ in 0..4 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut reader = BufReader::new(stream.try_clone().unwrap());
+            let mut req_line = String::new();
+            let _ = reader.read_line(&mut req_line);
+            loop {
+                let mut line = String::new();
+                if reader.read_line(&mut line).unwrap_or(0) == 0 || line == "\r\n" {
+                    break;
+                }
+            }
+            if req_line.contains("/archive") {
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nContent-Length: 4194304\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(header.as_bytes());
+                let chunk = vec![0x50u8; 65536];
+                for _ in 0..64 {
+                    if stream.write_all(&chunk).is_err() {
+                        break;
+                    }
+                    bin_counter.fetch_add(chunk.len(), Ordering::Relaxed);
+                }
+            } else if req_line.contains("/octet-bin") {
+                let header = "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: 4194304\r\nConnection: close\r\n\r\n";
+                let _ = stream.write_all(header.as_bytes());
+                let mut chunk = vec![0x42u8; 65536];
+                chunk[16] = 0; // NUL byte in first 4 KiB
+                for _ in 0..64 {
+                    if stream.write_all(&chunk).is_err() {
+                        break;
+                    }
+                    oct_counter.fetch_add(chunk.len(), Ordering::Relaxed);
+                }
+            } else if req_line.contains("/rfc-audio-hls") {
+                let body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n#EXT-X-ENDLIST\n";
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: audio/mpegurl\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+            } else {
+                let body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg.ts\n#EXT-X-ENDLIST\n";
+                let header = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(body.as_bytes());
+            }
+        }
+    });
+
+    let headers = HashMap::new();
+    let zip = sniff_manifest_bytes(&format!("http://{addr}/archive"), &headers, "", false, 8 * 1024 * 1024).unwrap();
+    assert!(zip.is_none());
+    let oct = sniff_manifest_bytes(&format!("http://{addr}/octet-bin"), &headers, "", false, 8 * 1024 * 1024).unwrap();
+    assert!(oct.is_none());
+    let rfc = sniff_manifest_bytes(&format!("http://{addr}/rfc-audio-hls"), &headers, "", false, 8 * 1024 * 1024)
+        .unwrap()
+        .expect("RFC 8216 audio/mpegurl must not be rejected as non-manifest");
+    assert_eq!(rfc.0, 200);
+    let hls = sniff_manifest_bytes(&format!("http://{addr}/channel"), &headers, "", false, 8 * 1024 * 1024)
+        .unwrap()
+        .expect("opaque HLS URL must still be sniffed");
+    assert_eq!(hls.0, 200);
+    assert!(String::from_utf8_lossy(&hls.1).contains("#EXTM3U"));
+    server.join().unwrap();
+    assert!(
+        bytes_sent_binary.load(Ordering::Relaxed) < 2 * 1024 * 1024,
+        "binary Content-Type should abort early without reading full 4 MiB"
+    );
+    assert!(
+        bytes_sent_octet.load(Ordering::Relaxed) < 2 * 1024 * 1024,
+        "octet-stream binary should abort after 4 KiB prefix sniff"
+    );
 }
 
 #[test]

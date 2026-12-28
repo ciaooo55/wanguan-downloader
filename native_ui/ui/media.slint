@@ -14,9 +14,15 @@ export component MediaSeek inherits FocusScope {
     in property <float> step: 5;
     // true：播放器暗色舞台配色；false：普通窗口（投屏）用主题 Tokens。
     in property <bool> cinema: true;
+    // true：拖动过程中实时触发 seek（适合音量条）；false：拖动时本地 60fps 跟手，松手提交一次（适合播放与投屏时间轴）。
+    in property <bool> live-seek: false;
+    private property <bool> scrubbing: false;
+    private property <float> scrub-value: 0;
+    private property <float> display-value: root.scrubbing && root.enabled ? root.scrub-value : root.value;
+    changed enabled => { if !root.enabled { root.scrubbing = false; } }
     private property <float> target: max(0, min(root.maximum, pointer.mouse-x / max(1px, root.width) * root.maximum));
     private property <float> preview-position: pointer.has-hover && root.enabled ? root.target : -1;
-    out property <length> hover-x: pointer.has-hover ? pointer.mouse-x : root.width * root.value / max(1, root.maximum);
+    out property <length> hover-x: pointer.has-hover ? pointer.mouse-x : root.width * root.display-value / max(1, root.maximum);
     callback seek(float);
     callback preview(float);
     callback pointer-interacted();
@@ -46,13 +52,13 @@ export component MediaSeek inherits FocusScope {
     }
     Rectangle {
         x: 0px; y: (parent.height - root.track-h) / 2; height: root.track-h;
-        width: parent.width * max(0, min(1, root.value / max(1, root.maximum)));
+        width: parent.width * max(0, min(1, root.display-value / max(1, root.maximum)));
         background: (root.cinema ? Tokens.cinema-accent : Tokens.accent).with-alpha(root.enabled ? 1 : 0.5);
         border-radius: root.track-h / 2;
         animate height { duration: Tokens.motion-fast; easing: ease-out; }
     }
     Rectangle {
-        x: max(0px, min(parent.width - self.width, parent.width * root.value / max(1, root.maximum) - self.width / 2));
+        x: max(0px, min(parent.width - self.width, parent.width * root.display-value / max(1, root.maximum) - self.width / 2));
         y: (parent.height - self.height) / 2;
         width: root.enabled && pointer.pressed ? 16px : root.enabled && pointer.has-hover ? 15px : 12px; height: self.width; border-radius: self.width / 2;
         background: root.cinema ? Tokens.cinema-ink : Tokens.on-accent;
@@ -68,10 +74,25 @@ export component MediaSeek inherits FocusScope {
         pointer-event(event) => {
             if event.kind == PointerEventKind.down && event.button == PointerEventButton.left {
                 if !root.cinema { root.focus(); } else { root.pointer-interacted(); }
+                root.scrubbing = true;
+                root.scrub-value = root.target;
+                if root.live-seek { root.seek(root.scrub-value); }
+            } else if event.kind == PointerEventKind.up && event.button == PointerEventButton.left {
+                if root.scrubbing {
+                    root.scrub-value = root.target;
+                    root.scrubbing = false;
+                    if !root.live-seek { root.seek(root.scrub-value); }
+                }
+            } else if event.kind == PointerEventKind.cancel {
+                root.scrubbing = false;
             }
         }
-        clicked => { root.seek(root.target); }
-        moved => { if self.pressed { root.seek(root.target); } }
+        moved => {
+            if self.pressed && root.scrubbing {
+                root.scrub-value = root.target;
+                if root.live-seek { root.seek(root.scrub-value); }
+            }
+        }
     }
 }
 
@@ -182,7 +203,7 @@ export component MediaSurface inherits Rectangle {
                         MediaButton { label: @tr("ui" => "前进 10 秒 · →"); icon: "forward"; pointer-clicked => { keys.focus(); } clicked => { root.action("seek_fwd"); } }
                         Text { text: root.state.buffering ? root.state.time + @tr("ui" => " · 缓冲中…") : root.state.time; color: Tokens.cinema-muted; font-size: Tokens.text-caption; min-width: 0px; overflow: elide; vertical-alignment: center; horizontal-stretch: 1; }
                         MediaButton { label: root.state.muted ? @tr("ui" => "取消静音 · M") : @tr("ui" => "静音 · M"); icon: root.state.muted ? "muted" : "volume"; pointer-clicked => { keys.focus(); } clicked => { root.action("mute"); } }
-                        MediaSeek { label: @tr("ui" => "音量"); step: 5; maximum: 100; value: root.state.volume; width: 72px; horizontal-stretch: 0; pointer-interacted => { keys.focus(); } seek(value) => { root.volume(value); } }
+                        MediaSeek { label: @tr("ui" => "音量"); step: 5; maximum: 100; value: root.state.volume; live-seek: true; width: 72px; horizontal-stretch: 0; pointer-interacted => { keys.focus(); } seek(value) => { root.volume(value); } }
                         // 倍速与音轨/字幕各一个入口：倍速按钮直接显示当前倍速，齿轮只管音轨和字幕。
                         MediaButton { label: @tr("ui" => "播放速度"); text: "" + root.state.speed + "×"; clicked => { keys.focus(); root.track-kind = "speed"; root.track-options = true; } }
                         MediaButton { label: @tr("ui" => "音轨与字幕"); icon: "settings"; clicked => { keys.focus(); root.track-kind = root.track-kind == "speed" ? "audio" : root.track-kind; root.track-options = true; } }
@@ -218,7 +239,7 @@ export component MediaSurface inherits Rectangle {
                                 changed selection => { self.viewport-y = -max(0, self.selection-index - 1) * 34px; }
                                 width: parent.width; height: parent.height; viewport-width: self.width; horizontal-scrollbar-policy: always-off;
                                 VerticalLayout {
-                                    padding: 4px; spacing: 2px; alignment: start;
+                                    padding: 4px; padding-right: 14px; spacing: 2px; alignment: start;
                                     for item[index] in (root.track-kind == "audio" ? root.state.audio : root.track-kind == "subtitle" ? root.state.subtitles : root.speeds): MediaButton {
                                         horizontal-stretch: 1; text: item; label: item;
                                         active: index == (root.track-kind == "audio" ? root.state.audio-index : root.track-kind == "subtitle" ? root.state.subtitle-index : root.speed-index);

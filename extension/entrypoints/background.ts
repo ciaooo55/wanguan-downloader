@@ -1502,6 +1502,7 @@ async function inspectAdaptive(resource: Omit<MediaResource, 'id' | 'seenAt'>, t
       const enriched = {
         ...normalized,
         ...metadata,
+        size: undefined,
         evidence: [...new Set([...(normalized.evidence || []), 'manifest_inspection'])].slice(-16),
         owner: normalized.owner || 'manifest',
         confidence: Math.max(boundedConfidence(normalized.confidence), 0.96),
@@ -1885,7 +1886,7 @@ async function resourcePayload(
     filename: suggestedResourceFilename(resource),
     title: resource.title || '',
     mime_type: resource.mimeType || '',
-    size: resource.size || 0,
+    size: resource.kind === 'hls' || resource.kind === 'dash' ? 0 : (resource.size || 0),
     source_page_url: pageUrl,
     resource_kind: resource.kind === 'hls' && resource.isLive === true ? 'live' : resource.kind,
     preferred_bandwidth: resource.preferredBandwidth || 0,
@@ -2502,7 +2503,8 @@ function observedResponse(details: any, chain?: RequestChain) {
     url: details.url,
     kind,
     mimeType,
-    size: length,
+    // HLS/DASH 响应的 Content-Length 只是清单文本字节数，不能当成媒体体积污染估算大小或 minimumBytes 判断。
+    size: kind === 'hls' || kind === 'dash' ? 0 : length,
     filename,
     statusCode: details.statusCode,
     method: details.method,
@@ -3267,9 +3269,11 @@ export default defineBackground(() => {
         if (!classified.kind) return
       }
       const { actual, url, filename, mimeType, kind } = classified
-      const size = (actual.fileSize && actual.fileSize > 0 ? actual.fileSize : 0)
-        || (actual.totalBytes && actual.totalBytes > 0 ? actual.totalBytes : 0)
-        || trackedSize(chain)
+      const size = kind === 'hls' || kind === 'dash'
+        ? 0
+        : (actual.fileSize && actual.fileSize > 0 ? actual.fileSize : 0)
+          || (actual.totalBytes && actual.totalBytes > 0 ? actual.totalBytes : 0)
+          || trackedSize(chain)
       const initialTabId = firstValidDownloadIdentity(chain?.tabId, blobSource?.tabId, browserIdentity.tabId)
       const initialFrameId = firstValidDownloadIdentity(chain?.frameId, blobSource?.frameId, browserIdentity.frameId)
       const pageUrl = actual.referrer || chain?.pageUrl || requestHeader(chain, 'referer')
@@ -3661,6 +3665,31 @@ export default defineBackground(() => {
       }
       return true
     }
+    if (message?.type === 'update-resource-title') {
+      const tabId = Number(sender.tab?.id ?? -1)
+      const frameId = Number(sender.frameId ?? -1)
+      const nextTitle = typeof message.title === 'string' ? message.title.trim().slice(0, 200) : ''
+      const fingerprints = Array.isArray(message.fingerprints)
+        ? new Set(message.fingerprints.filter((fp: unknown): fp is string => typeof fp === 'string' && fp.length > 0).slice(0, 100))
+        : new Set<string>()
+      if (tabId < 0 || frameId !== 0 || !nextTitle || !fingerprints.size) {
+        sendResponse({ ok: false })
+        return false
+      }
+      const senderPageUrl = String(sender.url || sender.tab?.url || '')
+      void (async () => {
+        const topPage = await topLevelPageUrl(tabId, senderPageUrl)
+        if (!samePageOrSiteVideo(topPage, senderPageUrl)) return { ok: false }
+        const key = pageResourceKey(tabId, topPage)
+        await resourceSessionStore.update(key, current => current.map(item => {
+          if (item.frameId !== undefined && item.frameId > 0) return item
+          if (!fingerprints.has(resourceFingerprint(item))) return item
+          return { ...item, title: nextTitle }
+        }))
+        return { ok: true }
+      })().then(sendResponse, () => sendResponse({ ok: false }))
+      return true
+    }
     const rawExtensionOrigin = String(browser.runtime.getURL('') || '')
     const extensionOrigin = rawExtensionOrigin && !rawExtensionOrigin.endsWith('/')
       ? `${rawExtensionOrigin}/`
@@ -3806,7 +3835,7 @@ export default defineBackground(() => {
     if (message?.type === 'download-states') {
       // 弹窗重开时按交接 ID 恢复每个资源的真实状态（优先返回活跃/最新交接，避免旧取消/失败覆盖重试）。
       // 已完成的任务也可能在桌面被删除。仅在打开弹窗时回查，且不延长原保留时间。
-      if (sender.tab) return false
+      if (!trustedExtensionSender) return false
       const tabId = Number(message.tabId ?? -1)
       void (async () => {
         await hydrateHandoffTracker()
@@ -3848,8 +3877,8 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'local-download-progress') {
-      // Only the extension popup may query this page-scoped, non-secret projection.
-      if (sender.tab || sender.url && !sender.url.startsWith(browser.runtime.getURL(''))) return false
+      // Only trusted extension pages (popup / extension tab) may query this page-scoped projection.
+      if (!trustedExtensionSender) return false
       const tabId = Number(message.tabId ?? -1)
       void (async () => {
         await hydrateLocalDownloads()

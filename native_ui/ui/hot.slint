@@ -122,13 +122,16 @@ export component ConfirmWindow inherits Window {
     callback command(string);
     callback move-window(float, float);
     // 每次从隐藏到显示时由 Rust 调用：内容淡入并从下方升起。
-    public function enter() { content.enter(); }
+    public function enter() { content.enter(); keys.focus(); }
+    forward-focus: keys;
     private property <bool> compact: false;
     changed width => { root.compact = root.width < 496px; }
 
-    FocusScope {
+    keys := FocusScope {
         width: parent.width;
         height: parent.height;
+        focus-on-tab-navigation: false;
+        focus-on-click: false;
         key-pressed(event) => {
             if (event.text == Key.Return) {
                 if (!root.busy && root.filename != "") { root.command("accept"); }
@@ -210,6 +213,7 @@ export component ConfirmWindow inherits Window {
                                         Tooltip { text: @markdown("\{root.filename}"); }
                                         placeholder-text: @tr("ui" => "文件名");
                                         edited => { root.command("filename_edited"); }
+                                        accepted => { if !root.busy && root.filename != "" { root.command("accept"); } }
                                     }
                                     meta := Text {
                                         text: root.browser-saved ? @tr("ui" => "取消保留原件，导入成功后移除浏览器副本") : root.resource_meta;
@@ -261,6 +265,7 @@ export component ConfirmWindow inherits Window {
                                     horizontal-stretch: 1;
                                     accessible-label: @tr("ui" => "保存位置");
                                     edited => { root.command("dir_edited"); }
+                                    accepted => { if !root.busy && root.filename != "" { root.command("accept"); } }
                                 }
                                 if root.compact: AppButton { icon-only: true; icon: "folder"; label: @tr("ui" => "选择保存位置"); enabled: !root.busy; clicked => { root.command("browse"); } }
                                 if !root.compact: AppButton { label: @tr("ui" => "选择"); icon: "folder"; min-width: 64px; enabled: !root.busy; clicked => { root.command("browse"); } }
@@ -364,7 +369,7 @@ export component ConfirmWindow inherits Window {
                                     clicked => { root.command("open_editor"); }
                                 }
                             }
-                            TransferFields { options <=> root.transfer; enabled: !root.busy; }
+                            TransferFields { options <=> root.transfer; enabled: !root.busy; accepted => { if !root.busy && root.filename != "" { root.command("accept"); } } }
                         }
                         Rectangle {
                             height: root.details_expanded ? details.preferred-height : 0px;
@@ -703,8 +708,9 @@ export component CompleteWindow inherits Window {
     in-out property <string> action_text;
     callback command(string);
     callback move-window(float, float);
+    forward-focus: keys;
     // 圆角、描边交给 DWM / 窗口区域，不自画。
-    FocusScope {
+    keys := FocusScope {
         width: parent.width;
         height: parent.height;
         focus-on-tab-navigation: false;

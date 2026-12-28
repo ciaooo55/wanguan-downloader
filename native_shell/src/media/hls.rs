@@ -95,6 +95,7 @@ struct TimelineEntry {
     duration: f64,
     discontinuity: bool,
     init_map_path: Option<PathBuf>,
+    init_map_identity: Option<String>,
 }
 
 #[derive(Default)]
@@ -127,6 +128,7 @@ struct PreparedSegment {
     slot: usize,
     path: PathBuf,
     init_map_path: Option<PathBuf>,
+    init_map_identity: Option<String>,
     key_bytes: Option<Vec<u8>>,
     needs_download: bool,
 }
@@ -332,12 +334,58 @@ fn download_hls_scoped_with_control(
     let mut audio_prepared = Vec::new();
     let mut audio_target_duration = 1.0;
     if !live {
+        let load_vod_audio = |target: &str| -> Result<Playlist, String> {
+            let mut attempt = 0u32;
+            loop {
+                match live_ctl.effective_action().as_str() {
+                    "cancel" => return Err("canceled".into()),
+                    "pause" => return Err("paused".into()),
+                    _ => {}
+                }
+                attempt += 1;
+                let loaded = load_playlist(target, headers, proxy);
+                match live_ctl.effective_action().as_str() {
+                    "cancel" => return Err("canceled".into()),
+                    "pause" => return Err("paused".into()),
+                    _ => {}
+                }
+                match loaded {
+                    Ok(playlist) => return Ok(playlist),
+                    Err(error)
+                        if attempt < 3
+                            && crate::media::transfer::is_transient_manifest_error(&error) =>
+                    {
+                        let delay = if cfg!(test) {
+                            std::time::Duration::from_millis(1)
+                        } else {
+                            std::time::Duration::from_millis(400 * u64::from(attempt))
+                        };
+                        if sleep_checked(delay, || {
+                            if matches!(live_ctl.effective_action().as_str(), "cancel" | "pause") {
+                                Err(())
+                            } else {
+                                Ok(())
+                            }
+                        })
+                        .is_err()
+                        {
+                            return match live_ctl.effective_action().as_str() {
+                                "cancel" => Err("canceled".into()),
+                                "pause" => Err("paused".into()),
+                                _ => Err(error),
+                            };
+                        }
+                    }
+                    Err(error) => return Err(error),
+                }
+            }
+        };
         if let Some(audio) = audio_uri.take() {
-            let mut audio_playlist = load_playlist(&audio, headers, proxy)?;
+            let mut audio_playlist = load_vod_audio(&audio)?;
             if audio_playlist.is_master {
                 let variant = select_variant_for(&audio_playlist, 0, 0, "")
                     .ok_or("HLS audio master has no variants")?;
-                audio_playlist = load_playlist(&variant.uri, headers, proxy)?;
+                audio_playlist = load_vod_audio(&variant.uri)?;
             }
             if audio_playlist.is_master {
                 return Err("HLS 音轨不支持嵌套主清单".into());
@@ -374,8 +422,10 @@ fn download_hls_scoped_with_control(
     let mut key_cache = HashMap::new();
     let mut map_cache = HashMap::new();
     for entry in &timeline.entries {
-        if let Some(path) = &entry.init_map_path {
-            map_cache.insert(path.to_string_lossy().to_string(), path.clone());
+        if let (Some(identity), Some(path)) = (&entry.init_map_identity, &entry.init_map_path) {
+            if file_len(path) > 0 {
+                map_cache.insert(identity.clone(), path.clone());
+            }
         }
     }
     let mut recorded_duration: f64 = timeline.entries.iter().map(|entry| entry.duration).sum();
@@ -507,6 +557,7 @@ fn download_hls_scoped_with_control(
                     duration: item.segment.duration.max(0.0),
                     discontinuity: item.segment.discontinuity,
                     init_map_path: item.init_map_path.clone(),
+                    init_map_identity: item.init_map_identity.clone(),
                 })
                 .collect();
             // 完整时间轴供播放器定位；服务器在目标分片就绪前等待，不返回半个文件。
@@ -718,6 +769,7 @@ fn download_hls_scoped_with_control(
                     duration: prepared.segment.duration.max(0.0),
                     discontinuity: prepared.segment.discontinuity,
                     init_map_path: prepared.init_map_path,
+                    init_map_identity: prepared.init_map_identity,
                 });
             }
         }

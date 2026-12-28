@@ -96,9 +96,74 @@ pub fn parse_ssdp_location(response: &str) -> Option<String> {
 }
 
 pub fn parse_device_description(xml: &str, location: &str) -> Option<CastDeviceInfo> {
-    let friendly = xml_local(xml, "friendlyName").unwrap_or_else(|| "DLNA 设备".into());
-    let url_base = xml_local(xml, "URLBase").unwrap_or_else(|| location.to_string());
-    let mut rest = xml;
+    let cleaned = xml.trim_matches(|ch: char| ch.is_whitespace() || ch == '\0' || ch == '\u{feff}');
+    let build_info = |friendly: String,
+                      url_base: String,
+                      service_type: String,
+                      control: String|
+     -> Option<CastDeviceInfo> {
+        let control_url = resolve_url(&url_base, &control);
+        // 描述可以选择同一设备上的其他端口，但不能指定另一台主机。
+        let host = split_http_url(&control_url).ok()?.0;
+        if !same_device_host(location, &control_url) {
+            return None;
+        }
+        Some(CastDeviceInfo {
+            id: format!("dlna:{control_url}"),
+            label: if friendly.trim().is_empty() {
+                host
+            } else {
+                friendly.trim().chars().take(160).collect()
+            },
+            location: location.to_string(),
+            control_url,
+            service_type,
+        })
+    };
+    let options = roxmltree::ParsingOptions {
+        nodes_limit: 50_000,
+        ..Default::default()
+    };
+    if let Ok(doc) = roxmltree::Document::parse_with_options(cleaned, options) {
+        let text_of = |scope: roxmltree::Node<'_, '_>, local_name: &str| -> Option<String> {
+            scope.descendants().find_map(|node| {
+                if node.is_element() && node.tag_name().name().eq_ignore_ascii_case(local_name) {
+                    let text: String = node
+                        .children()
+                        .filter(|child| child.is_text())
+                        .filter_map(|child| child.text())
+                        .collect();
+                    let trimmed = text.trim();
+                    if !trimmed.is_empty() {
+                        return Some(trimmed.to_string());
+                    }
+                }
+                None
+            })
+        };
+        let root = doc.root_element();
+        let friendly = text_of(root, "friendlyName").unwrap_or_else(|| "DLNA 设备".into());
+        // 部分电视/Android DLNA 渲染器会输出空 <URLBase></URLBase>，此时必须回退到 SSDP Location。
+        let url_base = text_of(root, "URLBase").unwrap_or_else(|| location.to_string());
+        for service in root.descendants().filter(|node| {
+            node.is_element() && node.tag_name().name().eq_ignore_ascii_case("service")
+        }) {
+            let service_type = text_of(service, "serviceType").unwrap_or_default();
+            let control = text_of(service, "controlURL").unwrap_or_default();
+            if service_type.contains("AVTransport") && !control.is_empty() {
+                return build_info(friendly, url_base, service_type, control);
+            }
+        }
+        return None;
+    }
+    // 兼容部分厂商固件输出的非规范 XML（例如未转义的 &）。
+    let friendly = xml_local(cleaned, "friendlyName")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| "DLNA 设备".into());
+    let url_base = xml_local(cleaned, "URLBase")
+        .filter(|value| !value.trim().is_empty())
+        .unwrap_or_else(|| location.to_string());
+    let mut rest = cleaned;
     while let Some(start) = rest.find("<service") {
         let after = &rest[start..];
         let end = after.find("</service>").or_else(|| after.find("/>"))?;
@@ -106,23 +171,7 @@ pub fn parse_device_description(xml: &str, location: &str) -> Option<CastDeviceI
         let service_type = xml_local(block, "serviceType").unwrap_or_default();
         let control = xml_local(block, "controlURL").unwrap_or_default();
         if service_type.contains("AVTransport") && !control.is_empty() {
-            let control_url = resolve_url(&url_base, &control);
-            // 描述可以选择同一设备上的其他端口，但不能指定另一台主机。
-            let host = split_http_url(&control_url).ok()?.0;
-            if !same_device_host(location, &control_url) {
-                return None;
-            }
-            return Some(CastDeviceInfo {
-                id: format!("dlna:{control_url}"),
-                label: if friendly.trim().is_empty() {
-                    host.clone()
-                } else {
-                    friendly.trim().chars().take(160).collect()
-                },
-                location: location.to_string(),
-                control_url,
-                service_type,
-            });
+            return build_info(friendly, url_base, service_type, control);
         }
         rest = &after[end.saturating_add(1)..];
     }

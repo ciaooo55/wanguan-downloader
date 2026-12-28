@@ -165,11 +165,14 @@ pub(super) fn prepare_segments(
                 None => (output, true),
             }
         };
-        let init_map_path = match &segment.init_map {
-            Some(init_map) => Some(ensure_init_map(
-                init_map, headers, proxy, &seg_dir, control, key_cache, map_cache,
-            )?),
-            None => None,
+        let (init_map_path, init_map_identity) = match &segment.init_map {
+            Some(init_map) => {
+                let path = ensure_init_map(
+                    init_map, headers, proxy, &seg_dir, control, key_cache, map_cache,
+                )?;
+                (Some(path), Some(init_map_identity(init_map)))
+            }
+            None => (None, None),
         };
         let key_bytes = if needs_download {
             match &segment.key {
@@ -186,6 +189,7 @@ pub(super) fn prepare_segments(
             slot,
             path,
             init_map_path,
+            init_map_identity,
             key_bytes,
             needs_download,
         });
@@ -621,19 +625,42 @@ pub(super) fn ensure_init_map(
     } else {
         None
     };
-    save_segment(
-        &init_map.uri,
-        headers,
-        proxy,
-        &path,
-        control,
-        init_map.byterange,
-        encryption.as_ref().map(|(key, iv)| (key.as_slice(), *iv)),
-        true,
-    )
-    .map_err(|error| error.to_string())?;
-    map_cache.insert(identity, path.clone());
-    Ok(path)
+    let check = || {
+        if control.as_os_str().is_empty() {
+            Ok(())
+        } else {
+            check_live_control(control)
+        }
+    };
+    let mut retry = RetryPolicy::vod().start();
+    loop {
+        check()?;
+        match save_segment(
+            &init_map.uri,
+            headers,
+            proxy,
+            &path,
+            control,
+            init_map.byterange,
+            encryption.as_ref().map(|(key, iv)| (key.as_slice(), *iv)),
+            true,
+        ) {
+            Ok(_) => {
+                map_cache.insert(identity, path.clone());
+                return Ok(path);
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if !is_retryable_segment_error(&error) {
+                    return Err(message);
+                }
+                let Some(delay) = retry.next_delay() else {
+                    return Err(format!("{message}（已重试 {} 次）", retry.retries()));
+                };
+                sleep_checked(delay, check)?;
+            }
+        }
+    }
 }
 
 pub(super) fn init_map_identity(init_map: &InitMap) -> String {

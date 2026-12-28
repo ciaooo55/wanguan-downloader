@@ -59,6 +59,13 @@ impl LiveTimeline {
                 .and_then(|value| value.as_str())
                 .and_then(|leaf| state_file(task_dir, leaf))
                 .filter(|path| file_len(path) > 0);
+            let init_map_identity = init_map_path.as_ref().and_then(|_| {
+                item.get("init_map_identity")
+                    .and_then(|value| value.as_str())
+                    .map(str::trim)
+                    .filter(|value| !value.is_empty())
+                    .map(str::to_string)
+            });
             entries.push(TimelineEntry {
                 identity,
                 uri,
@@ -75,6 +82,7 @@ impl LiveTimeline {
                     .and_then(|value| value.as_bool())
                     .unwrap_or(false),
                 init_map_path,
+                init_map_identity,
             });
         }
         sort_timeline(&mut entries);
@@ -246,6 +254,7 @@ impl LiveTimeline {
                 duration: item.segment.duration.max(0.0),
                 discontinuity,
                 init_map_path: item.init_map_path.clone(),
+                init_map_identity: item.init_map_identity.clone(),
             });
             self.unsaved += 1;
         }
@@ -296,6 +305,7 @@ impl LiveTimeline {
                     "duration": entry.duration,
                     "discontinuity": entry.discontinuity,
                     "init_map_path": entry.init_map_path.as_deref().map(playlist_leaf),
+                    "init_map_identity": entry.init_map_identity,
                 })
             })
             .collect();
@@ -371,6 +381,7 @@ pub(super) fn buffered_entries(
             duration: item.segment.duration.max(0.0),
             discontinuity,
             init_map_path: item.init_map_path.clone(),
+            init_map_identity: item.init_map_identity.clone(),
         });
     }
     sort_timeline(&mut entries);

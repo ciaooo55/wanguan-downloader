@@ -345,6 +345,7 @@ impl SystemTools {
         window.set_browser_status(self.browser_status_text().into());
         self.render();
         let _ = window.show();
+        window.invoke_focus_keys();
         native_window::prepare_dialog(&window, true, true, native_window::hwnd(self.main.window()));
     }
 

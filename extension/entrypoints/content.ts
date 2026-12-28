@@ -374,12 +374,13 @@ export default defineContentScript({
       replaceResources(mergeResources([...resources.values()], resource, 240, false, location.href))
       return before !== resourcePresentationSignature()
     }
+    const genericBrandTitleRe = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|哔哩哔哩_bilibili|twitch|vimeo|dailymotion)$/i
     const pageMediaTitle = () => {
       const stripCount = (value: string) => value.trim().replace(/^\(\d+\)\s*/, '')
       const cleanLiveTitle = (value: string) => stripCount(value)
         .replace(/\s*(?:[-–—|_]\s*(?:YouTube|哔哩哔哩(?:_bilibili)?|bilibili|Twitch|Vimeo|Dailymotion))\s*$/i, '')
         .trim()
-      const genericBrand = /^(?:youtube|bilibili|哔哩哔哩(?:\s*\(゜-゜\)つロ\s*干杯~-?bilibili)?|哔哩哔哩_bilibili|twitch|vimeo|dailymotion)$/i
+      const genericBrand = genericBrandTitleRe
       const readH1 = () => {
         for (const node of document.querySelectorAll<HTMLElement>('h1')) {
           const text = cleanLiveTitle(node.innerText || '')
@@ -906,6 +907,19 @@ export default defineContentScript({
 
     const openVideoPanel = (video: HTMLVideoElement, rect: OverlayRect) => {
       if (!wrap) return
+      // 打开完整下载面板前先收起悬浮卡并移出焦点，防止 :focus-within 让悬浮卡滞留覆盖面板。
+      ui.shadow.querySelectorAll<HTMLElement>('.video-action-group.hover-open').forEach(el => {
+        el.classList.remove('hover-open')
+        const st = videoGroupStates.get(el)
+        if (st?.hoverDismissTimer) {
+          clearTimeout(st.hoverDismissTimer)
+          st.hoverDismissTimer = null
+        }
+      })
+      const active = ui.shadow.activeElement
+      if (active instanceof HTMLElement && active.closest('.video-buttons')) {
+        active.blur()
+      }
       setPanelTitle('当前视频')
       activeVideo = video
       activePlayback = playbackByVideo.get(video) || null
@@ -972,6 +986,10 @@ export default defineContentScript({
       cta.className = 'quality-pill-cta download-label'
       cta.textContent = '下载'
       pill.append(main, cta)
+      pill.addEventListener('pointerdown', event => {
+        event.stopPropagation()
+        if (event.pointerType === 'mouse') event.preventDefault()
+      })
       pill.addEventListener('click', event => {
         if (!event.isTrusted) return
         event.preventDefault()
@@ -1210,31 +1228,39 @@ export default defineContentScript({
         openVideoPanel(state.video, state.rect)
       })
 
-      moreButton.addEventListener('pointerdown', event => event.stopPropagation())
+      const preventMouseFocus = (event: PointerEvent) => {
+        event.stopPropagation()
+        if (event.pointerType === 'mouse') event.preventDefault()
+      }
+      moreButton.addEventListener('pointerdown', preventMouseFocus)
       moreButton.addEventListener('click', event => {
         event.preventDefault()
         event.stopPropagation()
         openVideoPanel(state.video, state.rect)
       })
 
+      hoverDownload.addEventListener('pointerdown', preventMouseFocus)
       hoverDownload.addEventListener('click', event => {
         if (!event.isTrusted) return
         event.preventDefault()
         event.stopPropagation()
         if (state.choices[0]) sendResource(resolvePreferredVariant(state.choices[0]), hoverDownload)
       })
+      hoverCast.addEventListener('pointerdown', preventMouseFocus)
       hoverCast.addEventListener('click', event => {
         if (!event.isTrusted) return
         event.preventDefault()
         event.stopPropagation()
         if (state.choices[0]) pushMedia('cast', resolvePreferredVariant(state.choices[0]), hoverCast)
       })
+      hoverTvbox.addEventListener('pointerdown', preventMouseFocus)
       hoverTvbox.addEventListener('click', event => {
         if (!event.isTrusted) return
         event.preventDefault()
         event.stopPropagation()
         if (state.choices[0]) pushMedia('tvbox', resolvePreferredVariant(state.choices[0]), hoverTvbox)
       })
+      hoverPanelBtn.addEventListener('pointerdown', preventMouseFocus)
       hoverPanelBtn.addEventListener('click', event => {
         event.preventDefault()
         event.stopPropagation()
@@ -1260,7 +1286,10 @@ export default defineContentScript({
         }, HOVER_DISMISS_DELAY_MS)
       }
       group.addEventListener('pointerenter', keepHoverOpen)
-      group.addEventListener('pointerleave', dismissHover)
+      group.addEventListener('pointerleave', () => {
+        pointer.inControls = false
+        dismissHover()
+      })
       group.addEventListener('focusin', keepHoverOpen)
       group.addEventListener('focusout', dismissHover)
 
@@ -1777,6 +1806,7 @@ export default defineContentScript({
           if (!pushBtn.hidden) applySendState(rowState.selected, pushBtn, overlayActionFallback('tvbox'), 'tvbox')
           applySendState(rowState.selected, castBtn, overlayActionFallback('cast'), 'cast')
         }
+        scheduleRender()
         scheduleVideoButtons()
       })
 
@@ -1790,23 +1820,6 @@ export default defineContentScript({
       const fp = resourceFingerprint(resource)
       rowState.checkbox.hidden = !harvestMode
       rowState.checkbox.checked = harvestMode && harvestCheckedIds.has(fp)
-      const titleText = resource.title || resource.filename || resource.url.split('/').pop() || resource.url
-      setTextIfChanged(rowState.name, titleText)
-      setAttrIfChanged(rowState.name, 'title', resource.title || resource.filename || resource.url)
-      let host = ''
-      try { host = new URL(resource.url).host } catch {}
-      const quality = resource.quality || resourceQuality(resource.url, resource.height)
-      const streamMode = resource.isLive === true ? '直播' : ''
-      const duration = resource.duration ? formatDuration(resource.duration) : ''
-      const bandwidth = resource.bandwidth ? formatBitrate(resource.bandwidth) : ''
-      const likelySize = resource.size || resource.estimatedSize || 0
-      const sizeLabel = resource.size ? formatBytes(resource.size) : likelySize ? `约 ${formatBytes(likelySize)}` : '大小未知'
-      const kindText = [resource.kind.toUpperCase(), streamMode, quality, resource.width && resource.height ? `${resource.width}×${resource.height}` : '', bandwidth, duration, sizeLabel, host].filter(Boolean).join(' · ')
-      setTextIfChanged(rowState.kind, kindText)
-      const resourceLocation = safeResourceLocation(resource.url)
-      setTextIfChanged(rowState.resourceUrl, resourceLocation)
-      setAttrIfChanged(rowState.resourceUrl, 'title', resourceLocation)
-
       const preference = preferredVariants.get(fp)
       const selectedIndex = preference && resource.variants?.length
         ? (() => {
@@ -1820,6 +1833,25 @@ export default defineContentScript({
         : -1
       const selected = selectedIndex >= 0 ? selectMediaVariant(resource, resource.variants![selectedIndex]) : resource
       rowState.selected = selected
+
+      const titleText = resource.title || resource.filename || resource.url.split('/').pop() || resource.url
+      setTextIfChanged(rowState.name, titleText)
+      setAttrIfChanged(rowState.name, 'title', resource.title || resource.filename || resource.url)
+      let host = ''
+      try { host = new URL(selected.url).host } catch {}
+      const quality = selected.quality || resourceQuality(selected.url, selected.height)
+      const streamMode = selected.isLive === true ? '直播' : ''
+      const duration = selected.duration ? formatDuration(selected.duration) : ''
+      const bandwidth = selected.bandwidth ? formatBitrate(selected.bandwidth) : ''
+      const likelySize = selected.size || selected.estimatedSize || 0
+      const sizeLabel = selected.isLive === true
+        ? ''
+        : selected.size ? formatBytes(selected.size) : likelySize ? `约 ${formatBytes(likelySize)}` : '大小未知'
+      const kindText = [selected.kind.toUpperCase(), streamMode, quality, selected.width && selected.height ? `${selected.width}×${selected.height}` : '', bandwidth, duration, sizeLabel, host].filter(Boolean).join(' · ')
+      setTextIfChanged(rowState.kind, kindText)
+      const resourceLocation = safeResourceLocation(selected.url)
+      setTextIfChanged(rowState.resourceUrl, resourceLocation)
+      setAttrIfChanged(rowState.resourceUrl, 'title', resourceLocation)
 
       if (resource.variants?.length && !resource.drmProtected) {
         rowState.select.hidden = false
@@ -2065,12 +2097,13 @@ export default defineContentScript({
     const syncOverlayHostContainer = () => {
       const fullscreen = document.fullscreenElement
       const targetContainer = fullscreen && fullscreen.tagName !== 'VIDEO'
-        ? fullscreen
+        ? (fullscreen.shadowRoot || fullscreen)
         : (document.body || document.documentElement)
-      if (targetContainer && ui.shadowHost.parentElement !== targetContainer) {
+      if (targetContainer && ui.shadowHost.parentNode !== targetContainer) {
         targetContainer.append(ui.shadowHost)
       }
     }
+    syncOverlayHostContainer()
     ctx.addEventListener(document, 'fullscreenchange', () => {
       syncOverlayHostContainer()
       scheduleVideoButtons()
@@ -2229,23 +2262,36 @@ export default defineContentScript({
               .slice(0, limit)
           : undefined
       )
+      const inspectionTitle = typeof inspection?.title === 'string' && inspection.title.trim()
+        ? inspection.title.trim().slice(0, 200)
+        : ''
       const resource = {
         // MAIN 桥仅接收解析结果，不能用网页事件覆盖请求身份或凭据，且只接受 http(s) 地址。
         ...(inspection?.inspected === true ? {
-          inspected: true, manifestType: inspection.manifestType, isLive: inspection.isLive,
-          lowLatencyLive: inspection.lowLatencyLive, partOnlyLive: inspection.partOnlyLive,
+          inspected: true,
+          ...(inspection.manifestType !== undefined ? { manifestType: inspection.manifestType } : {}),
+          ...(inspection.isLive !== undefined ? { isLive: inspection.isLive } : {}),
+          ...(inspection.lowLatencyLive !== undefined ? { lowLatencyLive: inspection.lowLatencyLive } : {}),
+          ...(inspection.partOnlyLive !== undefined ? { partOnlyLive: inspection.partOnlyLive } : {}),
           ...(inspection.drmProtected === true ? { drmProtected: true } : {}),
-          duration: inspection.duration, variants: safeVariants, audioTracks: safeAudioTracks,
-          renditionUrls: safeUrlList(inspection.renditionUrls, 24),
-          playbackUrls: safeUrlList(inspection.playbackUrls, 48),
-          playbackUrlHashes: safeHashList(inspection.playbackUrlHashes, 512),
-          playbackPatterns: safeUrlList(inspection.playbackPatterns, 48),
-          width: inspection.width, height: inspection.height, bandwidth: inspection.bandwidth,
-          estimatedSize: inspection.estimatedSize, quality: inspection.quality,
+          ...(inspection.duration !== undefined ? { duration: inspection.duration } : {}),
+          ...(safeVariants !== undefined ? { variants: safeVariants } : {}),
+          ...(safeAudioTracks !== undefined ? { audioTracks: safeAudioTracks } : {}),
+          ...(safeUrlList(inspection.renditionUrls, 24) ? { renditionUrls: safeUrlList(inspection.renditionUrls, 24) } : {}),
+          ...(safeUrlList(inspection.playbackUrls, 48) ? { playbackUrls: safeUrlList(inspection.playbackUrls, 48) } : {}),
+          ...(safeHashList(inspection.playbackUrlHashes, 512) ? { playbackUrlHashes: safeHashList(inspection.playbackUrlHashes, 512) } : {}),
+          ...(safeUrlList(inspection.playbackPatterns, 48) ? { playbackPatterns: safeUrlList(inspection.playbackPatterns, 48) } : {}),
+          ...(inspection.width !== undefined ? { width: inspection.width } : {}),
+          ...(inspection.height !== undefined ? { height: inspection.height } : {}),
+          ...(inspection.bandwidth !== undefined ? { bandwidth: inspection.bandwidth } : {}),
+          ...(inspection.estimatedSize !== undefined ? { estimatedSize: inspection.estimatedSize } : {}),
+          ...(inspection.quality !== undefined ? { quality: inspection.quality } : {}),
         } : {}),
         ...(safeAudioUrl ? { audioUrl: safeAudioUrl } : {}),
-        id: resourceId(url), url, kind, mimeType, pageUrl: location.href,
-        title: pageMediaTitle() || filename, filename, seenAt: Date.now(),
+        id: resourceId(url), url, kind,
+        ...(mimeType ? { mimeType } : {}),
+        pageUrl: location.href,
+        title: inspectionTitle || pageMediaTitle() || filename, filename, seenAt: Date.now(),
         evidence: evidence.length ? evidence.slice(0, 16) : [playbackSource ? 'current_src' : 'page_observation'],
         owner: owner || (playbackSource ? 'media-element' : 'page'),
         confidence: boundedConfidence(confidence || (playbackSource ? 0.98 : 0.58)),
@@ -2281,19 +2327,19 @@ export default defineContentScript({
 
     const audioHasPlayed = (audio: HTMLAudioElement) =>
       audio.played.length > 0 || (!audio.paused && audio.readyState >= HTMLMediaElement.HAVE_CURRENT_DATA)
-    const markAudioPlayback = (audio: HTMLAudioElement) => {
+    const markAudioPlayback = (audio: HTMLAudioElement, ignoredUrls?: ReadonlySet<string>) => {
       if (ctx.isInvalid || !audio.isConnected) return
       if (!audioHasPlayed(audio)) return
       const directSources = mediaElementSources(audio)
       const seenDirectSources = new Set<string>()
       directSources.forEach(source => {
-        if (!source.url || seenDirectSources.has(source.url)) return
+        if (!source.url || seenDirectSources.has(source.url) || ignoredUrls?.has(source.url)) return
         seenDirectSources.add(source.url)
         add(source.url, source.mimeType || 'audio/mpeg', true, ['current_src', 'playback_confirmed'], mediaOwner(audio), 0.98)
       })
     }
 
-    const markVideoPlayback = (video: HTMLVideoElement, eventType: string) => {
+    const markVideoPlayback = (video: HTMLVideoElement, eventType: string, ignoredUrls?: ReadonlySet<string>) => {
       if (ctx.isInvalid) return
       const rect = video.getBoundingClientRect()
       const tinyDecorative = rect.width > 0 && rect.height > 0 && (rect.width < 64 || rect.height < 48)
@@ -2306,6 +2352,11 @@ export default defineContentScript({
         && rect.left <= innerWidth
       const hasMediaEvidence = !video.paused || video.readyState >= 1 || Boolean(video.currentSrc)
       if (!visibleInViewport && !hasMediaEvidence) return
+      const directSources = mediaElementSources(video)
+      const sourceUrls = [...new Set(directSources.map(source => source.url).filter(Boolean))]
+      if (ignoredUrls?.size && sourceUrls.length > 0 && sourceUrls.every(url => ignoredUrls.has(url))) {
+        return
+      }
       const previousActiveVideo = activeVideo
       const explicitActivation = ['play', 'playing', 'initializing'].includes(eventType)
       // timeupdate fires several times per second for every playing element.
@@ -2321,12 +2372,10 @@ export default defineContentScript({
           selectionResourceIds = null
         }
       }
-      const directSources = mediaElementSources(video)
       const blobUrl = video.currentSrc
       if (blobUrl.startsWith('blob:') && youtubePlaybackPages.get(video)?.blobUrl !== blobUrl && youtubePageVideoId(location.href)) {
         youtubePlaybackPages.set(video, { blobUrl, pageUrl: location.href })
       }
-      const sourceUrls = [...new Set(directSources.map(source => source.url).filter(Boolean))]
       const mseResourceUrls = sourceUrls
         .filter(source => source.startsWith('blob:'))
         .flatMap(source => [...(mseEvidenceByBlob.get(source)?.urls || [])])
@@ -2343,7 +2392,7 @@ export default defineContentScript({
         const seenDirectSources = new Set<string>()
         const sourceEvidence = hasMediaEvidence ? ['current_src', 'playback_confirmed'] : ['current_src']
         directSources.forEach(source => {
-          if (!source.url || seenDirectSources.has(source.url)) return
+          if (!source.url || seenDirectSources.has(source.url) || ignoredUrls?.has(source.url)) return
           seenDirectSources.add(source.url)
           add(source.url, source.mimeType, true, sourceEvidence, mediaOwner(video), 0.98)
         })
@@ -2372,10 +2421,10 @@ export default defineContentScript({
       const audio = eventAudio(event)
       if (audio) markAudioPlayback(audio)
     }
-    const syncPlayingVideos = () => {
+    const syncPlayingVideos = (ignoredUrls?: ReadonlySet<string>) => {
       currentVideos().forEach(video => {
-        if (!video.paused && !video.ended) markVideoPlayback(video, 'sync')
-        else if (video.readyState >= 1 || Boolean(video.currentSrc)) markVideoPlayback(video, 'loadedmetadata')
+        if (!video.paused && !video.ended) markVideoPlayback(video, 'sync', ignoredUrls)
+        else if (video.readyState >= 1 || Boolean(video.currentSrc)) markVideoPlayback(video, 'loadedmetadata', ignoredUrls)
       })
       for (const audio of knownAudios) {
         if (!audio.isConnected) {
@@ -2383,7 +2432,7 @@ export default defineContentScript({
           continue
         }
         if (!audio.paused || audio.readyState >= 1 || Boolean(audio.currentSrc)) {
-          markAudioPlayback(audio)
+          markAudioPlayback(audio, ignoredUrls)
         }
       }
     }
@@ -2819,6 +2868,55 @@ export default defineContentScript({
         render()
       }).catch(() => undefined)
     }
+    let staleSpaTitle = ''
+    const refreshStaleResourceTitles = () => {
+      const nextTitle = pageMediaTitle()
+      if (!nextTitle || nextTitle === staleSpaTitle || isGenericMediaName(nextTitle) || genericBrandTitleRe.test(nextTitle)) return
+      let updatedAny = false
+      const updatedFingerprints: string[] = []
+      for (const [key, item] of resources) {
+        // 不跨 frame 重写嵌套 iframe 的资源，避免把子 frame 资源克隆进顶层 frame 或触发凭据清理。
+        if (item.frameId !== undefined && item.frameId > 0) continue
+        const currentTitle = String(item.title || '').trim()
+        if (!currentTitle || isGenericMediaName(currentTitle) || genericBrandTitleRe.test(currentTitle) || (staleSpaTitle && currentTitle === staleSpaTitle)) {
+          const updated = { ...item, title: nextTitle }
+          resources.set(key, updated)
+          updatedFingerprints.push(resourceFingerprint(item))
+          updatedAny = true
+        }
+      }
+      staleSpaTitle = ''
+      if (updatedAny) {
+        scheduleRender()
+        const write = runtimeMessage({
+          type: 'update-resource-title',
+          pageUrl: location.href,
+          title: nextTitle,
+          fingerprints: updatedFingerprints,
+        }).catch(() => undefined)
+        pendingResourceWrites.add(write)
+        void write.finally(() => pendingResourceWrites.delete(write))
+      }
+    }
+    if (typeof MutationObserver !== 'undefined' && document.head) {
+      let observedTitle = document.querySelector('title')
+      const titleTextObserver = new MutationObserver(() => refreshStaleResourceTitles())
+      if (observedTitle) titleTextObserver.observe(observedTitle, { childList: true, characterData: true, subtree: true })
+      const headObserver = new MutationObserver(() => {
+        const currentTitleEl = document.querySelector('title')
+        if (currentTitleEl && currentTitleEl !== observedTitle) {
+          titleTextObserver.disconnect()
+          observedTitle = currentTitleEl
+          titleTextObserver.observe(observedTitle, { childList: true, characterData: true, subtree: true })
+          refreshStaleResourceTitles()
+        }
+      })
+      headObserver.observe(document.head, { childList: true })
+      ctx.onInvalidated(() => {
+        titleTextObserver.disconnect()
+        headObserver.disconnect()
+      })
+    }
     const syncPage = () => {
       const next = pageKey(location.href)
       if (next === currentPageUrl) return
@@ -2837,9 +2935,14 @@ export default defineContentScript({
           return
         }
       }
-      const activeBlobs = new Set(
-        currentVideos().flatMap(video => mediaElementSources(video).map(source => source.url).filter(url => url.startsWith('blob:'))),
-      )
+      // SPA pushState 往往早于播放器卸载与 document.title 更新；先快照旧页已知 URL 与旧标题，防止污染新页。
+      const staleUrls = new Set<string>([
+        ...[...resources.values()].map(item => item.url),
+        ...(activePlayback?.sourceUrls || []),
+        ...currentVideos().flatMap(video => playbackByVideo.get(video)?.sourceUrls || []),
+      ])
+      staleSpaTitle = pageMediaTitle()
+      hoveredVideo = null
       activePlayback = null
       activeVideo = null
       selectionMode = false
@@ -2849,9 +2952,7 @@ export default defineContentScript({
       playbackByVideo = new WeakMap<HTMLVideoElement, PlaybackContext>()
       youtubeMetadata.clear()
       youtubeFrameResources.clear()
-      for (const blobUrl of [...mseEvidenceByBlob.keys()]) {
-        if (!activeBlobs.has(blobUrl)) mseEvidenceByBlob.delete(blobUrl)
-      }
+      mseEvidenceByBlob.clear()
       videoButtonPositions = new WeakMap<HTMLVideoElement, { x: number, y: number }>()
       panelPosition = null
       if (pinned) setPinned(false)
@@ -2859,13 +2960,15 @@ export default defineContentScript({
       resources.clear(); render(); loadPageResources(location.href)
       window.dispatchEvent(new Event(bridge.replay))
       document.querySelectorAll<HTMLVideoElement | HTMLAudioElement>('video,audio').forEach(media => {
-        mediaElementSources(media).forEach(source => add(source.url, source.mimeType, true))
+        mediaElementSources(media).forEach(source => {
+          if (!staleUrls.has(source.url)) add(source.url, source.mimeType, true)
+        })
       })
       document.querySelectorAll<HTMLSourceElement>('source').forEach(source => {
         const url = explicitElementSource(source)
-        if (url) add(url, source.type || '', true)
+        if (url && !staleUrls.has(url)) add(url, source.type || '', true)
       })
-      syncPlayingVideos()
+      syncPlayingVideos(staleUrls)
     }
     loadPageResources(location.href)
     ctx.addEventListener(window, 'popstate', syncPage)

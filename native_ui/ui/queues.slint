@@ -31,7 +31,8 @@ export component QueueWindow inherits Window {
     callback select-profile(int);
     callback toggle-day(int);
     callback action(string);
-    FocusScope {
+    forward-focus: keys;
+    keys := FocusScope {
         width: parent.width; height: parent.height;
         focus-on-tab-navigation: false; focus-on-click: false;
         key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }

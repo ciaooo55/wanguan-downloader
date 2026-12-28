@@ -2,14 +2,27 @@
 
 use super::*;
 
+#[cfg(test)]
 pub(super) fn fetch_curl_follow(
     job: &Job,
     range: Option<&str>,
 ) -> Option<Result<FetchResult, EngineError>> {
-    curl_exe_for(&job.url)?;
+    fetch_curl_follow_restricted(job, range, None)
+}
+
+pub(super) fn fetch_curl_follow_restricted(
+    job: &Job,
+    range: Option<&str>,
+    request_url: Option<&str>,
+) -> Option<Result<FetchResult, EngineError>> {
+    let initial_url = request_url.unwrap_or(&job.url);
+    curl_exe_for(initial_url)?;
     let replay = job_replay_json(job);
-    let mut url = job.url.clone();
-    let mut headers = headers_for_request(job, &url);
+    let mut url = initial_url.to_string();
+    let mut headers = headers_for_request(job, &job.url);
+    if http_origin(&job.url) != http_origin(&url) {
+        drop_cross_origin_secrets(&mut headers, &replay, &job.url, &url);
+    }
     let mut hop = job.clone();
     let entry_proxy = resolve_job_proxy(job, &job.url);
     let scope = entry_network_scope(&job.url, &entry_proxy);
@@ -75,6 +88,7 @@ pub(super) fn fetch_curl_follow(
     Some(Err(EngineError::Failed("too many redirects".into())))
 }
 
+#[cfg(test)]
 pub(super) fn fetch_follow(job: &Job, range: Option<&str>) -> Result<FetchResult, EngineError> {
     fetch_follow_restricted(job, range, None)
 }

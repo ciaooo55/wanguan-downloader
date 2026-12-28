@@ -951,6 +951,180 @@ pub(crate) fn fetch_manifest_bytes(
     fetch_bytes_with_transport(url, headers, proxy, browser_first, Some(limit))
 }
 
+fn content_type_is_definitely_non_manifest(content_type: &str) -> bool {
+    let media_type = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    if media_type.is_empty()
+        || media_type.contains("mpegurl")
+        || media_type.contains("dash+xml")
+    {
+        return false;
+    }
+    media_type.starts_with("video/")
+        || media_type.starts_with("audio/")
+        || media_type.starts_with("image/")
+        || media_type.starts_with("font/")
+        || matches!(
+            media_type.as_str(),
+            "application/zip"
+                | "application/pdf"
+                | "application/gzip"
+                | "application/x-gzip"
+                | "application/x-7z-compressed"
+                | "application/x-rar-compressed"
+                | "application/vnd.rar"
+                | "application/x-tar"
+                | "application/x-bzip2"
+                | "application/x-xz"
+                | "application/zstd"
+                | "application/x-msdownload"
+                | "application/vnd.microsoft.portable-executable"
+                | "application/x-msi"
+                | "application/x-iso9660-image"
+                | "application/wasm"
+                | "application/java-archive"
+                | "application/x-shockwave-flash"
+        )
+}
+
+fn prefix_looks_like_manifest(prefix: &[u8]) -> bool {
+    if prefix.is_empty() || prefix.contains(&0) {
+        return false;
+    }
+    let text = String::from_utf8_lossy(prefix);
+    let trimmed = text.trim_start_matches('\u{feff}').trim_start();
+    text.contains("#EXTM3U")
+        || text.contains("<MPD")
+        || text.contains("urn:mpeg:dash")
+        || trimmed.starts_with("<?xml")
+        || trimmed.starts_with("<!--")
+}
+
+/// 探测未知 URL 是否为 HLS/DASH 清单：明确的非清单二进制 Content-Type 立即短路，
+/// 其余仅先读取前 4 KiB 嗅探清单特征，避免对普通文件下载最多 8 MiB 后丢弃。
+pub(crate) fn sniff_manifest_bytes(
+    url: &str,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    browser_first: bool,
+    limit: u64,
+) -> Result<Option<(u16, Vec<u8>, String)>, EngineError> {
+    const SNIFF_PREFIX_BYTES: usize = 4096;
+    if !http_fetch_url_allowed(url) {
+        return Err(EngineError::Failed("url must be http(s)".into()));
+    }
+    let control = crate::net_policy::current_throttle_context()
+        .map(|context| context.control)
+        .filter(|path| !path.as_os_str().is_empty())
+        .unwrap_or_default();
+    let job = Job {
+        url: url.to_string(),
+        headers: headers.clone(),
+        output: PathBuf::new(),
+        connections: 1,
+        chunk_bytes: 64 * 1024,
+        total: 0,
+        sequential: true,
+        resume_from: 0,
+        proxy: proxy.to_string(),
+        resource_key: url.to_string(),
+        etag: String::new(),
+        last_modified: String::new(),
+        control,
+        progress: PathBuf::new(),
+        method: "GET".into(),
+        body_path: PathBuf::new(),
+        mirrors: Vec::new(),
+        replay_json: String::new(),
+        curl_body_limit: Some(limit),
+        range_stop: None,
+        installer_download: false,
+        origin_boundary: String::new(),
+    };
+    let fetched = if browser_first {
+        fetch_browser_first(&job, None)?
+    } else {
+        fetch(&job, None)?
+    };
+    let status = fetched.status;
+    if status != 200 && status != 206 {
+        check_job_control(&job)?;
+        return Ok(None);
+    }
+    if content_type_is_definitely_non_manifest(&fetched.content_type) {
+        return Ok(None);
+    }
+    let expected_length = full_entity_length(&fetched)?;
+    let mut body = Vec::new();
+    let mut reader = fetched.body.take(limit.saturating_add(1));
+    let mut sniff_buf = [0u8; SNIFF_PREFIX_BYTES];
+    let mut last_control = Instant::now();
+    while body.len() < SNIFF_PREFIX_BYTES {
+        if last_control.elapsed() >= Duration::from_millis(50) {
+            check_job_control(&job)?;
+            last_control = Instant::now();
+        }
+        let want = SNIFF_PREFIX_BYTES - body.len();
+        let count = reader.read(&mut sniff_buf[..want]).map_err(|error| {
+            check_job_control(&job)
+                .err()
+                .unwrap_or_else(|| EngineError::Failed(error.to_string()))
+        })?;
+        if count == 0 {
+            break;
+        }
+        if body.len() as u64 + count as u64 > limit {
+            return Ok(None);
+        }
+        crate::net_policy::consume(count, || check_job_control(&job))?;
+        body.extend_from_slice(&sniff_buf[..count]);
+        if prefix_looks_like_manifest(&body) {
+            break;
+        }
+    }
+    if !prefix_looks_like_manifest(&body) {
+        return Ok(None);
+    }
+    if expected_length.is_some_and(|length| length > limit) {
+        return Err(EngineError::Failed(
+            "metadata response exceeds byte limit".into(),
+        ));
+    }
+    let mut buffer = [0u8; 64 * 1024];
+    loop {
+        if last_control.elapsed() >= Duration::from_millis(50) {
+            check_job_control(&job)?;
+            last_control = Instant::now();
+        }
+        let count = reader.read(&mut buffer).map_err(|error| {
+            check_job_control(&job)
+                .err()
+                .unwrap_or_else(|| EngineError::Failed(error.to_string()))
+        })?;
+        if count == 0 {
+            break;
+        }
+        if body.len() as u64 + count as u64 > limit {
+            return Err(EngineError::Failed(
+                "metadata response exceeds byte limit".into(),
+            ));
+        }
+        crate::net_policy::consume(count, || check_job_control(&job))?;
+        body.extend_from_slice(&buffer[..count]);
+    }
+    if let Some(expected) = expected_length.filter(|&expected| expected != body.len() as u64) {
+        return Err(EngineError::Failed(format!(
+            "incomplete response body: received {} bytes, expected {expected}",
+            body.len()
+        )));
+    }
+    Ok(Some((status, body, fetched.final_url)))
+}
+
 fn fetch_bytes_with_transport(
     url: &str,
     headers: &HashMap<String, String>,
@@ -1823,18 +1997,28 @@ fn fetch_inner(
     range: Option<&str>,
     browser_first: bool,
 ) -> Result<FetchResult, EngineError> {
-    let initial_proxy = resolve_job_proxy(job, &job.url);
-    let _network = set_media_network_scope(Some(entry_network_scope(&job.url, &initial_proxy)));
+    fetch_inner_restricted(job, range, browser_first, None)
+}
+
+fn fetch_inner_restricted(
+    job: &Job,
+    range: Option<&str>,
+    browser_first: bool,
+    request_url: Option<&str>,
+) -> Result<FetchResult, EngineError> {
+    let initial_url = request_url.unwrap_or(&job.url);
+    let entry_proxy = resolve_job_proxy(job, &job.url);
+    let _network = set_media_network_scope(Some(entry_network_scope(&job.url, &entry_proxy)));
+    let request_proxy = resolve_job_proxy(job, initial_url);
     let mut prepared = job.clone();
-    prepared.proxy = initial_proxy.clone();
     apply_browser_profile(&mut prepared.headers);
-    if proxy_needs_curl(&initial_proxy) {
-        return fetch_follow(&prepared, range);
+    if proxy_needs_curl(&request_proxy) {
+        return fetch_follow_restricted(&prepared, range, request_url);
     }
-    let origin = http_origin(&job.url).unwrap_or_default();
+    let origin = http_origin(initial_url).unwrap_or_default();
     let mut tried_curl = false;
     if !origin.is_empty() && waf_curl_cache_hit(&origin) {
-        match fetch_curl_follow(&prepared, range) {
+        match fetch_curl_follow_restricted(&prepared, range, request_url) {
             Some(Ok(fetched)) if curl_cached_direct_status(fetched.status) => {
                 if curl_cached_evict_status(fetched.status) {
                     waf_curl_cache_invalidate(&origin);
@@ -1852,7 +2036,7 @@ fn fetch_inner(
         }
     }
     let idempotent = matches!(request_method(&prepared), "GET" | "HEAD");
-    match fetch_follow(&prepared, range) {
+    match fetch_follow_restricted(&prepared, range, request_url) {
         Ok(first) => {
             // Regular HTTP downloads/ranges only switch to curl-impersonate on 403 so transient
             // CDN 429/503 overload never doubles request rate or poisons waf_curl_cache for 5m.
@@ -1866,7 +2050,7 @@ fn fetch_inner(
             if !waf_retryable || tried_curl {
                 return Ok(first);
             }
-            match fetch_curl_follow(&prepared, range) {
+            match fetch_curl_follow_restricted(&prepared, range, request_url) {
                 Some(Ok(via_curl)) => {
                     if (200..400).contains(&via_curl.status) && !origin.is_empty() {
                         waf_curl_cache_record(origin);
@@ -1881,11 +2065,11 @@ fn fetch_inner(
             if !idempotent
                 || matches!(first_error, EngineError::Pause | EngineError::Cancel)
                 || tried_curl
-                || !is_tls_handshake_error(&job.url, &first_error)
+                || !is_tls_handshake_error(initial_url, &first_error)
             {
                 return Err(first_error);
             }
-            match fetch_curl_follow(&prepared, range) {
+            match fetch_curl_follow_restricted(&prepared, range, request_url) {
                 Some(Ok(via_curl)) => {
                     if (200..400).contains(&via_curl.status) && !origin.is_empty() {
                         waf_curl_cache_record(origin);

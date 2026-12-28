@@ -507,8 +507,9 @@ fn get_at(
                 extra.push_str(&format!("If-Range: {validator}\r\n"));
             }
         }
+        let method = super::request_method(job);
         for (key, value) in &job.headers {
-            if !super::header_allowed_on_request(key, value) {
+            if !super::header_allowed_on_request(key, value, method) {
                 continue;
             }
             extra.push_str(&format!("{key}: {value}\r\n"));

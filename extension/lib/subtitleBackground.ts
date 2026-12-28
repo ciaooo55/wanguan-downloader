@@ -85,12 +85,19 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     return operation
   }
   let desktopConfiguration: any
+  let desktopConnected = false
   let configurationRead: Promise<void> | undefined
   let configurationRefreshAt = 0
   const readConfiguration = (force = false): Promise<void> => {
     if (configurationRead) return configurationRead
     if (!force && Date.now() < configurationRefreshAt) return Promise.resolve()
-    configurationRead = call('configuration').then(config => { desktopConfiguration = config })
+    configurationRead = call('configuration').then(config => {
+      desktopConfiguration = config
+      desktopConnected = true
+    }, error => {
+      desktopConnected = false
+      throw error
+    })
       .finally(() => { configurationRefreshAt = Date.now() + 5000; configurationRead = undefined })
     return configurationRead
   }
@@ -106,8 +113,8 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     const offset = offsets[subtitlePage(pageUrl)]
     if (typeof offset === 'number') settings.offset = subtitleOffset(offset)
     const pages = (temporary[SUBTITLE_PAGES_KEY] || {}) as Record<string, boolean>
-    const configured = Boolean(desktopConfiguration?.has_key && (desktopConfiguration.provider === 'qwencloud' || desktopConfiguration.workspace))
-    return { settings, pages, configured, allowed: subtitleAllowed(settings, pages, pageUrl) }
+    const configured = desktopConnected && Boolean(desktopConfiguration?.has_key && (desktopConfiguration.provider === 'qwencloud' || desktopConfiguration.workspace))
+    return { settings, pages, configured, desktopConnected, allowed: subtitleAllowed(settings, pages, pageUrl) }
   }
   const ensureOffscreen = async () => {
     const offscreen = (browser as any).offscreen

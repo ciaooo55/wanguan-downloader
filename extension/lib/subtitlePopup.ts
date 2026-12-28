@@ -41,8 +41,10 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
   let resources: MediaResource[] = []
   let live = false
   const updateControls = () => {
-    for (const control of [site, page, player]) control.disabled = busy || !state
-    start.disabled = busy || !state || (!live && (!state.allowed || !state.configured || !player.options.length))
+    const hasPlayers = Boolean((state?.players || []).length)
+    for (const control of [site, page]) control.disabled = busy || !state
+    player.disabled = busy || !state || !hasPlayers
+    start.disabled = busy || !state || (!live && (state.desktopConnected === false || !state.allowed || !state.configured || !hasPlayers))
     start.setAttribute('aria-busy', String(busy))
   }
   const report = (message: string) => { error.textContent = message; error.hidden = !message }
@@ -97,7 +99,9 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
       const settings = state.settings
       const language = (code: string) => code === 'auto' ? '自动识别' : SUBTITLE_LANGUAGES.find(([value]) => value === code)?.[1] || code
       configuration.textContent = `${language(settings.source)} → ${language(settings.target)} · ${settings.prefetch ? '同步字幕' : '实时翻译'}`
-      settingsHint.textContent = `${state.configured ? '' : '尚未配置字幕服务。'}字幕服务、API Key、语言和字幕模式请在主程序“设置 → 字幕翻译”中配置。`
+      settingsHint.textContent = state.desktopConnected === false
+        ? '桌面端未连接，无法读取字幕配置。请先启动主程序后重试。'
+        : `${state.configured ? '' : '尚未配置字幕服务。'}字幕服务、API Key、语言和字幕模式请在主程序“设置 → 字幕翻译”中配置。`
       const rule = (value: unknown) => value == null ? 'inherit' : value ? 'on' : 'off'
       if (document.activeElement !== site) site.value = rule(settings.sites[subtitleSite(state.pageUrl)])
       if (document.activeElement !== page) page.value = rule(state.pages[subtitlePage(state.pageUrl)])
@@ -112,7 +116,13 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
       const old = player.value
       const signature = JSON.stringify(options)
       if (document.activeElement !== player && player.dataset.signature !== signature) {
-        player.replaceChildren(...options.map((p: {value: string; label: string}) => new Option(p.label, p.value)))
+        if (options.length) {
+          player.replaceChildren(...options.map((p: {value: string; label: string}) => new Option(p.label, p.value)))
+        } else {
+          const placeholder = new Option('未检测到播放器，请先播放视频', '')
+          placeholder.disabled = true
+          player.replaceChildren(placeholder)
+        }
         player.dataset.signature = signature
         if (options.some((p: {value: string}) => p.value === old)) player.value = old
         else {

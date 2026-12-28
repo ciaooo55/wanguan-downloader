@@ -662,9 +662,21 @@ export component HotLineEdit inherits Rectangle {
             input := TextInput {
                 private property <length> scroll-offset: 0px;
                 private property <length> end-offset: parent.width - self.width - self.text-cursor-width;
+                private property <string> bound-text: root.text;
                 x: min(0px, max(self.end-offset, self.scroll-offset));
+                changed bound-text => {
+                    if !self.has-focus {
+                        self.scroll-offset = root.show-end-when-unfocused ? self.end-offset : 0px;
+                    } else if self.bound-text == "" {
+                        self.scroll-offset = 0px;
+                    }
+                }
                 changed end-offset => {
-                    if root.show-end-when-unfocused && !self.has-focus { self.scroll-offset = self.end-offset; }
+                    if root.show-end-when-unfocused && !self.has-focus {
+                        self.scroll-offset = self.end-offset;
+                    } else if self.end-offset >= 0px {
+                        self.scroll-offset = 0px;
+                    }
                 }
                 changed has-focus => {
                     if root.show-end-when-unfocused && !self.has-focus { self.scroll-offset = self.end-offset; }
@@ -705,6 +717,7 @@ export component HotCheckBox inherits Rectangle {
     in property <string> text;
     in property <bool> enabled: true;
     in property <bool> indeterminate: false;
+    in property <bool> auto-toggle: true;
     in property <length> font-size: Tokens.text-body;
     in property <bool> inverse;  // 放在强调色底上：选中时白底蓝勾
     in-out property <bool> checked: false;
@@ -722,7 +735,7 @@ export component HotCheckBox inherits Rectangle {
     accessible-label: root.text;
     accessible-enabled: root.enabled;
     accessible-description: root.indeterminate ? @tr("ui" => "部分选中") : "";
-    accessible-action-default => { if root.enabled { root.checked = !root.checked; root.toggled(); } }
+    accessible-action-default => { if root.enabled { if root.auto-toggle { root.checked = !root.checked; } root.toggled(); } }
     forward-focus: focus;
     layout := HorizontalLayout {
         spacing: 10px;
@@ -770,14 +783,14 @@ export component HotCheckBox inherits Rectangle {
         focus-gained(reason) => { root.focus-visible = reason == FocusReason.tab-navigation; }
         focus-lost(reason) => { root.focus-visible = false; }
         key-pressed(event) => {
-            if event.text == " " { if root.enabled { root.checked = !root.checked; root.toggled(); } return accept; }
+            if event.text == " " { if root.enabled { if root.auto-toggle { root.checked = !root.checked; } root.toggled(); } return accept; }
             return reject;
         }
     }
     touch := TouchArea {
         x: 0px; width: min(root.width, layout.preferred-width);
         enabled: root.enabled; mouse-cursor: root.enabled ? pointer : default;
-        clicked => { focus.focus(); root.checked = !root.checked; root.toggled(); }
+        clicked => { focus.focus(); if root.auto-toggle { root.checked = !root.checked; } root.toggled(); }
     }
 }
 
@@ -1079,6 +1092,24 @@ export component HotComboBox inherits Rectangle {
         root.update-value();
         root.selected(root.current-value);
     }
+    function ensure-visible(index: int) {
+        if root.model.length <= root.visible-items {
+            root.popup-scroll-y = 0px;
+            return;
+        }
+        // Flickable.viewport-y <= 0：可见区间为 [-popup-scroll-y, -popup-scroll-y + visible-items * item-h]。
+        if -index * root.item-h > root.popup-scroll-y {
+            root.popup-scroll-y = -index * root.item-h;
+        }
+        if -(index - root.visible-items + 1) * root.item-h < root.popup-scroll-y {
+            root.popup-scroll-y = -(index - root.visible-items + 1) * root.item-h;
+        }
+        root.popup-scroll-y = Math.clamp(
+            root.popup-scroll-y,
+            -(root.model.length - root.visible-items) * root.item-h,
+            0px,
+        );
+    }
     function open-popup() {
         if !root.enabled || root.model.length == 0 { return; }
         root.popup-scroll-y = -max(0, root.current-index - root.visible-items + 1) * root.item-h;
@@ -1192,11 +1223,17 @@ export component HotComboBox inherits Rectangle {
             }
             key-pressed(event) => {
                 if event.text == Key.UpArrow {
-                    if root.current-index > 0 { root.choose(root.current-index - 1); }
+                    if root.current-index > 0 {
+                        root.choose(root.current-index - 1);
+                        root.ensure-visible(root.current-index);
+                    }
                     return accept;
                 }
                 if event.text == Key.DownArrow {
-                    if root.current-index < root.model.length - 1 { root.choose(root.current-index + 1); }
+                    if root.current-index < root.model.length - 1 {
+                        root.choose(root.current-index + 1);
+                        root.ensure-visible(root.current-index);
+                    }
                     return accept;
                 }
                 if event.text == Key.Return || event.text == Key.Escape {

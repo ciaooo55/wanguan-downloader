@@ -1239,3 +1239,35 @@ fn control_session_stop_clears_session_even_when_dlna_or_chromecast_is_offline()
     assert!(!stopped_cast.paused);
     assert!(last_device_label().is_empty());
 }
+
+#[test]
+fn dlna_description_handles_empty_url_base_xml_entities_and_namespaces() {
+    let xml = r#"<?xml version="1.0" encoding="utf-8"?>
+<root xmlns="urn:schemas-upnp-org:device-1-0" xmlns:upnp="urn:schemas-upnp-org:device-1-0">
+  <upnp:URLBase></upnp:URLBase>
+  <upnp:device>
+    <upnp:friendlyName>Living Room &amp; TV</upnp:friendlyName>
+    <upnp:serviceList>
+      <upnp:service>
+        <upnp:serviceType>urn:schemas-upnp-org:service:AVTransport:1</upnp:serviceType>
+        <upnp:controlURL>/upnp/control/AVTransport?id=1&amp;mode=cast</upnp:controlURL>
+      </upnp:service>
+    </upnp:serviceList>
+  </upnp:device>
+</root>"#;
+    let info = parse_device_description(xml, "http://192.168.1.42:49152/description.xml")
+        .expect("empty URLBase, XML entities, and namespaces must parse cleanly");
+    assert_eq!(info.label, "Living Room & TV");
+    assert_eq!(
+        info.control_url,
+        "http://192.168.1.42:49152/upnp/control/AVTransport?id=1&mode=cast"
+    );
+    assert_eq!(info.service_type, "urn:schemas-upnp-org:service:AVTransport:1");
+
+    // Non-well-formed vendor XML with unescaped & and leading whitespace/NUL padding falls back cleanly.
+    let vendor_xml = "\0\r\n<root><URLBase></URLBase><device><friendlyName>Vendor TV</friendlyName><modelDescription>A & B</modelDescription><serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/ctl/av</controlURL></service></serviceList></device></root>\0";
+    let fallback = parse_device_description(vendor_xml, "http://192.168.1.43:8080/desc.xml")
+        .expect("malformed vendor XML with empty URLBase must fall back cleanly");
+    assert_eq!(fallback.label, "Vendor TV");
+    assert_eq!(fallback.control_url, "http://192.168.1.43:8080/ctl/av");
+}

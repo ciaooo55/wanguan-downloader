@@ -4126,7 +4126,7 @@ describe('browser download ownership through registered event listeners', () => 
       })
       const states = await new Promise<any[]>(resolve => listener(mocks.browser.runtime.onMessage)(
         { type: 'download-states', tabId: 7 },
-        { url: 'chrome-extension://ext/popup.html' },
+        { url: 'chrome-extension://test/popup.html' },
         resolve,
       ))
       const matched = states.find(entry => entry.id === handoffId)

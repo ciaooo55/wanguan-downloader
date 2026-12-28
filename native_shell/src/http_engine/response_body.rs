@@ -500,9 +500,9 @@ pub(crate) fn with_media_response<R>(
     };
     apply_browser_profile(&mut job.headers);
     check_job_control(&job).map_err(|e| e.to_string())?;
-    // curl 的文件型回退会先缓存整部媒体，不适合局域网流式播放。
-    let response =
-        fetch_follow_restricted(&job, range, Some(request_url)).map_err(|e| e.to_string())?;
+    // CurlBody 已通过 64 KiB 流式管道传输并支持中断控制，投屏/TVBox 同样复用 WAF 与 TLS 浏览器指纹回退。
+    let response = fetch_inner_restricted(&job, range, true, Some(request_url))
+        .map_err(|e| e.to_string())?;
     if response.content_encoding {
         return Err("媒体服务器未返回 identity 编码".into());
     }

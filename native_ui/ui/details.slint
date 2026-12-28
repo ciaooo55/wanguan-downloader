@@ -40,7 +40,7 @@ export component DetailsWindow inherits Window {
     icon: @image-url("../../assets/app-icon.png");
     title: @tr("ui" => "任务详情与日志");
     default-font-family: Tokens.type-face; default-font-size: Tokens.text-body;
-    background: Tokens.dialog;
+    background: Tokens.canvas;
     preferred-width: 800px; preferred-height: 650px; min-width: 600px; min-height: 360px;
     in property <string> filename;
     in property <string> status;
@@ -75,7 +75,8 @@ export component DetailsWindow inherits Window {
     in-out property <string> cookie;
     in-out property <int> speed-limit;
     callback action(string);
-    FocusScope {
+    forward-focus: keys;
+    keys := FocusScope {
         width: parent.width; height: parent.height;
         focus-on-tab-navigation: false; focus-on-click: false;
         key-pressed(event) => { if event.text == Key.Escape { root.action("close"); return accept; } return reject; }
@@ -190,7 +191,7 @@ export component DetailsWindow inherits Window {
             VerticalLayout {
                 padding: 14px; spacing: 10px;
                 if root.local-payload: Text { text: @tr("ui" => "这是网页生成的文件。如需更新，请在原网页重新导出。"); color: Tokens.muted; wrap: word-wrap; }
-                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "下载地址"); width: 88px; } LineEdit { text <=> root.url; height: Tokens.control-height; accessible-label: @tr("ui" => "下载地址"); } }
+                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "下载地址"); width: 88px; } LineEdit { text <=> root.url; height: Tokens.control-height; accessible-label: @tr("ui" => "下载地址"); accepted => { if !root.local-payload && root.url != "" { root.action("refresh_url"); } } } }
                 if root.source-page-url != "": HorizontalLayout {
                     spacing: 8px;
                     FieldLabel { label: @tr("ui" => "来源页面"); width: 88px; }
@@ -198,7 +199,7 @@ export component DetailsWindow inherits Window {
                     AppButton { label: @tr("ui" => "打开"); icon: "network"; width: 76px; clicked => { root.action("open_source_page"); } }
                     AppButton { label: @tr("ui" => "复制"); icon: "link"; width: 76px; clicked => { root.action("copy_source_page"); } }
                 }
-                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "请求身份"); width: 88px; } LineEdit { text <=> root.cookie; height: Tokens.control-height; input-type: password; placeholder-text: @tr("ui" => "新 Cookie（可选）"); accessible-label: @tr("ui" => "新 Cookie"); } AppButton { label: @tr("ui" => "更新并继续"); icon: "retry"; width: 116px; clicked => { root.action("refresh_url"); } } }
+                if !root.local-payload: HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "请求身份"); width: 88px; } LineEdit { text <=> root.cookie; height: Tokens.control-height; input-type: password; placeholder-text: @tr("ui" => "新 Cookie（可选）"); accessible-label: @tr("ui" => "新 Cookie"); accepted => { if !root.local-payload && root.url != "" { root.action("refresh_url"); } } } AppButton { label: @tr("ui" => "更新并继续"); icon: "retry"; width: 116px; clicked => { root.action("refresh_url"); } } }
                 HorizontalLayout { spacing: 8px; FieldLabel { label: @tr("ui" => "限速 KiB/s"); width: 88px; } SpinBox { value <=> root.speed-limit; minimum: 0; maximum: 1000000; height: Tokens.control-height; accessible-label: @tr("ui" => "限速 KiB/s"); } AppButton { label: @tr("ui" => "应用"); icon: "check"; width: 116px; clicked => { root.action("speed"); } } }
             }
         }

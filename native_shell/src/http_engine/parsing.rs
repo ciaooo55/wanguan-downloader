@@ -55,10 +55,16 @@ pub(super) fn header_forbidden_on_wire(key: &str) -> bool {
     )
 }
 
-pub(super) fn header_allowed_on_request(key: &str, value: &str) -> bool {
+pub(super) fn header_allowed_on_request(key: &str, value: &str, method: &str) -> bool {
+    let lower = key.to_ascii_lowercase();
+    if !method.eq_ignore_ascii_case("POST")
+        && matches!(lower.as_str(), "if-none-match" | "if-modified-since")
+    {
+        return false;
+    }
     if MEDIA_CANCELED.with(|slot| slot.borrow().is_some())
         && matches!(
-            key.to_ascii_lowercase().as_str(),
+            lower.as_str(),
             "if-none-match" | "if-modified-since" | "if-match" | "if-unmodified-since"
         )
     {

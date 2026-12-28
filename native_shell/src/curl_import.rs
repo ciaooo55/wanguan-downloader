@@ -166,6 +166,18 @@ pub fn parse_curl_command(command: &str) -> Result<Option<CurlDownload>, String>
     let user_agent = headers.remove("user-agent").unwrap_or_default();
     headers.remove("content-length");
     headers.remove("range");
+    if !method.eq_ignore_ascii_case("POST") {
+        // 浏览器 DevTools 复制的 cURL 常带缓存校验头，GET/HEAD 转发会触发 304 空体失败。
+        for key in [
+            "if-none-match",
+            "if-modified-since",
+            "if-match",
+            "if-unmodified-since",
+            "if-range",
+        ] {
+            headers.remove(key);
+        }
+    }
     Ok(Some(CurlDownload {
         url,
         method,
@@ -345,6 +357,39 @@ mod tests {
         assert_eq!(
             parse_curl_command("https://cdn.test/file.bin").unwrap(),
             None
+        );
+    }
+
+    #[test]
+    fn strips_cache_validators_from_get_but_preserves_post_preconditions() {
+        let get_cmd = concat!(
+            r#"curl "https://cdn.test/video.m3u8" "#,
+            r#"-H "If-None-Match: \"abc\"" "#,
+            r#"-H "If-Modified-Since: Wed, 21 Oct 2015 07:28:00 GMT" "#,
+            r#"-H "If-Match: \"def\"" "#,
+            r#"-H "If-Unmodified-Since: Wed, 21 Oct 2015 07:28:00 GMT" "#,
+            r#"-H "If-Range: \"abc\"" "#,
+            r#"-H "X-Keep: 1""#
+        );
+        let parsed = parse_curl_command(get_cmd).unwrap().unwrap();
+        assert_eq!(parsed.method, "GET");
+        for removed in [
+            "if-none-match",
+            "if-modified-since",
+            "if-match",
+            "if-unmodified-since",
+            "if-range",
+        ] {
+            assert!(!parsed.headers.contains_key(removed), "{removed}");
+        }
+        assert_eq!(parsed.headers.get("x-keep").map(String::as_str), Some("1"));
+
+        let post_cmd = r#"curl -X POST -d "a=1" -H "If-None-Match: *" "https://cdn.test/submit""#;
+        let post = parse_curl_command(post_cmd).unwrap().unwrap();
+        assert_eq!(post.method, "POST");
+        assert_eq!(
+            post.headers.get("if-none-match").map(String::as_str),
+            Some("*")
         );
     }
 }

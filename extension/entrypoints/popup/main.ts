@@ -841,7 +841,9 @@ async function main() {
     let itemHost = selected.url
     try { itemHost = new URL(selected.url).host } catch {}
     const likelySize = selected.size || selected.estimatedSize || 0
-    const size = selected.size && selected.size > 0 ? formatBytes(selected.size) : likelySize > 0 ? `约 ${formatBytes(likelySize)}` : '大小未知'
+    const size = selected.isLive === true
+      ? ''
+      : selected.size && selected.size > 0 ? formatBytes(selected.size) : likelySize > 0 ? `约 ${formatBytes(likelySize)}` : '大小未知'
     const quality = selected.quality || resourceQuality(selected.url, selected.height)
     const resolution = selected.width && selected.height ? (selected.width + '\u00d7' + selected.height) : ''
     const bandwidth = selected.bandwidth ? formatBitrate(selected.bandwidth) : ''
@@ -1881,12 +1883,22 @@ async function main() {
     scanBtn.disabled = true
     setError('')
     renderList()
+    let pageScanHint = ''
     try {
       await withDeadline(
         browser.tabs.sendMessage(tab.id, { type: 'rescan-media' }),
         1_500,
-        '\u9875\u9762\u8bc6\u522b\u54cd\u5e94\u8d85\u65f6',
+        '页面内容脚本响应较慢，以下先展示后台已捕获资源。',
       )
+    } catch (reason) {
+      const text = reason instanceof Error ? reason.message : String(reason || '')
+      if (/receiving end does not exist|could not establish connection|message port closed/i.test(text)) {
+        pageScanHint = '该标签页尚未加载新版页面脚本，刷新网页后可识别更多资源；以下展示已捕获内容。'
+      } else if (text) {
+        pageScanHint = text
+      }
+    }
+    try {
       const listed = await withDeadline(
         browser.runtime.sendMessage({ type: 'list', pageUrl, tabId: tab.id }),
         1_500,
@@ -1895,6 +1907,7 @@ async function main() {
       if (scanGeneration === listGeneration) {
         resources = Array.isArray(listed) ? listed : []
         resourceState = 'ready'
+        if (pageScanHint) setError(pageScanHint)
       }
     } catch (reason) {
       if (scanGeneration === listGeneration) {

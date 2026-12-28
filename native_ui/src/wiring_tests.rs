@@ -1525,3 +1525,182 @@ fn task_editor_focus_url_and_enter_submits_create() {
     assert_eq!(actions.borrow().len(), 1);
     editor.hide().unwrap();
 }
+
+#[test]
+fn hot_check_box_one_way_checked_bindings_disable_auto_toggle() {
+    let ui_dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui");
+    for entry in std::fs::read_dir(&ui_dir).unwrap() {
+        let path = entry.unwrap().path();
+        if path.extension().and_then(|e| e.to_str()) != Some("slint") {
+            continue;
+        }
+        let source = std::fs::read_to_string(&path).unwrap();
+        let mut cursor = 0usize;
+        while let Some(found) = source[cursor..].find("HotCheckBox {") {
+            let start = cursor + found;
+            let mut depth = 0usize;
+            let mut end = start;
+            for (offset, ch) in source[start..].char_indices() {
+                match ch {
+                    '{' => depth += 1,
+                    '}' => {
+                        depth -= 1;
+                        if depth == 0 {
+                            end = start + offset + 1;
+                            break;
+                        }
+                    }
+                    _ => {}
+                }
+            }
+            let block = &source[start..end];
+            if block.contains("checked:") {
+                assert!(
+                    block.contains("auto-toggle: false"),
+                    "{} has HotCheckBox with one-way checked: without auto-toggle: false:\n{block}",
+                    path.display()
+                );
+            }
+            cursor = end.max(start + 1);
+        }
+    }
+}
+
+#[test]
+fn dialogs_handle_immediate_escape_and_confirm_accept_on_open() {
+    use slint::{
+        platform::{Key, WindowEvent},
+        ComponentHandle,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    crate::offscreen::OffscreenPlatform::init_test();
+    let activate_and_press = |window: &slint::Window, w: f32, h: f32, key: Key| {
+        window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+        window.dispatch_event(WindowEvent::Resized {
+            size: slint::LogicalSize::new(w, h),
+        });
+        slint::platform::update_timers_and_animations();
+        window.dispatch_event(WindowEvent::KeyPressed { text: key.into() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: key.into() });
+    };
+
+    // ConfirmWindow: immediate Return accepts, immediate Escape rejects.
+    {
+        let win = crate::ConfirmWindow::new().unwrap();
+        win.set_filename("movie.mp4".into());
+        let cmds = Rc::new(RefCell::new(Vec::new()));
+        win.on_command({
+            let cmds = cmds.clone();
+            move |cmd| cmds.borrow_mut().push(cmd.to_string())
+        });
+        win.show().unwrap();
+        win.invoke_enter();
+        activate_and_press(win.window(), 520., 360., Key::Return);
+        activate_and_press(win.window(), 520., 360., Key::Escape);
+        assert_eq!(*cmds.borrow(), ["accept", "reject"]);
+        win.hide().unwrap();
+    }
+
+    // CompleteWindow: immediate Escape hides when no power countdown.
+    {
+        let win = crate::CompleteWindow::new().unwrap();
+        let cmds = Rc::new(RefCell::new(Vec::new()));
+        win.on_command({
+            let cmds = cmds.clone();
+            move |cmd| cmds.borrow_mut().push(cmd.to_string())
+        });
+        win.show().unwrap();
+        activate_and_press(win.window(), 360., 200., Key::Escape);
+        assert_eq!(*cmds.borrow(), ["hide_complete"]);
+        win.hide().unwrap();
+    }
+
+    // DetailsWindow, SettingsWindow, QueueWindow, SystemWindow, CastWindow, ServiceSettingsWindow: immediate Escape closes.
+    macro_rules! check_esc_close {
+        ($ty:ty, $w:expr, $h:expr) => {{
+            let win = <$ty>::new().unwrap();
+            let acts = Rc::new(RefCell::new(Vec::new()));
+            win.on_action({
+                let acts = acts.clone();
+                move |a| acts.borrow_mut().push(a.to_string())
+            });
+            win.show().unwrap();
+            activate_and_press(win.window(), $w, $h, Key::Escape);
+            assert_eq!(
+                *acts.borrow(),
+                ["close"],
+                "{} must handle immediate Esc on open",
+                stringify!($ty)
+            );
+            win.hide().unwrap();
+        }};
+    }
+    check_esc_close!(crate::DetailsWindow, 800., 650.);
+    check_esc_close!(crate::SettingsWindow, 880., 700.);
+    check_esc_close!(crate::QueueWindow, 780., 580.);
+    check_esc_close!(crate::SystemWindow, 780., 560.);
+    check_esc_close!(crate::CastWindow, 720., 610.);
+    check_esc_close!(crate::ServiceSettingsWindow, 650., 620.);
+}
+
+#[test]
+fn media_seek_drag_commits_once_on_release_without_mid_drag_spam() {
+    use slint::{
+        platform::{PointerEventButton, WindowEvent},
+        ComponentHandle,
+    };
+    use std::{cell::RefCell, rc::Rc};
+
+    crate::offscreen::OffscreenPlatform::init_test();
+    let player = crate::PlayerWindow::new().unwrap();
+    player.set_state(crate::MediaView {
+        duration: 120.,
+        position: 10.,
+        volume: 50.,
+        speed: 1.,
+        ..Default::default()
+    });
+    let seeks = Rc::new(RefCell::new(Vec::<f32>::new()));
+    player.on_seek({
+        let seeks = seeks.clone();
+        move |v| seeks.borrow_mut().push(v)
+    });
+    player.show().unwrap();
+    player
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    player.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(760., 480.),
+    });
+    slint::platform::update_timers_and_animations();
+    // Timeline sits at y = 480 - 88 + 4 + 11 = 407, x = 14..746.
+    let y = 407.;
+    player.window().dispatch_event(WindowEvent::PointerPressed {
+        position: slint::LogicalPosition::new(100., y),
+        button: PointerEventButton::Left,
+    });
+    for x in [180., 260., 380.] {
+        player.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(x, y),
+        });
+    }
+    assert!(
+        seeks.borrow().is_empty(),
+        "dragging timeline must not spam seek mid-drag: {:?}",
+        seeks.borrow()
+    );
+    player
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased {
+            position: slint::LogicalPosition::new(380., y),
+            button: PointerEventButton::Left,
+        });
+    assert_eq!(seeks.borrow().len(), 1, "release must commit exactly once");
+    assert!(
+        (seeks.borrow()[0] - 60.).abs() < 4.,
+        "expected ~60s at midpoint, got {:?}",
+        seeks.borrow()
+    );
+    player.hide().unwrap();
+}

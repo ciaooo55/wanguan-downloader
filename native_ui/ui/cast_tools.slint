@@ -40,7 +40,9 @@ export component CastWindow inherits Window {
     in property <bool> browser-request;
     callback action(string);
     callback seek(float);
-    FocusScope {
+    public function focus-keys() { keys.focus(); }
+    forward-focus: keys;
+    keys := FocusScope {
         width: parent.width; height: parent.height;
         focus-on-tab-navigation: false; focus-on-click: false;
         key-pressed(event) => { if event.text == Key.Escape && !root.busy { root.action("close"); return accept; } return reject; }

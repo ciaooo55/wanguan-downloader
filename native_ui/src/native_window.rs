@@ -143,6 +143,27 @@ where
     apply_dialog_theme(component, tokens.get_dark());
 }
 
+/// 播放器本身是常驻深色影院舞台，无论系统浅色还是深色，标题栏都保持影院深色与舞台融合。
+pub fn apply_cinema_appearance<C: slint::ComponentHandle>(
+    component: &C,
+    parent: &crate::WorkbenchWindow,
+) where
+    for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
+{
+    use slint::ComponentHandle;
+    let parent_tokens = parent.global::<crate::Tokens>();
+    let tokens = component.global::<crate::Tokens>();
+    tokens.set_reduce_motion(parent_tokens.get_reduce_motion());
+    tokens.invoke_apply_theme(parent_tokens.get_dark());
+    apply_caption_theme(
+        component.window(),
+        true,
+        tokens.get_cinema_bar(),
+        tokens.get_cinema_ink(),
+        tokens.get_cinema_border(),
+    );
+}
+
 #[cfg(any(windows, test))]
 pub(crate) fn dwm_color_ref(color: slint::Color) -> u32 {
     u32::from(color.red()) | (u32::from(color.green()) << 8) | (u32::from(color.blue()) << 16)
@@ -1148,6 +1169,29 @@ pub fn prepare_dialog<C: slint::ComponentHandle + 'static>(
 ) where
     for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
 {
+    prepare_dialog_with_caption(component, center, activate, owner, false);
+}
+
+pub fn prepare_cinema_dialog<C: slint::ComponentHandle + 'static>(
+    component: &C,
+    center: bool,
+    activate: bool,
+    owner: Option<i64>,
+) where
+    for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
+{
+    prepare_dialog_with_caption(component, center, activate, owner, true);
+}
+
+fn prepare_dialog_with_caption<C: slint::ComponentHandle + 'static>(
+    component: &C,
+    center: bool,
+    activate: bool,
+    owner: Option<i64>,
+    cinema: bool,
+) where
+    for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
+{
     #[cfg(windows)]
     {
         let weak = component.as_weak();
@@ -1166,15 +1210,25 @@ pub fn prepare_dialog<C: slint::ComponentHandle + 'static>(
                 return;
             }
             // The HWND is created on show; initial form styling alone cannot theme its caption.
-            // Keep caption color consistent with `apply_dialog_theme` (`Tokens.dialog`).
+            // Keep caption color consistent with `apply_dialog_theme` or `apply_cinema_appearance`.
             let tokens = component.global::<crate::Tokens>();
-            apply_caption_theme(
-                component.window(),
-                tokens.get_dark(),
-                tokens.get_dialog(),
-                tokens.get_ink(),
-                tokens.get_line(),
-            );
+            if cinema {
+                apply_caption_theme(
+                    component.window(),
+                    true,
+                    tokens.get_cinema_bar(),
+                    tokens.get_cinema_ink(),
+                    tokens.get_cinema_border(),
+                );
+            } else {
+                apply_caption_theme(
+                    component.window(),
+                    tokens.get_dark(),
+                    tokens.get_dialog(),
+                    tokens.get_ink(),
+                    tokens.get_line(),
+                );
+            }
             if let Some(handle) = hwnd(component.window()) {
                 // Cloak during owner/style/position adjustments to prevent any visible show→hide→show flash.
                 set_window_cloaked(handle, true);
@@ -1253,7 +1307,7 @@ pub fn prepare_dialog<C: slint::ComponentHandle + 'static>(
         });
     }
     #[cfg(not(windows))]
-    let _ = (component, center, activate, owner);
+    let _ = (component, center, activate, owner, cinema);
 }
 
 /// Anchor the preview above the timeline in screen pixels, respecting the parent's DPI.
