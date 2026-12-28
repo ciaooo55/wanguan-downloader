@@ -295,8 +295,10 @@ export function installSubtitleContent(ctx: { onInvalidated(callback: () => void
       const fullscreen = document.fullscreenElement
       let ancestor: Node = media
       while (ancestor.getRootNode() instanceof ShadowRoot) ancestor = (ancestor.getRootNode() as ShadowRoot).host
-      const container = fullscreen && fullscreen.contains(ancestor) && fullscreen !== media ? fullscreen : document.documentElement
-      if (ui.host.parentElement !== container) container.append(ui.host)
+      const container: ParentNode = fullscreen && fullscreen.contains(ancestor) && fullscreen !== media
+        ? (fullscreen.shadowRoot || fullscreen)
+        : document.documentElement
+      if ((ui.host.parentNode ?? ui.host.parentElement) !== container) container.append(ui.host)
       ui.host.style.left = `${rect.left}px`; ui.host.style.top = `${rect.top}px`
       ui.host.style.width = `${rect.width}px`; ui.host.style.height = `${Math.max(rect.height, 110)}px`
       const active = selected === media && !['stopped', 'failed'].includes(status)

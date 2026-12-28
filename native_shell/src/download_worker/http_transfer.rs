@@ -491,19 +491,32 @@ pub(super) fn run_http_file(
         let _ = sender.send(result);
     });
     let mut worker_finished = false;
+    let mut applied_filename: Option<String> = None;
     let result = (|| loop {
         let result = receiver.recv_timeout(Duration::from_millis(200));
-        if spec.filename.trim().is_empty() {
+        if spec.filename.trim().is_empty() && applied_filename.is_none() {
             if let Some(filename) = http_response_filename(&paths) {
                 paths.final_output = paths.final_output.with_file_name(&filename);
                 core.lock()
                     .map_err(|_| "v7 Core mutex poisoned".to_string())?
-                    .set_task_filename(task_id, filename)?;
+                    .set_task_filename(task_id, filename.clone())?;
+                applied_filename = Some(filename);
             }
         }
         match result {
             Ok(result) => {
                 worker_finished = true;
+                if spec.filename.trim().is_empty() {
+                    if let Some(filename) = http_response_filename(&paths) {
+                        if applied_filename.as_deref() != Some(filename.as_str()) {
+                            paths.final_output = paths.final_output.with_file_name(&filename);
+                            core.lock()
+                                .map_err(|_| "v7 Core mutex poisoned".to_string())?
+                                .set_task_filename(task_id, filename.clone())?;
+                            applied_filename = Some(filename);
+                        }
+                    }
+                }
                 let report = result.map_err(|error| match error {
                     crate::http_engine::EngineError::RangeUnsupported(message)
                         if !message.starts_with("resource identity changed:") =>

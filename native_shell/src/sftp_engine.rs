@@ -358,11 +358,20 @@ pub fn parse_keyscan_line(output: &str) -> Result<(String, String), String> {
         .ok_or_else(|| "ssh-keyscan returned no host key".into())
 }
 
+#[cfg(test)]
 fn pin_remote_host(host: &str, port: u16) -> Result<PathBuf, String> {
-    let output = keyscan_output(host, port)?;
+    pin_remote_host_with_control(host, port, None)
+}
+
+fn pin_remote_host_with_control(
+    host: &str,
+    port: u16,
+    control: Option<&Path>,
+) -> Result<PathBuf, String> {
+    let output = keyscan_output(host, port, control)?;
     let entries = parse_keyscan_lines(&output);
     if entries.is_empty() {
-        return Err("ssh-keyscan returned no host key".into());
+        return Err("未能获取 SFTP 服务器主机指纹，请检查主机地址或端口".into());
     }
     let selected = if let Some(stored) = stored_tofu_fingerprint(host, port) {
         entries
@@ -383,15 +392,17 @@ fn pin_remote_host(host: &str, port: u16) -> Result<PathBuf, String> {
     Ok(ssh_path)
 }
 
-fn keyscan_output(host: &str, port: u16) -> Result<String, String> {
+fn keyscan_output(host: &str, port: u16, control: Option<&Path>) -> Result<String, String> {
+    if let Some(path) = control {
+        check_sftp_control(path)?;
+    }
     #[cfg(test)]
     if let Ok(fixture) = std::env::var("WANGUAN_SFTP_KEYSCAN") {
         return Ok(fixture);
     }
 
-    let scanner = which("ssh-keyscan").ok_or_else(|| {
-        "OpenSSH ssh-keyscan not found; cannot TOFU the SFTP host key".to_string()
-    })?;
+    let scanner = which("ssh-keyscan")
+        .ok_or_else(|| "找不到系统 OpenSSH ssh-keyscan，无法校验 SFTP 主机指纹".to_string())?;
     let mut command = Command::new(scanner);
     command
         .args([
@@ -411,15 +422,67 @@ fn keyscan_output(host: &str, port: u16) -> Result<String, String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(0x0800_0000);
     }
-    let child = command.spawn().map_err(|error| error.to_string())?;
+    let mut child = command.spawn().map_err(|error| error.to_string())?;
     crate::job_object::assign_child(&child);
-    let scanned = child
-        .wait_with_output()
-        .map_err(|error| error.to_string())?;
-    let stdout = String::from_utf8_lossy(&scanned.stdout);
-    let stderr = String::from_utf8_lossy(&scanned.stderr);
+    let stdout_pipe = child.stdout.take();
+    let stderr_pipe = child.stderr.take();
+    let stdout_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stdout_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let stderr_reader = std::thread::spawn(move || {
+        let mut buf = Vec::new();
+        if let Some(mut pipe) = stderr_pipe {
+            let _ = pipe.read_to_end(&mut buf);
+        }
+        buf
+    });
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(25);
+    loop {
+        if let Some(path) = control {
+            if let Err(err) = check_sftp_control(path) {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(err);
+            }
+        }
+        match child.try_wait() {
+            Ok(Some(_)) => break,
+            Ok(None) => {
+                if std::time::Instant::now() >= deadline {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    let _ = stdout_reader.join();
+                    let _ = stderr_reader.join();
+                    return Err("获取 SFTP 主机指纹超时，请检查网络连接".into());
+                }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+            }
+            Err(error) => {
+                let _ = child.kill();
+                let _ = child.wait();
+                let _ = stdout_reader.join();
+                let _ = stderr_reader.join();
+                return Err(format!("读取 SFTP 主机指纹失败：{error}"));
+            }
+        }
+    }
+    let stdout_bytes = stdout_reader.join().unwrap_or_default();
+    let stderr_bytes = stderr_reader.join().unwrap_or_default();
+    let stdout = String::from_utf8_lossy(&stdout_bytes);
+    let stderr = String::from_utf8_lossy(&stderr_bytes);
     if stdout.trim().is_empty() {
-        return Err(format!("ssh-keyscan failed: {stderr}"));
+        let detail = stderr.trim();
+        return Err(if detail.is_empty() {
+            "未能获取 SFTP 服务器主机指纹，请检查主机地址、端口或网络连通性".into()
+        } else {
+            format!("获取 SFTP 主机指纹失败：{detail}")
+        });
     }
     Ok(stdout.into_owned())
 }
@@ -829,7 +892,7 @@ pub(crate) fn download_sftp_routed(
             if proxy.is_none() && target.password.is_empty() && openssh_fallback_ok(&error) => {}
         Err(error) => return Err(error),
     }
-    let known_hosts = pin_remote_host(&target.host, target.port)?;
+    let known_hosts = pin_remote_host_with_control(&target.host, target.port, Some(control))?;
     let ssh = which("ssh").ok_or_else(|| "找不到系统 OpenSSH 客户端 ssh".to_string())?;
     let mut command = Command::new(ssh);
     configure_openssh(&mut command, &target, &known_hosts);
@@ -838,7 +901,7 @@ pub(crate) fn download_sftp_routed(
 }
 
 fn openssh_fallback_ok(error: &str) -> bool {
-    error.contains("登录失败") || error.contains("连接超时") || error.contains("拒绝连接")
+    error.contains("登录失败")
 }
 
 pub(crate) fn check_sftp_control(control: &Path) -> Result<(), String> {

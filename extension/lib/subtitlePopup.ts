@@ -12,7 +12,7 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
   const heading = node('div'); heading.className = 'subtitle-heading'
   heading.append(node('strong', '在线字幕翻译'))
   const status = node('span', '读取状态中…'); status.setAttribute('role', 'status'); heading.append(status)
-  const error = node('p'); error.className = 'subtitle-error'; error.hidden = true
+  const error = node('p'); error.className = 'subtitle-error'; error.setAttribute('role', 'alert'); error.hidden = true
   const row = node('div'); row.className = 'subtitle-row'
   const site = node('select'); site.setAttribute('aria-label', '本站字幕翻译')
   const page = node('select'); page.setAttribute('aria-label', '本页字幕翻译')
@@ -97,17 +97,31 @@ export function mountSubtitlePopup(root: HTMLElement, tabId: number | undefined)
       if (state?.pageUrl !== current.pageUrl) actionError = ''
       state = current
       const settings = state.settings
+      const desktopOffline = state.desktopConnected === false
       const language = (code: string) => code === 'auto' ? '自动识别' : SUBTITLE_LANGUAGES.find(([value]) => value === code)?.[1] || code
-      configuration.textContent = `${language(settings.source)} → ${language(settings.target)} · ${settings.prefetch ? '同步字幕' : '实时翻译'}`
-      settingsHint.textContent = state.desktopConnected === false
-        ? '桌面端未连接，无法读取字幕配置。请先启动主程序后重试。'
-        : `${state.configured ? '' : '尚未配置字幕服务。'}字幕服务、API Key、语言和字幕模式请在主程序“设置 → 字幕翻译”中配置。`
+      configuration.hidden = desktopOffline
+      if (!desktopOffline) {
+        configuration.textContent = `${language(settings.source)} → ${language(settings.target)} · ${settings.prefetch ? '同步字幕' : '实时翻译'}`
+      }
+      if (desktopOffline) {
+        settingsHint.textContent = '桌面端未连接，无法读取字幕配置。请先启动主程序后重试。'
+        settingsHint.hidden = false
+      } else if (!state.configured) {
+        settingsHint.textContent = '尚未配置字幕服务，请在主程序“设置 → 字幕翻译”中填写 API Key。'
+        settingsHint.hidden = false
+      } else if (!settings.enabled) {
+        settingsHint.textContent = '主程序字幕开关已关闭，请在主程序“设置 → 字幕翻译”中开启。'
+        settingsHint.hidden = false
+      } else {
+        settingsHint.textContent = ''
+        settingsHint.hidden = true
+      }
       const rule = (value: unknown) => value == null ? 'inherit' : value ? 'on' : 'off'
       if (document.activeElement !== site) site.value = rule(settings.sites[subtitleSite(state.pageUrl)])
       if (document.activeElement !== page) page.value = rule(state.pages[subtitlePage(state.pageUrl)])
       live = Boolean(state.session && !['stopped', 'failed'].includes(state.session.status))
       const playing = (state.players || []).some((p: any) => p.mediaId === state.session?.mediaId && p.frameId === state.session?.frameId && p.playing)
-      status.textContent = !settings.enabled ? '主程序字幕已关闭' : !state.allowed ? '当前页已关闭' : live
+      status.textContent = desktopOffline ? '桌面端未连接' : !settings.enabled ? '主程序字幕已关闭' : !state.allowed ? '当前页已关闭' : live
         ? state.session.status === 'running' ? state.session.capture === 'prefetch'
           ? `同步字幕 · 已备好 ${Math.max(0, (state.session.readyEnd || 0) - (state.session.clock?.position || 0)).toFixed(1)} 秒`
           : playing ? '实时翻译中' : '等待播放器播放' : '连接中' : '已开启 · 待启动'

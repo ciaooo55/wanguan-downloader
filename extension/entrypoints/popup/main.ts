@@ -1989,26 +1989,49 @@ async function main() {
     }
   }
 
+  let connectionGeneration = 0
   recheckConnection = async () => {
+    const gen = ++connectionGeneration
     connectionChecked = true
     connectionReconnecting = true
     renderConnectionStatus()
     const reply = await withDeadline(browser.runtime.sendMessage({ type: 'ping' }), 2_500)
       .catch(error => ({ ok: false, error: error instanceof Error ? error.message : String(error || '') }))
+    if (gen !== connectionGeneration) return
     showConnection(reply)
   }
 
+  const bootConnectionGeneration = ++connectionGeneration
   const connectionRequest = browser.runtime.sendMessage({ type: 'ping' })
+  const connectionTimedOut = Symbol('connection-timeout')
   const [listed, connection] = await Promise.all([
     withDeadline(browser.runtime.sendMessage({ type: 'list', pageUrl, tabId: tab?.id }), 1_500).catch(() => []),
-    withDeadline(connectionRequest, 1_800).catch(() => ({ reconnecting: true })),
+    withDeadline(connectionRequest, 1_800).catch(() => connectionTimedOut),
   ])
   if (listGeneration === 0) {
     resources = Array.isArray(listed) ? listed : []
     resourceState = 'ready'
   }
-  showConnection(connection)
-  if (connection?.reconnecting) void connectionRequest.then(showConnection).catch(() => showConnection({ ok: false }))
+  if (bootConnectionGeneration === connectionGeneration) {
+    if (connection === connectionTimedOut) {
+      showConnection({ ok: false, reconnecting: true })
+      void connectionRequest
+        .then(reply => {
+          if (bootConnectionGeneration !== connectionGeneration) return
+          showConnection({ ...reply, reconnecting: false })
+        })
+        .catch(error => {
+          if (bootConnectionGeneration !== connectionGeneration) return
+          showConnection({
+            ok: false,
+            reconnecting: false,
+            error: error instanceof Error ? error.message : String(error || ''),
+          })
+        })
+    } else {
+      showConnection(connection)
+    }
+  }
   refreshButtons()
   renderList()
   document.documentElement.dataset.popupReady = 'ready'

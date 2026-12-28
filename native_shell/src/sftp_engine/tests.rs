@@ -744,3 +744,32 @@ fn parse_sftp_url_supports_case_insensitive_scheme_ipv6_and_strict_host_whitespa
     assert!(err.contains("主机名"), "{err}");
     let _ = fs::remove_dir_all(root);
 }
+
+#[test]
+fn openssh_fallback_only_retries_auth_and_keyscan_honors_control() {
+    assert!(openssh_fallback_ok("SFTP 登录失败，请检查用户名或密码"));
+    assert!(!openssh_fallback_ok("SFTP 连接超时"));
+    assert!(!openssh_fallback_ok("SFTP 服务器拒绝连接"));
+
+    let root = std::env::temp_dir().join(format!(
+        "wanguan-sftp-keyscan-ctrl-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    let control = root.join("control");
+    fs::write(&control, "cancel").unwrap();
+    assert_eq!(
+        keyscan_output("127.0.0.1", 22, Some(&control)).unwrap_err(),
+        "canceled"
+    );
+    fs::write(&control, "pause").unwrap();
+    assert_eq!(
+        keyscan_output("127.0.0.1", 22, Some(&control)).unwrap_err(),
+        "paused"
+    );
+    let _ = fs::remove_dir_all(root);
+}

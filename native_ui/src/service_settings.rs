@@ -214,7 +214,7 @@ impl ServiceSettings {
         self.pending.set(Some(id));
         self.window.set_busy(true);
         self.window.set_status("".into());
-        self.clear_secrets();
+        // 等 Core 确认保存成功后再清空凭据输入，避免校验失败时丢失用户粘贴的密钥或 Cookie。
         Ok(())
     }
 
@@ -238,6 +238,7 @@ impl ServiceSettings {
                     self.window.set_status(message.into());
                     return;
                 }
+                self.clear_secrets();
                 self.window.set_loaded(true);
                 let provider = result["provider"].as_str().unwrap_or("dashscope");
                 *self.initial_provider.borrow_mut() = provider.to_owned();
@@ -291,6 +292,10 @@ impl ServiceSettings {
                         None
                     }
                 });
+                if error.is_none() {
+                    self.clear_secrets();
+                    self.window.set_clear_credential(false);
+                }
                 self.window
                     .set_status_tone(if error.is_some() { "error" } else { "success" }.into());
                 self.window.set_status(
@@ -300,6 +305,8 @@ impl ServiceSettings {
                 );
             }
             _ => {
+                self.clear_secrets();
+                self.window.set_clear_credential(false);
                 self.window.set_status_tone("success".into());
                 self.window
                     .set_status(tr!("凭据已保存", "Credentials saved").into())
@@ -335,5 +342,99 @@ mod tests {
         assert_eq!(error, "请填写有效的百炼业务空间 ID");
         assert!(subtitle_result(&serde_json::json!({})).is_err());
         assert!(subtitle_result(&serde_json::json!({"ok":true,"has_key":true})).is_ok());
+    }
+
+    #[test]
+    fn failed_save_preserves_user_typed_secrets_and_success_clears_them_and_clear_flag() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let parent = WorkbenchWindow::new().unwrap();
+        let next_id = Cell::new(0u64);
+        let id = Rc::new(move || {
+            let v = next_id.get() + 1;
+            next_id.set(v);
+            v
+        });
+        let sent = Rc::new(RefCell::new(Vec::<CorePipeRequest>::new()));
+        let request = {
+            let sent = sent.clone();
+            Rc::new(move |req: CorePipeRequest| {
+                sent.borrow_mut().push(req);
+                true
+            })
+        };
+
+        // 1. Subtitle save rejected by Core keeps api_key intact until save succeeds.
+        let subtitle =
+            ServiceSettings::new("subtitle", &parent, request.clone(), id.clone()).unwrap();
+        let load_id = match sent.borrow().last().unwrap() {
+            CorePipeRequest::Subtitle { request_id, .. } => *request_id,
+            other => panic!("unexpected initial request: {other:?}"),
+        };
+        subtitle.response(&CorePipeResponse::Subtitle {
+            request_id: load_id,
+            result: serde_json::json!({"ok": true, "provider": "dashscope", "has_key": false, "preferences": {}}),
+        });
+        subtitle.window.set_api_key("sk-test-secret".into());
+        subtitle.window.set_offset("0".into());
+        subtitle.action("save").unwrap();
+        let save_id = match sent.borrow().last().unwrap() {
+            CorePipeRequest::Subtitle { request_id, .. } => *request_id,
+            other => panic!("unexpected save request: {other:?}"),
+        };
+        assert_eq!(subtitle.window.get_api_key().as_str(), "sk-test-secret");
+        subtitle.response(&CorePipeResponse::Subtitle {
+            request_id: save_id,
+            result: serde_json::json!({"ok": false, "error": "请填写有效的百炼业务空间 ID"}),
+        });
+        assert_eq!(
+            subtitle.window.get_api_key().as_str(),
+            "sk-test-secret",
+            "rejected subtitle save must not wipe user-typed API key"
+        );
+        subtitle.action("save").unwrap();
+        let ok_id = match sent.borrow().last().unwrap() {
+            CorePipeRequest::Subtitle { request_id, .. } => *request_id,
+            other => panic!("unexpected retry save request: {other:?}"),
+        };
+        subtitle.response(&CorePipeResponse::Subtitle {
+            request_id: ok_id,
+            result: serde_json::json!({"ok": true, "provider": "dashscope", "has_key": true, "preferences": {}}),
+        });
+        assert_eq!(subtitle.window.get_api_key().as_str(), "");
+
+        // 2. Credential save error preserves cookie/auth; success clears them and resets clear_credential.
+        let creds = ServiceSettings::new("credentials", &parent, request, id).unwrap();
+        creds.window.set_host("example.com".into());
+        creds.window.set_cookie("sid=abc".into());
+        creds.window.set_authorization("Bearer tok".into());
+        creds.action("save").unwrap();
+        let cred_err_id = match sent.borrow().last().unwrap() {
+            CorePipeRequest::SetSiteRuleCredential { request_id, .. } => *request_id,
+            other => panic!("unexpected cred request: {other:?}"),
+        };
+        creds.response(&CorePipeResponse::Error {
+            request_id: Some(cred_err_id),
+            code: "site_rule_not_found".into(),
+            message: "站点规则不存在".into(),
+        });
+        assert_eq!(creds.window.get_cookie().as_str(), "sid=abc");
+        assert_eq!(creds.window.get_authorization().as_str(), "Bearer tok");
+
+        creds.window.set_clear_credential(true);
+        creds.action("save").unwrap();
+        let cred_ok_id = match sent.borrow().last().unwrap() {
+            CorePipeRequest::SetSiteRuleCredential { request_id, .. } => *request_id,
+            other => panic!("unexpected cred ok request: {other:?}"),
+        };
+        creds.response(&CorePipeResponse::Events {
+            request_id: cred_ok_id,
+            events: Vec::new(),
+        });
+        assert_eq!(creds.window.get_cookie().as_str(), "");
+        assert_eq!(creds.window.get_authorization().as_str(), "");
+        assert!(
+            !creds.window.get_clear_credential(),
+            "clear_credential must reset to false after successful credential save"
+        );
     }
 }

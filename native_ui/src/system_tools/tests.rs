@@ -698,3 +698,17 @@ fn update_available_falls_back_to_default_github_releases_when_release_url_is_mi
     );
     tools.close();
 }
+
+#[test]
+fn updates_tab_shows_empty_state_before_first_check() {
+    let tools = tools();
+    tools.show("updates");
+    let window = tools.window.borrow().as_ref().unwrap().clone_strong();
+    assert_eq!(window.get_page().as_str(), "updates");
+    assert_eq!(
+        window.get_content().as_str(),
+        "",
+        "updates tab must leave content empty before first check so system.slint renders the centered empty state"
+    );
+    tools.close();
+}

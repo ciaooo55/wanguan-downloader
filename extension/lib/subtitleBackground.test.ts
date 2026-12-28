@@ -101,4 +101,40 @@ describe('字幕会话的停止归属和异步响应', () => {
     expect(await send({ type: 'subtitle-stop', tabId: 1, sessionId: session.id }, true)).toMatchObject({ ok: true })
     expect(session.status).toBe('stopped')
   })
+
+  it('桌面端离线时清空陈旧字幕配置并回报 desktopConnected=false', async () => {
+    const { send, native } = install()
+    native.mockImplementation(async (request: Record<string, unknown>) => {
+      if (request.action === 'configuration') {
+        return {
+          ok: true,
+          provider: 'qwencloud',
+          has_key: true,
+          preferences: { enabled: true, source: 'ja', target: 'zh' },
+        }
+      }
+      return { ok: true }
+    })
+    const online = await send({ type: 'subtitle-state-get', tabId: 1 }, true)
+    expect(online).toMatchObject({
+      ok: true,
+      configured: true,
+      desktopConnected: true,
+      settings: expect.objectContaining({ enabled: true, source: 'ja', target: 'zh' }),
+    })
+
+    // Advance past 5s configuration cache TTL, then simulate desktop going offline.
+    await vi.advanceTimersByTimeAsync(6000)
+    native.mockImplementation(async (request: Record<string, unknown>) => {
+      if (request.action === 'configuration') throw new Error('下载器连接已断开')
+      return { ok: true }
+    })
+    const offline = await send({ type: 'subtitle-state-get', tabId: 1 }, true)
+    expect(offline).toMatchObject({
+      ok: true,
+      configured: false,
+      desktopConnected: false,
+      settings: expect.objectContaining({ source: 'auto' }),
+    })
+  })
 })

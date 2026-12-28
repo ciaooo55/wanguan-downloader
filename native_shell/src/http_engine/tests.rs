@@ -1994,17 +1994,43 @@ fn sniff_manifest_bytes_short_circuits_binary_and_detects_opaque_playlists() {
     });
 
     let headers = HashMap::new();
-    let zip = sniff_manifest_bytes(&format!("http://{addr}/archive"), &headers, "", false, 8 * 1024 * 1024).unwrap();
+    let zip = sniff_manifest_bytes(
+        &format!("http://{addr}/archive"),
+        &headers,
+        "",
+        false,
+        8 * 1024 * 1024,
+    )
+    .unwrap();
     assert!(zip.is_none());
-    let oct = sniff_manifest_bytes(&format!("http://{addr}/octet-bin"), &headers, "", false, 8 * 1024 * 1024).unwrap();
+    let oct = sniff_manifest_bytes(
+        &format!("http://{addr}/octet-bin"),
+        &headers,
+        "",
+        false,
+        8 * 1024 * 1024,
+    )
+    .unwrap();
     assert!(oct.is_none());
-    let rfc = sniff_manifest_bytes(&format!("http://{addr}/rfc-audio-hls"), &headers, "", false, 8 * 1024 * 1024)
-        .unwrap()
-        .expect("RFC 8216 audio/mpegurl must not be rejected as non-manifest");
+    let rfc = sniff_manifest_bytes(
+        &format!("http://{addr}/rfc-audio-hls"),
+        &headers,
+        "",
+        false,
+        8 * 1024 * 1024,
+    )
+    .unwrap()
+    .expect("RFC 8216 audio/mpegurl must not be rejected as non-manifest");
     assert_eq!(rfc.0, 200);
-    let hls = sniff_manifest_bytes(&format!("http://{addr}/channel"), &headers, "", false, 8 * 1024 * 1024)
-        .unwrap()
-        .expect("opaque HLS URL must still be sniffed");
+    let hls = sniff_manifest_bytes(
+        &format!("http://{addr}/channel"),
+        &headers,
+        "",
+        false,
+        8 * 1024 * 1024,
+    )
+    .unwrap()
+    .expect("opaque HLS URL must still be sniffed");
     assert_eq!(hls.0, 200);
     assert!(String::from_utf8_lossy(&hls.1).contains("#EXTM3U"));
     server.join().unwrap();

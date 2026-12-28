@@ -376,7 +376,7 @@ export component WorkbenchWindow inherits Window {
                         ]: AppButton {
                             label: tool.label; icon: tool.icon; subtle: true; height: 32px;
                             y: (parent.height - self.height) / 2;
-                            icon-only: root.viewport-width < 1360px || !root.engine-online;
+                            icon-only: root.viewport-width < 1520px || !root.engine-online;
                             hint: tool.label;
                             clicked => { root.action(tool.id); }
                         }
@@ -426,7 +426,7 @@ export component WorkbenchWindow inherits Window {
                         label: @tr("ui" => "更多"); hint: @tr("ui" => "更多：批量添加、导入导出、队列、投屏与设置"); icon: "more"; open: root.tools-open;
                         icon-only: true;
                         y: (parent.height - self.height) / 2;
-                        clicked => { root.context-open = false; root.tools-x = self.absolute-position.x + self.width - 244px; root.tools-y = self.absolute-position.y + self.height + 4px; root.tools-open = !root.tools-open; }
+                        clicked => { root.context-open = false; root.tools-x = self.absolute-position.x + self.width - 244px; root.tools-y = self.absolute-position.y + self.height + 4px; root.tools-open = !root.tools-open; if !root.tools-open { keyboard.focus(); } }
                     }
                 }
             }
@@ -929,7 +929,7 @@ export component WorkbenchWindow inherits Window {
                                 AppButton { subtle: true; label: @tr("ui" => "开始"); icon: "play"; icon-only: selection-bar.narrow; enabled: root.can-start; y: (parent.height - self.height) / 2; clicked => { root.action("start"); } }
                                 AppButton { subtle: true; label: @tr("ui" => "暂停"); icon: "pause"; icon-only: selection-bar.narrow; enabled: root.can-pause; y: (parent.height - self.height) / 2; clicked => { root.action("pause"); } }
                                 AppButton { subtle: true; label: @tr("ui" => "删除"); icon: "delete"; icon-only: selection-bar.narrow; danger: true; enabled: root.can-delete; y: (parent.height - self.height) / 2; clicked => { root.action("delete"); } }
-                                AppButton { subtle: true; label: @tr("ui" => "取消选择"); icon: "close"; icon-only: true; y: (parent.height - self.height) / 2; clicked => { root.key-command("clear_selection", false, false); } }
+                                AppButton { subtle: true; label: @tr("ui" => "取消选择"); icon: "close"; icon-only: true; y: (parent.height - self.height) / 2; clicked => { root.key-command("clear_selection", false, false); keyboard.focus(); } }
                             }
                         }
 
@@ -996,7 +996,7 @@ export component WorkbenchWindow inherits Window {
                                 AppButton { icon: "close"; icon-only: true; subtle: true;
                                     y: (parent.height - self.height) / 2;
                                     label: @tr("ui" => "关闭提示");
-                                    clicked => { root.dismiss-notice(); }
+                                    clicked => { root.dismiss-notice(); keyboard.focus(); }
                                 }
                             }
                         }
@@ -1019,6 +1019,7 @@ export component WorkbenchWindow inherits Window {
                 clicked => {
                     root.inspector-open = false;
                     root.viewport-resized(root.viewport-width / 1px);
+                    keyboard.focus();
                 }
             }
         }
@@ -1058,6 +1059,7 @@ export component WorkbenchWindow inherits Window {
             collapse => {
                 root.inspector-open = false;
                 root.viewport-resized(root.viewport-width / 1px);
+                keyboard.focus();
             }
         }
 
@@ -1110,7 +1112,15 @@ export component WorkbenchWindow inherits Window {
             }
         }
 
-        if root.tools-open || root.context-open: TouchArea { clicked => { root.tools-open = false; root.context-open = false; } }
+        if root.tools-open || root.context-open: TouchArea {
+            pointer-event(event) => {
+                if event.kind == PointerEventKind.down {
+                    root.tools-open = false;
+                    root.context-open = false;
+                    keyboard.focus();
+                }
+            }
+        }
         menu := Rectangle {
             private property <bool> context: false;
             in property <bool> context-open: root.context-open;
@@ -1148,7 +1158,7 @@ export component WorkbenchWindow inherits Window {
                             AppButton {
                                 label: item.label; icon: item.icon; enabled: root.context-open && item.enabled; menu-item: true;
                                 danger: item.action == "delete" || item.action == "delete_files";
-                                clicked => { root.context-open = false; root.action(item.action); }
+                                clicked => { root.context-open = false; keyboard.focus(); root.action(item.action); }
                             }
                         }
                     }
@@ -1163,25 +1173,26 @@ export component WorkbenchWindow inherits Window {
                             { id: "export", label: root.selected-count > 0 ? @tr("ui" => "导出所选任务…") : @tr("ui" => "导出全部任务…"), icon: "export" },
                         ]: AppButton {
                             label: item.label; icon: item.icon; menu-item: true; enabled: root.tools-open;
-                            clicked => { root.tools-open = false; root.action(item.id); }
+                            clicked => { root.tools-open = false; keyboard.focus(); root.action(item.id); }
                         }
                         MenuDivider {}
-                        AppButton { label: @tr("ui" => "开始所有任务（{}）", root.start-count); hint: @tr("ui" => "包含筛选外的任务和可重试的任务"); icon: "play"; menu-item: true; enabled: root.tools-open && root.start-count > 0; clicked => { root.tools-open = false; root.action("start_all"); } }
-                        AppButton { label: @tr("ui" => "暂停所有任务（{}）", root.pause-count); hint: @tr("ui" => "包含筛选外的任务"); icon: "pause"; menu-item: true; enabled: root.tools-open && root.pause-count > 0; clicked => { root.tools-open = false; root.action("pause_all"); } }
-                        AppButton { label: @tr("ui" => "清除当前列表已完成记录…"); icon: "clear-done"; menu-item: true; enabled: root.tools-open && root.can-clear-completed; clicked => { root.tools-open = false; root.action("clear_completed"); } }
+                        AppButton { label: @tr("ui" => "开始所有任务（{}）", root.start-count); hint: @tr("ui" => "包含筛选外的任务和可重试的任务"); icon: "play"; menu-item: true; enabled: root.tools-open && root.start-count > 0; clicked => { root.tools-open = false; keyboard.focus(); root.action("start_all"); } }
+                        AppButton { label: @tr("ui" => "暂停所有任务（{}）", root.pause-count); hint: @tr("ui" => "包含筛选外的任务"); icon: "pause"; menu-item: true; enabled: root.tools-open && root.pause-count > 0; clicked => { root.tools-open = false; keyboard.focus(); root.action("pause_all"); } }
+                        AppButton { label: @tr("ui" => "清除当前列表已完成记录…"); icon: "clear-done"; menu-item: true; enabled: root.tools-open && root.can-clear-completed; clicked => { root.tools-open = false; keyboard.focus(); root.action("clear_completed"); } }
                         MenuDivider {}
                         // 按列排序时可回到队列顺序（队列顺序才能拖拽调整）；也可再次点击已降序的列头。
-                        AppButton { label: @tr("ui" => "按队列顺序排列"); icon: "queue"; menu-item: true; enabled: root.tools-open && root.sort-column != "queue"; clicked => { root.tools-open = false; root.action("sort:queue"); } }
-                        AppButton { label: @tr("ui" => "管理队列…"); icon: "queue"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; root.action("queues"); } }
+                        AppButton { label: @tr("ui" => "按队列顺序排列"); icon: "queue"; menu-item: true; enabled: root.tools-open && root.sort-column != "queue"; clicked => { root.tools-open = false; keyboard.focus(); root.action("sort:queue"); } }
+                        AppButton { label: @tr("ui" => "管理队列…"); icon: "queue"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; keyboard.focus(); root.action("queues"); } }
                         MenuDivider {}
-                        AppButton { label: @tr("ui" => "投屏到电视"); icon: "cast"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; root.action("tool:cast"); } }
-                        AppButton { label: @tr("ui" => "推送到 TVBox"); icon: "tvbox"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; root.action("tool:tvbox"); } }
-                        AppButton { label: @tr("ui" => "网页下载规则…"); icon: "security"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; root.action("tool:web"); } }
+                        AppButton { label: @tr("ui" => "投屏到电视"); icon: "cast"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; keyboard.focus(); root.action("tool:cast"); } }
+                        AppButton { label: @tr("ui" => "推送到 TVBox"); icon: "tvbox"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; keyboard.focus(); root.action("tool:tvbox"); } }
+                        AppButton { label: @tr("ui" => "网页下载规则…"); icon: "security"; menu-item: true; enabled: root.tools-open; clicked => { root.tools-open = false; keyboard.focus(); root.action("tool:web"); } }
                         AppButton {
                             label: root.inspector-open ? @tr("ui" => "收起任务检视 (Alt+I)") : @tr("ui" => "显示任务检视 (Alt+I)");
                             icon: "panel-right"; menu-item: true; enabled: root.tools-open;
                             clicked => {
                                 root.tools-open = false;
+                                keyboard.focus();
                                 root.inspector-open = !root.inspector-open;
                                 if (root.inspector-open) { root.inspector-opened(); }
                                 root.viewport-resized(root.viewport-width / 1px);
@@ -1196,7 +1207,7 @@ export component WorkbenchWindow inherits Window {
                             { id: "theme", label: @tr("ui" => "切换主题（浅色 / 深色 / 系统）"), icon: "theme" },
                         ]: AppButton {
                             label: item.label; icon: item.icon; menu-item: true; enabled: root.tools-open;
-                            clicked => { root.tools-open = false; root.action(item.id); }
+                            clicked => { root.tools-open = false; keyboard.focus(); root.action(item.id); }
                         }
                         if root.power-action-pending: MenuDivider {}
                         if root.power-action-pending: AppButton {
@@ -1205,7 +1216,7 @@ export component WorkbenchWindow inherits Window {
                             danger: true;
                             menu-item: true;
                             enabled: root.tools-open;
-                            clicked => { root.tools-open = false; root.action("power:cancel"); }
+                            clicked => { root.tools-open = false; keyboard.focus(); root.action("power:cancel"); }
                         }
                     }
                 }

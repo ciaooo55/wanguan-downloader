@@ -45,6 +45,7 @@ use execution::*;
 mod http_transfer;
 use http_transfer::*;
 mod progress;
+pub(crate) use progress::is_local_storage_error;
 use progress::*;
 mod player_session;
 use player_session::*;
@@ -923,7 +924,9 @@ impl CoreCoordinator {
             shared_player()?.detach_embed()?;
         }
         state.layout_generation = embed.layout_generation;
-        emit_player_session(self, &state)
+        let snapshot = state.clone();
+        drop(state);
+        emit_player_session(self, &snapshot)
     }
 
     pub fn player_control(

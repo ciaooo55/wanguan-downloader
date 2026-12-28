@@ -4256,4 +4256,116 @@ describe('browser download ownership through registered event listeners', () => 
     )).toBe(false)
     expect(mocks.native).not.toHaveBeenCalled()
   })
+
+  it('fails fast on host_missing without uncertainOffer, short-circuits download-batch, clears stale tab errors, and never freezes ping on reconnecting', async () => {
+    const { NativeHostError } = await import('./nativeBridge')
+    const popupSender = { url: 'chrome-extension://test/popup.html' }
+
+    // 1. Fresh download-now hitting host_missing returns actionable Chinese error, not uncertainOffer, and purges pending-direct-offers-v1.
+    mocks.native.mockRejectedValueOnce(new NativeHostError(
+      '下载器连接已断开：未检测到 Wanguan Downloader 桌面端，请确认主程序已安装并运行',
+      'host_missing',
+    ))
+    const missingReply = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'download-now',
+          resource: { id: 'missing-1', url: 'https://site.test/missing-host.zip', kind: 'file', tabId: 7 },
+        },
+        popupSender,
+        resolve,
+      )
+    })
+    expect(missingReply).toMatchObject({ ok: false, ownership_uncertain: false })
+    expect(missingReply.error).toContain('未检测到 Wanguan Downloader 桌面端')
+    expect((local['pending-direct-offers-v1'] as unknown[] | undefined) ?? []).toEqual([])
+
+    // 2. download-batch short-circuits immediately on host_missing instead of invoking native for all N items.
+    mocks.native.mockReset()
+    mocks.native.mockRejectedValue(new NativeHostError(
+      '下载器连接已断开：未检测到 Wanguan Downloader 桌面端，请确认主程序已安装并运行',
+      'host_missing',
+    ))
+    const batchReply = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'download-batch',
+          resources: [
+            { id: 'b1', url: 'https://site.test/a.zip', kind: 'file', tabId: 7 },
+            { id: 'b2', url: 'https://site.test/b.zip', kind: 'file', tabId: 7 },
+            { id: 'b3', url: 'https://site.test/c.zip', kind: 'file', tabId: 7 },
+          ],
+        },
+        popupSender,
+        resolve,
+      )
+    })
+    expect(mocks.native).toHaveBeenCalledTimes(1)
+    expect(batchReply).toMatchObject({ ok: false, sentCount: 0, failedCount: 3 })
+    expect(batchReply.results).toHaveLength(3)
+    expect(batchReply.error).toContain('未检测到 Wanguan Downloader 桌面端')
+
+    // 2b. Per-item non-transport Core rejection must NOT abort subsequent healthy batch items.
+    mocks.native.mockReset()
+    mocks.native
+      .mockResolvedValueOnce({ ok: false, error: 'Unsupported URL' })
+      .mockResolvedValueOnce({ ok: true, handoff: { id: 'h-ok-2', status: 'accepted' } })
+      .mockResolvedValueOnce({ ok: true, handoff: { id: 'h-ok-3', status: 'accepted' } })
+    const partialBatchReply = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'download-batch',
+          resources: [
+            { id: 'p1', url: 'https://site.test/bad-1.bin', kind: 'file', tabId: 7 },
+            { id: 'p2', url: 'https://site.test/good-2.bin', kind: 'file', tabId: 7 },
+            { id: 'p3', url: 'https://site.test/good-3.bin', kind: 'file', tabId: 7 },
+          ],
+        },
+        popupSender,
+        resolve,
+      )
+    })
+    expect(mocks.native).toHaveBeenCalledTimes(3)
+    expect(partialBatchReply).toMatchObject({ ok: false, sentCount: 2, failedCount: 1, error: 'Unsupported URL' })
+    expect(partialBatchReply.results.map((r: any) => r.ok)).toEqual([false, true, true])
+
+    // 3. Settled ping failure after a prior successful ping must NOT set reconnecting: true.
+    mocks.native.mockResolvedValueOnce({ ok: true })
+    const onlinePing = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)({ type: 'ping' }, popupSender, resolve)
+    })
+    expect(onlinePing?.ok).toBe(true)
+    mocks.native.mockRejectedValueOnce(new NativeHostError('下载器连接已断开', 'host_disconnected'))
+    const offlinePing = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)({ type: 'ping' }, popupSender, resolve)
+    })
+    expect(offlinePing).toMatchObject({ ok: false, code: 'host_disconnected' })
+    expect(offlinePing.reconnecting).toBeUndefined()
+
+    // 4. Navigating a tab clears any stale download-error:${tabId} banner from the previous page.
+    mocks.browser.storage.session.remove.mockClear()
+    session['download-error:7'] = '旧页面的下载失败提示'
+    listener(mocks.browser.tabs.onUpdated)(7, { status: 'loading', url: 'https://other.test/page' }, { id: 7, url: 'https://other.test/page' })
+    await flush()
+    expect(mocks.browser.storage.session.remove).toHaveBeenCalledWith('download-error:7')
+
+    // 5. Context-menu downloadSelection formats raw Receiving end does not exist into actionable Chinese guidance.
+    mocks.browser.tabs.sendMessage.mockRejectedValueOnce(new Error('Could not establish connection. Receiving end does not exist.'))
+    listener(mocks.browser.contextMenus.onClicked)(
+      { menuItemId: 'wanguan-download-selection', frameId: 0 },
+      { id: 7, url: 'https://site.test/article' },
+    )
+    await flush()
+    expect(String(session['download-error:7'] || '')).toContain('请刷新网页后重试')
+    expect(String(session['download-error:7'] || '')).not.toContain('Receiving end')
+
+    // 6. Context-menu Cast failure surfaces the error via reportDownloadError instead of swallowing it.
+    mocks.native.mockRejectedValueOnce(new NativeHostError('下载器连接已断开：未检测到桌面端', 'host_missing'))
+    listener(mocks.browser.contextMenus.onClicked)(
+      { menuItemId: 'wanguan-cast-link', srcUrl: 'https://media.test/movie.mp4', mediaType: 'video', frameId: 0 },
+      { id: 7, url: 'https://site.test/watch' },
+    )
+    await flush()
+    expect(String(session['download-error:7'] || '')).toContain('未检测到桌面端')
+  })
 })

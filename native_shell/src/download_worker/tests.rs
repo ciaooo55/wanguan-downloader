@@ -14296,3 +14296,161 @@ fn retiring_completed_worker_delete_and_zero_byte_local_offer_and_armed_refresh_
     drop(coord);
     fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn round2_storage_error_classification_player_teardown_and_filename_dedup() {
+    // 1. Windows & POSIX disk-full / permission errors classify accurately without false positives.
+    for msg in [
+        "写入文件失败: There is not enough space on the disk. (os error 112)",
+        "定位写入位置失败: The disk is full. (os error 39)",
+        "写入文件失败: 磁盘已满。 (os error 39)",
+        "no space left on device",
+    ] {
+        let code =
+            task_failure_from_error(msg, "transfer", "https://cdn.example.test/a.bin", 1, false)
+                .code;
+        assert_eq!(code, "DISK_FULL", "expected DISK_FULL for {msg:?}");
+        assert!(is_local_storage_error(msg));
+        assert!(!is_auto_retryable_task_failure(&code, msg));
+    }
+    for msg in [
+        "打开临时文件失败: Access is denied. (os error 5)",
+        "写入文件失败: 拒绝访问。 (os error 5)",
+        "写入文件失败: The media is write protected. (os error 19)",
+        "写入文件失败: 介质受写入保护。 (os error 19)",
+        "Read-only file system (os error 30)",
+    ] {
+        let code =
+            task_failure_from_error(msg, "transfer", "https://cdn.example.test/a.bin", 1, false)
+                .code;
+        assert_eq!(
+            code, "OUTPUT_PERMISSION",
+            "expected OUTPUT_PERMISSION for {msg:?}"
+        );
+        assert!(is_local_storage_error(msg));
+        assert!(!is_auto_retryable_task_failure(&code, msg));
+    }
+    for non_perm in [
+        "Connection reset by peer (os error 54)",
+        "Input/output error (os error 5)",
+        "HTTP 503 Service Unavailable",
+    ] {
+        let code = task_failure_from_error(
+            non_perm,
+            "transfer",
+            "https://cdn.example.test/a.bin",
+            1,
+            false,
+        )
+        .code;
+        assert_ne!(
+            code, "OUTPUT_PERMISSION",
+            "must not misclassify {non_perm:?} as OUTPUT_PERMISSION"
+        );
+        assert!(!is_local_storage_error(non_perm));
+    }
+
+    // 2. set_task_filename short-circuits cleanly when filename is already identical.
+    let coord = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
+    let created = coord
+        .dispatch(CoreCommand::CreateTask {
+            spec: TaskSpec {
+                url: "https://cdn.example.test/release.zip".into(),
+                filename: "release.zip".into(),
+                start_paused: true,
+                ..Default::default()
+            },
+        })
+        .unwrap();
+    let task_id = created_task_id(&created);
+    let seq_before = coord.latest_sequence().unwrap();
+    let noop_events = coord
+        .lock()
+        .unwrap()
+        .set_task_filename(&task_id, "release.zip".into())
+        .unwrap();
+    assert!(noop_events.is_empty());
+    assert_eq!(coord.latest_sequence().unwrap(), seq_before);
+    let updated_events = coord
+        .lock()
+        .unwrap()
+        .set_task_filename(&task_id, "release-v2.zip".into())
+        .unwrap();
+    assert!(!updated_events.is_empty());
+    assert_eq!(
+        coord.lock().unwrap().snapshot(&task_id).unwrap().filename,
+        "release-v2.zip"
+    );
+
+    // 3. When player backend reports session_active=false, emit_player_session clears stale active state
+    //    and releases the mount token without clobbering a newer session_generation.
+    let _player_env_guard = crate::player::TEST_PLAYER_ENV
+        .lock()
+        .unwrap_or_else(|e| e.into_inner());
+    let prev_null = std::env::var_os("WANGUAN_PLAYER_NULL");
+    std::env::remove_var("WANGUAN_PLAYER_NULL");
+    if let Ok(player) = shared_player() {
+        player.stop();
+    }
+    let server = shared_local_media().unwrap();
+    let probe_file = std::env::temp_dir().join(format!(
+        "wanguan-player-teardown-probe-{}.bin",
+        std::process::id()
+    ));
+    fs::write(&probe_file, b"demo").unwrap();
+    let token = format!("round2-probe-token-{}", std::process::id());
+    server.mount(&token, probe_file.clone());
+    let stale_state = PlayerUiState {
+        active: true,
+        mount_token: token.clone(),
+        session_generation: 777_001,
+        layout_generation: 1,
+        title: "Demo".into(),
+        task_id: task_id.clone(),
+        status: "PLAYING".into(),
+        paused: false,
+        speed: 1.0,
+    };
+    *player_ui_state().lock().unwrap() = stale_state.clone();
+    let emitted = emit_player_session(&coord, &stale_state).unwrap();
+    assert!(emitted
+        .iter()
+        .any(|ev| matches!(&ev.event, CoreEvent::PlayerSession { active: false, status, .. } if status == "STOPPED")));
+    {
+        let current = player_ui_state().lock().unwrap();
+        assert!(
+            !current.active,
+            "dead player session must clear active flag"
+        );
+        assert!(
+            current.mount_token.is_empty(),
+            "dead player session must release media mount token"
+        );
+        assert_eq!(current.status, "STOPPED");
+    }
+    // Stale snapshot with older session_generation must NOT clobber a newer active session.
+    let newer_state = PlayerUiState {
+        active: true,
+        mount_token: "newer-token".into(),
+        session_generation: 777_002,
+        layout_generation: 1,
+        title: "Newer".into(),
+        task_id: task_id.clone(),
+        status: "PLAYING".into(),
+        paused: false,
+        speed: 1.0,
+    };
+    *player_ui_state().lock().unwrap() = newer_state;
+    let _ = emit_player_session(&coord, &stale_state).unwrap();
+    {
+        let mut current = player_ui_state().lock().unwrap();
+        assert!(current.active);
+        assert_eq!(current.session_generation, 777_002);
+        assert_eq!(current.mount_token, "newer-token");
+        *current = PlayerUiState::default();
+    }
+    if let Some(val) = prev_null {
+        std::env::set_var("WANGUAN_PLAYER_NULL", val);
+    }
+    let _ = fs::remove_file(probe_file);
+}

@@ -1262,7 +1262,10 @@ fn dlna_description_handles_empty_url_base_xml_entities_and_namespaces() {
         info.control_url,
         "http://192.168.1.42:49152/upnp/control/AVTransport?id=1&mode=cast"
     );
-    assert_eq!(info.service_type, "urn:schemas-upnp-org:service:AVTransport:1");
+    assert_eq!(
+        info.service_type,
+        "urn:schemas-upnp-org:service:AVTransport:1"
+    );
 
     // Non-well-formed vendor XML with unescaped & and leading whitespace/NUL padding falls back cleanly.
     let vendor_xml = "\0\r\n<root><URLBase></URLBase><device><friendlyName>Vendor TV</friendlyName><modelDescription>A & B</modelDescription><serviceList><service><serviceType>urn:schemas-upnp-org:service:AVTransport:1</serviceType><controlURL>/ctl/av</controlURL></service></serviceList></device></root>\0";

@@ -367,14 +367,18 @@ pub(super) fn range_worker(
         let file = match &mut writer {
             Some(file) => file,
             slot @ None => {
-                let Ok(file) = OpenOptions::new().read(true).write(true).open(&job.output) else {
-                    let mut slot = failed.lock().unwrap_or_else(|err| err.into_inner());
-                    if slot.is_none() {
-                        *slot = Some(EngineErrorCode::Failed("open payload failed".into()));
+                let file = match OpenOptions::new().read(true).write(true).open(&job.output) {
+                    Ok(file) => file,
+                    Err(err) => {
+                        let mut slot = failed.lock().unwrap_or_else(|err| err.into_inner());
+                        if slot.is_none() {
+                            *slot =
+                                Some(EngineErrorCode::Failed(format!("打开临时文件失败: {err}")));
+                        }
+                        stop.store(true, Ordering::SeqCst);
+                        scheduler.complete(active.id);
+                        return None;
                     }
-                    stop.store(true, Ordering::SeqCst);
-                    scheduler.complete(active.id);
-                    return None;
                 };
                 slot.insert(BufWriter::with_capacity(FILE_WRITE_BUFFER, file))
             }
@@ -696,8 +700,8 @@ pub(super) fn fetch_range(
                 .start_split_sample();
         }
         let mut reader = fetched.body;
-        if file.seek(SeekFrom::Start(cursor)).is_err() {
-            return Err(EngineErrorCode::Failed("seek failed".into()));
+        if let Err(err) = file.seek(SeekFrom::Start(cursor)) {
+            return Err(EngineErrorCode::Failed(format!("定位写入位置失败: {err}")));
         }
         let mut buffer = vec![0u8; WRITE_BATCH];
         let mut read_error = None;
@@ -798,8 +802,8 @@ pub(super) fn fetch_range(
                     return Err(error);
                 }
                 let write_started = Instant::now();
-                if file.write_all(&buffer[..take]).is_err() {
-                    return Err(EngineErrorCode::Failed("write failed".into()));
+                if let Err(err) = file.write_all(&buffer[..take]) {
+                    return Err(EngineErrorCode::Failed(format!("写入文件失败: {err}")));
                 }
                 scheduler.note_storage_latency(write_started.elapsed());
             }

@@ -95,6 +95,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
       desktopConfiguration = config
       desktopConnected = true
     }, error => {
+      desktopConfiguration = undefined
       desktopConnected = false
       throw error
     })

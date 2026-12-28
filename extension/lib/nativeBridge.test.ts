@@ -786,4 +786,33 @@ describe('definite-unsent NativeBridgeError classification (CR-P2-14)', () => {
       vi.useRealTimers()
     }
   })
+
+  it('treats host_missing and host_forbidden as definiteUnsent and skips pointless retries', async () => {
+    const connect = vi.fn().mockImplementation(() => {
+      const port = new FakePort() as FakePort & { error?: { message: string } }
+      return port
+    })
+    const bridge = new NativeBridge(connect)
+    try {
+      const missingReq = bridge.request({ op: 'offer', id: 'missing' }, 30_000, 3)
+      const missingPort = connect.mock.results[0].value as FakePort & { error?: { message: string } }
+      missingPort.error = { message: 'Specified native messaging host not found.' }
+      missingPort.onDisconnect.emit()
+      const missingErr = await missingReq.catch(error => error)
+      expect(missingErr).toBeInstanceOf(NativeHostError)
+      expect(isDefiniteUnsentNativeError(missingErr)).toBe(true)
+      expect(connect).toHaveBeenCalledTimes(1)
+
+      const forbiddenReq = bridge.request({ op: 'offer', id: 'forbidden' }, 30_000, 3)
+      const forbiddenPort = connect.mock.results[1].value as FakePort & { error?: { message: string } }
+      forbiddenPort.error = { message: 'Access to the specified native messaging host is forbidden.' }
+      forbiddenPort.onDisconnect.emit()
+      const forbiddenErr = await forbiddenReq.catch(error => error)
+      expect(forbiddenErr).toBeInstanceOf(NativeHostError)
+      expect(isDefiniteUnsentNativeError(forbiddenErr)).toBe(true)
+      expect(connect).toHaveBeenCalledTimes(2)
+    } finally {
+      bridge.close()
+    }
+  })
 })

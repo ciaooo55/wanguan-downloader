@@ -56,6 +56,16 @@ pub(super) fn emit_player_session(
         .unwrap_or_default();
     let paused = metadata.paused.unwrap_or(state.paused);
     let active = metadata.session_active.unwrap_or(state.active);
+    if state.active && !active {
+        if let Ok(mut current) = player_ui_state().lock() {
+            if current.active && current.session_generation == state.session_generation {
+                current.release_mount();
+                current.active = false;
+                current.paused = false;
+                current.status = "STOPPED".into();
+            }
+        }
+    }
     let status = if !active {
         "STOPPED"
     } else if paused {
@@ -131,15 +141,22 @@ pub(super) fn play_task(
 }
 
 pub(super) fn stop_task_player(coordinator: &CoreCoordinator, task_id: &str) -> Result<(), String> {
-    let mut state = player_ui_state()
-        .lock()
-        .map_err(|_| "player session lock")?;
-    if state.active && state.task_id == task_id {
-        let _thumbnails = crate::player_thumbnail::cancel_and_wait()?;
-        shared_player()?.stop();
-        state.release_mount();
-        *state = PlayerUiState::default();
-        emit_player_session(coordinator, &state)?;
+    let stopped_snapshot = {
+        let mut state = player_ui_state()
+            .lock()
+            .map_err(|_| "player session lock")?;
+        if state.active && state.task_id == task_id {
+            let _thumbnails = crate::player_thumbnail::cancel_and_wait()?;
+            shared_player()?.stop();
+            state.release_mount();
+            *state = PlayerUiState::default();
+            Some(state.clone())
+        } else {
+            None
+        }
+    };
+    if let Some(snapshot) = stopped_snapshot {
+        emit_player_session(coordinator, &snapshot)?;
     }
     Ok(())
 }

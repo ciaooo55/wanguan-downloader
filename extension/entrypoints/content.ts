@@ -3,7 +3,7 @@ import { createSendResetTracker } from '../lib/sendResetTracker'
 import { browser } from 'wxt/browser'
 import { isolatedBridgeEvents } from '../lib/pageBridge'
 import { HOVER_DISMISS_DELAY_MS, clampOverlayPosition, mediaElementAtPoint, mediaOverlayAncestors, mediaOverlayMode, overlayActionFallback, overlayQualityOptions, overlayResourceDetails, overlaySendKey, safeResourceLocation, shouldKeepHoverOpen, visibleMediaRect, type OverlayAction, type OverlayQualityOption, type OverlayRect } from '../lib/mediaOverlay'
-import { TINY_AUDIO_BYTES, boundedConfidence, canonicalMediaUrl, classifyPlaybackSource, classifyResource, compactResources, hasProtectedYouTubeManifest, isGenericMediaName, isPlayableMediaResource, isSameDocumentPlaybackFallback, isSiteHostExcluded, mergeResources, normalizeExcludedHosts, normalizeHost, playerPlaybackResources, refreshedYouTubeFrameResource, resourceFingerprint, resourceId, resourceMatchesPlaybackSource, resourceRank, selectMediaVariant, visiblePlaybackResources, type MediaResource, type PlaybackContext } from '../lib/resources'
+import { TINY_AUDIO_BYTES, boundedConfidence, canonicalMediaUrl, classifyPlaybackSource, classifyResource, compactResources, downloadSelectionKey, hasProtectedYouTubeManifest, isGenericMediaName, isPlayableMediaResource, isSameDocumentPlaybackFallback, isSiteHostExcluded, mergeResources, normalizeExcludedHosts, normalizeHost, playerPlaybackResources, refreshedYouTubeFrameResource, resourceFingerprint, resourceId, resourceMatchesPlaybackSource, resourceRank, selectMediaVariant, visiblePlaybackResources, type MediaResource, type PlaybackContext } from '../lib/resources'
 import { patchKeyedChildren, setAttrIfChanged, setTextIfChanged, syncSelectOptions } from '../lib/domPatch'
 import { resourceQuality } from '../lib/hlsManifest'
 import { isMseMediaSliceUrl } from '../lib/manifestSniff'
@@ -198,9 +198,34 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener(srcdocPartitionContextListener)
     ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(srcdocPartitionContextListener))
     ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(earlyRuntimeListener))
-    const activationRoots = new WeakSet<Document | ShadowRoot>()
-    const activationMediaRoots: Array<Document | ShadowRoot> = []
-    const activationObservers: MutationObserver[] = []
+    const activationRootCleanups = new Map<Document | ShadowRoot, { observer: MutationObserver | null; ac: AbortController }>()
+    let activated = false
+    let pruneActivationRootsTimer: number | null = null
+    const pruneDisconnectedActivationRoots = () => {
+      pruneActivationRootsTimer = null
+      for (const [root, cleanup] of activationRootCleanups) {
+        if (root instanceof ShadowRoot && !root.host.isConnected) {
+          cleanup.observer?.disconnect()
+          cleanup.ac.abort()
+          activationRootCleanups.delete(root)
+        }
+      }
+    }
+    const schedulePruneActivationRoots = () => {
+      if (pruneActivationRootsTimer !== null || activationRootCleanups.size <= 1) return
+      pruneActivationRootsTimer = ctx.setTimeout(pruneDisconnectedActivationRoots, 250)
+    }
+    ctx.onInvalidated(() => {
+      if (pruneActivationRootsTimer !== null) {
+        clearTimeout(pruneActivationRootsTimer)
+        pruneActivationRootsTimer = null
+      }
+      for (const cleanup of activationRootCleanups.values()) {
+        cleanup.observer?.disconnect()
+        cleanup.ac.abort()
+      }
+      activationRootCleanups.clear()
+    })
     const discoverActivationShadowRoots = (node: ParentNode | Element) => {
       // Do not build a NodeList for every element in a busy live/chat page.
       // This early race-closing scan is best effort; play events and the
@@ -219,36 +244,41 @@ export default defineContentScript({
       }
     }
     const observeActivationRoot = (root: Document | ShadowRoot) => {
-      if (activationRoots.has(root)) return
-      activationRoots.add(root)
-      activationMediaRoots.push(root)
+      if (activationRootCleanups.has(root)) return
+      if (root instanceof ShadowRoot && !root.host.isConnected) return
+      const ac = new AbortController()
       discoverSubtitlePlayers(root)
-      ctx.addEventListener(root, 'play', rememberPendingPlayback, { capture: true })
-      ctx.addEventListener(root, 'playing', rememberPendingPlayback, { capture: true })
-      const observer = new MutationObserver(mutations => {
-        for (const mutation of mutations) {
-          if (mutation.type === 'attributes') {
-            if (mutation.target instanceof Element && mutation.target.matches('video,audio,source')) {
-              requestActivation()
-              return
+      root.addEventListener('play', rememberPendingPlayback, { capture: true, signal: ac.signal })
+      root.addEventListener('playing', rememberPendingPlayback, { capture: true, signal: ac.signal })
+      let observer: MutationObserver | null = null
+      if (!activated) {
+        observer = new MutationObserver(mutations => {
+          let sawRemoval = false
+          for (const mutation of mutations) {
+            if (mutation.type === 'attributes') {
+              if (mutation.target instanceof Element && mutation.target.matches('video,audio,source')) {
+                requestActivation()
+                return
+              }
+              continue
             }
-            continue
-          }
-          for (const node of mutation.addedNodes) {
-            if (!(node instanceof Element)) continue
-            if (node.shadowRoot) observeActivationRoot(node.shadowRoot)
-            else if (node.tagName.includes('-')) discoverActivationShadowRoots(node)
-            if (node.matches('video,audio,source[src]') || node.querySelector('video,audio,source[src]')) {
-              requestActivation()
-              return
+            if (mutation.removedNodes.length > 0) sawRemoval = true
+            for (const node of mutation.addedNodes) {
+              if (!(node instanceof Element)) continue
+              if (node.shadowRoot) observeActivationRoot(node.shadowRoot)
+              else if (node.tagName.includes('-')) discoverActivationShadowRoots(node)
+              if (node.matches('video,audio,source[src]') || node.querySelector('video,audio,source[src]')) {
+                requestActivation()
+                return
+              }
             }
           }
-        }
-      })
-      observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
-      activationObservers.push(observer)
-      ctx.onInvalidated(() => observer.disconnect())
-      if (root.querySelector('video,audio,source[src]')) {
+          if (sawRemoval) schedulePruneActivationRoots()
+        })
+        observer.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
+      }
+      activationRootCleanups.set(root, { observer, ac })
+      if (!activated && root.querySelector('video,audio,source[src]')) {
         requestActivation()
       }
       // 启动前创建的嵌套 ShadowRoot 不会重放 attachShadow/play 事件，需逐层发现。
@@ -268,9 +298,13 @@ export default defineContentScript({
     // though the expensive media UI remains dormant until concrete evidence.
     document.documentElement.setAttribute('data-wanguan-extension', '1')
     await activation
+    activated = true
     if (ctx.isInvalid) return
-    activationObservers.forEach(observer => observer.disconnect())
-    activationObservers.length = 0
+    if (pruneActivationRootsTimer !== null) {
+      clearTimeout(pruneActivationRootsTimer)
+      pruneActivationRootsTimer = null
+    }
+    for (const cleanup of activationRootCleanups.values()) cleanup.observer?.disconnect()
     // Rendering is intentionally frequent on live pages. Keep handoff state
     // outside the DOM so a network event cannot replace an in-flight button.
     const resourceSendStates = new Map<string, { label: string, disabled: boolean, error?: string, state?: SendState, url?: string, updatedAt?: number }>()
@@ -1669,13 +1703,67 @@ export default defineContentScript({
         harvestBatchBusy = false
         const sent = Number(response?.sentCount || 0)
         const failed = Number(response?.failedCount || 0)
+        const entries = Array.isArray(response?.results) ? response.results : []
+        const bySelection = new Map<string, any>(entries.map((entry: any) => [`${entry.id}:${entry.selectionKey}`, entry]))
+        const updateBatchEntryState = (target: MediaResource, key: string, nextState: SendState, error = '') => {
+          resourceSendStates.set(key, {
+            label: SEND_LABELS[nextState],
+            disabled: SEND_LOCKED.has(nextState),
+            error: error || (nextState === 'checking' || nextState === 'recoverable' ? SEND_TITLES[nextState] : ''),
+            state: nextState,
+            url: target.url,
+            updatedAt: Date.now(),
+          })
+          scheduleVideoButtons()
+          scheduleRender()
+        }
+        for (const target of selectedItems) {
+          const entry = bySelection.get(`${target.id}:${downloadSelectionKey(target)}`)
+          if (!entry) continue
+          const key = overlaySendKey(resourceFingerprint(target), 'download')
+          const generation = sendResetTracker.nextGeneration(key)
+          const nextState: SendState = entry.ok
+            ? sendStateFromHandoff({
+              status: entry.handoff?.status,
+              presentation: entry.handoff?.presentation,
+              taskStatus: entry.handoff?.task_status,
+              taskErrorCode: entry.handoff?.task_error_code || entry.handoff?.error_code,
+            })
+            : entry.ownership_uncertain ? 'checking' : 'retry'
+          updateBatchEntryState(target, key, nextState, entry.ok ? '' : String(entry.error || SEND_TITLES[nextState] || ''))
+          if (nextState === 'confirming' && entry.handoff?.id) {
+            const handoffId = String(entry.handoff.id)
+            void waitForDownloadConfirmation(runtimeMessage, handoffId).then(accepted => {
+              if (!sendResetTracker.isCurrent(key, generation)) return
+              const settled: SendState = accepted ? 'queued' : 'canceled'
+              updateBatchEntryState(target, key, settled)
+              sendResetTracker.scheduleReset(key, generation, 2_500, () => {
+                resourceSendStates.delete(key)
+                scheduleVideoButtons()
+                scheduleRender()
+              })
+            }).catch(reason => {
+              if (!sendResetTracker.isCurrent(key, generation)) return
+              updateBatchEntryState(target, key, 'checking', reason instanceof Error ? reason.message : SEND_TITLES.checking)
+            })
+          } else if (nextState === 'queued' || nextState === 'done') {
+            sendResetTracker.scheduleReset(key, generation, 2_500, () => {
+              resourceSendStates.delete(key)
+              scheduleVideoButtons()
+              scheduleRender()
+            })
+          }
+        }
         if (result) {
           result.hidden = false
           result.classList.remove('info')
           result.classList.toggle('error', sent === 0 && failed > 0)
           result.dataset.source = 'batch'
+          const detail = String(response?.error || '').trim()
           result.textContent = failed > 0
-            ? `批量发送完成：已处理 ${sent} 个，${failed} 个未能加入队列`
+            ? sent > 0
+              ? `批量发送完成：已处理 ${sent} 个，${failed} 个未能加入队列${detail ? `（${detail}）` : ''}`
+              : detail || `批量发送失败：${failed} 个链接未能加入队列`
             : `已发送 ${sent} 个链接，请在桌面下载器确认或查看队列`
         }
         scheduleRender()
@@ -2436,16 +2524,41 @@ export default defineContentScript({
         }
       }
     }
-    const observedMediaRoots = new WeakSet<Document | ShadowRoot>()
+    const mediaRootCleanups = new Map<Document | ShadowRoot, () => void>()
     const knownShadowRoots = new Set<ShadowRoot>()
+    let pruneShadowRootsTimer: number | null = null
+    const pruneDisconnectedShadowRoots = () => {
+      pruneShadowRootsTimer = null
+      for (const shadowRoot of [...knownShadowRoots]) {
+        if (!shadowRoot.host.isConnected) {
+          mediaRootCleanups.get(shadowRoot)?.()
+          mediaRootCleanups.delete(shadowRoot)
+          knownShadowRoots.delete(shadowRoot)
+        }
+      }
+    }
+    const schedulePruneShadowRoots = () => {
+      if (pruneShadowRootsTimer !== null || !knownShadowRoots.size) return
+      pruneShadowRootsTimer = ctx.setTimeout(pruneDisconnectedShadowRoots, 250)
+    }
+    ctx.onInvalidated(() => {
+      if (pruneShadowRootsTimer !== null) {
+        clearTimeout(pruneShadowRootsTimer)
+        pruneShadowRootsTimer = null
+      }
+      for (const cleanup of mediaRootCleanups.values()) cleanup()
+      mediaRootCleanups.clear()
+      knownShadowRoots.clear()
+    })
     const mediaEvents = ['play', 'playing', 'loadedmetadata', 'loadeddata', 'timeupdate'] as const
     const trackAudio = (audio: HTMLAudioElement) => {
       knownAudios.add(audio)
     }
     const registerMediaRoot = (root: Document | ShadowRoot) => {
-      if (observedMediaRoots.has(root)) return
-      observedMediaRoots.add(root)
+      if (mediaRootCleanups.has(root)) return
+      if (root instanceof ShadowRoot && !root.host.isConnected) return
       if (root instanceof ShadowRoot) knownShadowRoots.add(root)
+      const ac = new AbortController()
       const discover = (node: ParentNode | Element) => {
         discoverSubtitlePlayers(node)
         if (node instanceof HTMLVideoElement) trackVideo(node)
@@ -2471,15 +2584,16 @@ export default defineContentScript({
       }
       discover(root)
       syncMediaGeometry()
-      mediaEvents.forEach(type => ctx.addEventListener(root, type, markPlayback, { capture: true }))
-      ctx.addEventListener(root, 'slotchange', () => {
+      mediaEvents.forEach(type => root.addEventListener(type, markPlayback, { capture: true, signal: ac.signal }))
+      root.addEventListener('slotchange', () => {
         syncMediaGeometry()
         scheduleVideoButtons()
-      }, { capture: true })
+      }, { capture: true, signal: ac.signal })
       const mediaObserver = new MutationObserver(mutations => {
         // 播放器被移除时也要撤掉旧入口，并释放 ResizeObserver 对元素的引用。
-        let playbackChanged = mutations.some(mutation => mutation.removedNodes.length > 0)
-          && [...knownVideos].some(video => !video.isConnected)
+        const sawRemoval = mutations.some(mutation => mutation.removedNodes.length > 0)
+        if (sawRemoval && knownShadowRoots.size > 0) schedulePruneShadowRoots()
+        let playbackChanged = sawRemoval && [...knownVideos].some(video => !video.isConnected)
         mutations.forEach(mutation => {
           if (mutation.type === 'childList') {
             mutation.addedNodes.forEach(node => {
@@ -2508,7 +2622,10 @@ export default defineContentScript({
         }
       })
       mediaObserver.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ['src'] })
-      ctx.onInvalidated(() => mediaObserver.disconnect())
+      mediaRootCleanups.set(root, () => {
+        ac.abort()
+        mediaObserver.disconnect()
+      })
     }
     ctx.addEventListener(window, bridge.shadow as any, (event: Event) => {
       const host = event.composedPath().find(value => value instanceof Element) as Element | undefined
@@ -2519,11 +2636,15 @@ export default defineContentScript({
     }, { capture: true })
     registerMediaRoot(document)
     window.removeEventListener(bridge.shadow, earlyShadowListener, true)
-    activationMediaRoots.forEach(root => {
-      root.removeEventListener('play', rememberPendingPlayback, true)
-      root.removeEventListener('playing', rememberPendingPlayback, true)
-    })
-    activationMediaRoots.length = 0
+    if (pruneActivationRootsTimer !== null) {
+      clearTimeout(pruneActivationRootsTimer)
+      pruneActivationRootsTimer = null
+    }
+    for (const cleanup of activationRootCleanups.values()) {
+      cleanup.observer?.disconnect()
+      cleanup.ac.abort()
+    }
+    activationRootCleanups.clear()
     pendingPlaybackVideos.forEach(video => markVideoPlayback(video, 'initializing'))
     pendingPlaybackVideos.clear()
     pendingPlaybackAudios.forEach(audio => markAudioPlayback(audio))
@@ -2748,9 +2869,7 @@ export default defineContentScript({
         return
       }
       if (message?.type === 'collect-page-links') {
-        for (const shadowRoot of knownShadowRoots) {
-          if (!shadowRoot.host.isConnected) knownShadowRoots.delete(shadowRoot)
-        }
+        pruneDisconnectedShadowRoots()
         const queryRoots: Array<Document | ShadowRoot> = [document, ...knownShadowRoots]
         const anchorCandidates = queryRoots.flatMap(root =>
           [...root.querySelectorAll<HTMLAnchorElement | HTMLAreaElement>('a[href], area[href]')]
@@ -2949,6 +3068,11 @@ export default defineContentScript({
       harvestMode = false
       harvestCheckedIds.clear()
       selectionResourceIds = null
+      pruneDisconnectedShadowRoots()
+      preferredVariants.clear()
+      for (const [sendKey, entry] of resourceSendStates) {
+        if (!entry.state || !SEND_LOCKED.has(entry.state)) resourceSendStates.delete(sendKey)
+      }
       playbackByVideo = new WeakMap<HTMLVideoElement, PlaybackContext>()
       youtubeMetadata.clear()
       youtubeFrameResources.clear()

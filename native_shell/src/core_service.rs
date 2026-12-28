@@ -1117,6 +1117,13 @@ impl PersistentCore {
         filename: String,
     ) -> Result<Vec<EventEnvelope>, String> {
         crate::download_worker::validate_filename(&filename)?;
+        if self
+            .runtime
+            .snapshot(task_id)
+            .is_some_and(|snapshot| snapshot.filename == filename)
+        {
+            return Ok(Vec::new());
+        }
         let before = self.runtime.clone();
         let sequence = self.runtime.latest_sequence();
         self.runtime.set_task_filename(task_id, filename);

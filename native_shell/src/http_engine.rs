@@ -861,7 +861,9 @@ pub(crate) fn run_file_job_report(
                 });
             }
             Err(error) => {
-                if matches!(error, EngineError::Pause | EngineError::Cancel) {
+                if matches!(error, EngineError::Pause | EngineError::Cancel)
+                    || crate::download_worker::is_local_storage_error(&error.to_string())
+                {
                     return Err(error);
                 }
                 if index > 0 {
@@ -958,10 +960,7 @@ fn content_type_is_definitely_non_manifest(content_type: &str) -> bool {
         .unwrap_or("")
         .trim()
         .to_ascii_lowercase();
-    if media_type.is_empty()
-        || media_type.contains("mpegurl")
-        || media_type.contains("dash+xml")
-    {
+    if media_type.is_empty() || media_type.contains("mpegurl") || media_type.contains("dash+xml") {
         return false;
     }
     media_type.starts_with("video/")
@@ -1341,7 +1340,7 @@ pub(crate) fn fetch_index_bytes_range(
     control: &Path,
 ) -> Result<Vec<u8>, EngineError> {
     check_control(control)?;
-    fetch_bytes_range_with_transport(url, headers, proxy, start, length, false, Some(control))
+    fetch_bytes_range_with_transport(url, headers, proxy, start, length, true, Some(control))
 }
 
 fn fetch_bytes_range_with_transport(
@@ -1488,7 +1487,7 @@ pub(crate) fn download_bytes_range_with_sync(
         .and_then(|last| start.checked_add(last))
         .ok_or_else(|| EngineError::RangeUnsupported("byte range is empty or overflows".into()))?;
     check_job_control(job)?;
-    let fetched = fetch_exact_range(job, start, end, false)?;
+    let fetched = fetch_exact_range(job, start, end, true)?;
     let mut file =
         fs::File::create(&job.output).map_err(|error| EngineError::Failed(error.to_string()))?;
     let mut body = fetched.body.take(length.saturating_add(1));

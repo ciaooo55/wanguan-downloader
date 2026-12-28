@@ -1642,6 +1642,31 @@ fn dialogs_handle_immediate_escape_and_confirm_accept_on_open() {
     check_esc_close!(crate::SystemWindow, 780., 560.);
     check_esc_close!(crate::CastWindow, 720., 610.);
     check_esc_close!(crate::ServiceSettingsWindow, 650., 620.);
+
+    // ProgressWindow also dismisses via Esc -> hide_progress without closing the download.
+    let progress = crate::ProgressWindow::new().unwrap();
+    let cmds = Rc::new(RefCell::new(Vec::<String>::new()));
+    progress.on_command({
+        let cmds = cmds.clone();
+        move |cmd| cmds.borrow_mut().push(cmd.to_string())
+    });
+    progress.show().unwrap();
+    progress
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    progress.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(380., 140.),
+    });
+    slint::platform::update_timers_and_animations();
+    progress.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Escape.into(),
+    });
+    assert_eq!(
+        *cmds.borrow(),
+        ["hide_progress"],
+        "ProgressWindow must handle immediate Esc"
+    );
+    progress.hide().unwrap();
 }
 
 #[test]

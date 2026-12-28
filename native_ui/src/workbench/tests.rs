@@ -3448,3 +3448,108 @@ fn discrete_task_update_refreshes_status_and_selection_bar_immediately() {
     assert!(workbench.window.get_can_clear_completed());
     workbench.window.hide().unwrap();
 }
+
+#[test]
+fn right_clicking_menu_backdrop_and_clicking_menu_item_restore_keyboard_shortcuts() {
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    crate::offscreen::OffscreenPlatform::init_test();
+    let workbench = Workbench::new(
+        vec![TaskSnapshot {
+            task_id: "menu-focus-1".into(),
+            filename: "video.mp4".into(),
+            status: "paused".into(),
+            available_actions: vec!["resume".into(), "delete".into()],
+            ..Default::default()
+        }],
+        1,
+        false,
+        true,
+        true,
+    )
+    .unwrap();
+    let window = &workbench.window;
+    window.show().unwrap();
+    window
+        .window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    window.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(1280., 800.),
+    });
+    slint::platform::update_timers_and_animations();
+    window.invoke_select_row("menu-focus-1".into(), false, false);
+
+    let keys = Rc::new(RefCell::new(Vec::<String>::new()));
+    window.on_key_command({
+        let keys = keys.clone();
+        move |key, _, _| keys.borrow_mut().push(key.to_string())
+    });
+
+    // 1. Right-click outside an open context menu dismisses it immediately and restores keyboard focus.
+    window.set_context_x(40.);
+    window.set_context_y(20.);
+    window.set_context_open(true);
+    slint::platform::update_timers_and_animations();
+    window.window().dispatch_event(WindowEvent::PointerPressed {
+        position: slint::LogicalPosition::new(500., 200.),
+        button: PointerEventButton::Right,
+    });
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased {
+            position: slint::LogicalPosition::new(500., 200.),
+            button: PointerEventButton::Right,
+        });
+    assert!(
+        !window.get_context_open(),
+        "right-clicking backdrop must dismiss context menu"
+    );
+    window
+        .window()
+        .dispatch_event(WindowEvent::KeyPressed { text: " ".into() });
+    assert_eq!(
+        keys.borrow().as_slice(),
+        ["toggle_pause"],
+        "Space shortcut must work immediately after backdrop dismissal"
+    );
+
+    // 2. Clicking a menu item closes the menu and restores focus to `keyboard` (not trapped on hidden disabled menu button).
+    keys.borrow_mut().clear();
+    let actions = Rc::new(RefCell::new(Vec::<String>::new()));
+    window.on_action({
+        let actions = actions.clone();
+        move |act| actions.borrow_mut().push(act.to_string())
+    });
+    window.set_context_x(40.);
+    window.set_context_y(20.);
+    window.set_context_open(true);
+    slint::platform::update_timers_and_animations();
+    let item_pos = slint::LogicalPosition::new(84., 42.);
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerMoved { position: item_pos });
+    window.window().dispatch_event(WindowEvent::PointerPressed {
+        position: item_pos,
+        button: PointerEventButton::Left,
+    });
+    window
+        .window()
+        .dispatch_event(WindowEvent::PointerReleased {
+            position: item_pos,
+            button: PointerEventButton::Left,
+        });
+    assert!(!window.get_context_open());
+    assert!(
+        !actions.borrow().is_empty(),
+        "clicking context menu item must fire its action"
+    );
+    actions.borrow_mut().clear();
+    window.window().dispatch_event(WindowEvent::KeyPressed {
+        text: Key::Return.into(),
+    });
+    assert_eq!(
+        actions.borrow().as_slice(),
+        ["details"],
+        "Enter shortcut must not be swallowed by hidden disabled menu AppButton"
+    );
+    window.hide().unwrap();
+}

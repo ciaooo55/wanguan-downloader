@@ -5536,3 +5536,91 @@ fn utc_timing_skips_static_drm_non_mpd_and_caps_http_probes() {
     stop.store(true, Ordering::SeqCst);
     let _ = server.join();
 }
+
+#[test]
+fn expand_segment_base_retries_transient_http_503_sidx_fetch() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::sync::Arc;
+
+    // Build a valid minimal v0 SIDX box (44 bytes: 8-byte header + 24-byte v0 body + 12-byte 1 entry).
+    let mut sidx = Vec::new();
+    sidx.extend_from_slice(&44u32.to_be_bytes());
+    sidx.extend_from_slice(b"sidx");
+    sidx.extend_from_slice(&0u32.to_be_bytes()); // version=0, flags=0
+    sidx.extend_from_slice(&1u32.to_be_bytes()); // reference_ID
+    sidx.extend_from_slice(&1000u32.to_be_bytes()); // timescale = 1000
+    sidx.extend_from_slice(&0u32.to_be_bytes()); // earliest_presentation_time
+    sidx.extend_from_slice(&0u32.to_be_bytes()); // first_offset = 0
+    sidx.extend_from_slice(&0u16.to_be_bytes()); // reserved
+    sidx.extend_from_slice(&1u16.to_be_bytes()); // reference_count = 1
+    sidx.extend_from_slice(&512u32.to_be_bytes()); // reference_type=0, size=512
+    sidx.extend_from_slice(&4000u32.to_be_bytes()); // subsegment_duration = 4.0s
+    sidx.extend_from_slice(&0u32.to_be_bytes()); // starts_with_SAP / SAP
+    assert_eq!(sidx.len(), 44);
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let server_hits = Arc::clone(&hits);
+    let body = sidx.clone();
+    let server = std::thread::spawn(move || {
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req = [0u8; 2048];
+            let _ = stream.read(&mut req);
+            let n = server_hits.fetch_add(1, Ordering::SeqCst) + 1;
+            if n == 1 {
+                let _ = stream.write_all(
+                    b"HTTP/1.1 503 Service Unavailable\r\nContent-Length: 4\r\nConnection: close\r\n\r\nbusy",
+                );
+            } else {
+                let header = format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 100-143/1024\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+                let _ = stream.write_all(header.as_bytes());
+                let _ = stream.write_all(&body);
+            }
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!(
+        "wanguan-dash-sidx-retry-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let control = dir.join("control");
+    fs::write(&control, "run").unwrap();
+
+    let mut track = Representation {
+        id: "v0".into(),
+        base_url: format!("http://{addr}/video.mp4"),
+        index_range: Some(ByteRange {
+            start: 100,
+            length: 44,
+        }),
+        ..Default::default()
+    };
+    expand_segment_base(&mut track, &HashMap::new(), "", &control)
+        .expect("transient 503 on SIDX range fetch must retry and succeed");
+    assert_eq!(hits.load(Ordering::SeqCst), 2);
+    assert!(track.index_range.is_none());
+    assert_eq!(track.media.len(), 1);
+    assert_eq!(
+        track.media_ranges,
+        vec![Some(ByteRange {
+            start: 144,
+            length: 512
+        })]
+    );
+    assert_eq!(track.media_durations, vec![4.0]);
+
+    let _ = server.join();
+    let _ = fs::remove_dir_all(dir);
+}

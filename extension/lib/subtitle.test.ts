@@ -435,4 +435,75 @@ describe('字幕的实际行为边界', () => {
       vi.useRealTimers()
     }
   })
+
+  it('字幕弹窗离线时显示桌面端未连接且隐藏陈旧配置，已就绪时隐藏冗余说明', async () => {
+    vi.useFakeTimers()
+    const nodes: any[] = []
+    const createElement = (tag: string) => {
+      const attrs: Record<string, string> = {}
+      const node = {
+        tag,
+        className: '',
+        textContent: '',
+        hidden: false,
+        disabled: false,
+        dataset: {},
+        options: [],
+        attrs,
+        setAttribute(k: string, v: string) { attrs[k] = v },
+        append() {},
+        replaceChildren() {},
+      }
+      nodes.push(node)
+      return node
+    }
+    vi.stubGlobal('document', { createElement })
+    vi.stubGlobal('window', { addEventListener: vi.fn() })
+    vi.stubGlobal('Option', class {})
+    const send = browser.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>
+    send
+      .mockResolvedValueOnce({
+        ok: true,
+        desktopConnected: false,
+        configured: false,
+        allowed: false,
+        settings: subtitleSettings({ enabled: false }),
+        pages: {},
+        pageUrl: 'https://site.test/',
+        players: [],
+      })
+      .mockResolvedValue({
+        ok: true,
+        desktopConnected: true,
+        configured: true,
+        allowed: true,
+        settings: subtitleSettings({ enabled: true, source: 'en', target: 'zh' }),
+        pages: {},
+        pageUrl: 'https://site.test/',
+        players: [{ frameId: 0, mediaId: 'v1', label: 'Demo', playing: true, area: 1000, tracks: [] }],
+      })
+    try {
+      mountSubtitlePopup(createElement('div') as unknown as HTMLElement, 7)
+      await vi.advanceTimersByTimeAsync(0)
+      const status = nodes.find(node => node.attrs?.role === 'status')
+      const error = nodes.find(node => node.className === 'subtitle-error')
+      const smalls = nodes.filter(node => node.tag === 'small')
+      const [configEl, hintEl] = smalls
+      expect(error.attrs.role).toBe('alert')
+      expect(status.textContent).toBe('桌面端未连接')
+      expect(configEl.hidden).toBe(true)
+      expect(hintEl.hidden).toBe(false)
+
+      // Next poll when desktop is connected + configured + enabled hides the redundant setup hint.
+      await vi.advanceTimersByTimeAsync(1000)
+      expect(status.textContent).toBe('已开启 · 待启动')
+      expect(configEl.hidden).toBe(false)
+      expect(hintEl.hidden).toBe(true)
+    } finally {
+      send.mockReset()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
 })

@@ -611,7 +611,6 @@ let handoffTrackerHydration: Promise<void> | undefined
 let handoffTrackerPolling = false
 let handoffTrackerTimer: ReturnType<typeof setTimeout> | null = null
 let handoffPollDue = 0
-let lastDesktopPingAt = 0
 
 // Paused downloads survive browser restarts, so their Core ownership records
 // must outlive storage.session as well. The alarm rehydrates this local queue.
@@ -1410,7 +1409,6 @@ async function pingDesktop(): Promise<any> {
   const response = takeoverSettingsSync
     ? await takeoverSettingsSync.applyPing(raw)
     : raw
-  if (response?.ok) lastDesktopPingAt = Date.now()
   return response
 }
 
@@ -2125,9 +2123,10 @@ async function offer(resource: MediaResource, chain?: RequestChain, options: Res
     // original ownership unresolved instead of replaying through old admission.
     response = await native({ op: recovering ? 'recover_offer' : 'offer', resource: payload })
   } catch (error) {
-    // A local NativeBridge rejection raised before `port.postMessage` (e.g.
-    // 64-entry queue full or bridge closed) proves a brand-new offer was never
-    // transmitted. Rethrow so `requestDownload` purges the journal and lets the
+    // A pre-send NativeBridge rejection (queue full / bridge closed) or a
+    // permanent host_missing / host_forbidden failure proves Chrome/Firefox
+    // never delivered this brand-new offer to Core. Rethrow so `requestDownload`
+    // purges the journal, reports the actionable Chinese error, and lets the
     // browser transfer resume instead of parking forever as `uncertainOffer`.
     // Recovering an existing journal remains conservative because the original
     // offer may already have reached Core.
@@ -2892,6 +2891,7 @@ export default defineBackground(() => {
         adaptiveInspectionPages.get(tabId)?.abort()
         adaptiveInspectionPages.delete(tabId)
         inspectedAdaptive.releasePrefix(`${tabId}:`)
+        void browser.storage.session.remove(`download-error:${tabId}`).catch(() => undefined)
         await browser.action.setBadgeText({ tabId, text: '' }).catch(() => undefined)
         await clearTabResources(tabId, newKey)
       })().catch(() => undefined)
@@ -2904,6 +2904,7 @@ export default defineBackground(() => {
       adaptiveInspectionPages.get(tabId)?.abort()
       adaptiveInspectionPages.delete(tabId)
       inspectedAdaptive.releasePrefix(`${tabId}:`)
+      void browser.storage.session.remove(`download-error:${tabId}`).catch(() => undefined)
       void browser.action.setBadgeText({ tabId, text: '' }).catch(() => undefined)
       if (changeInfo.url) {
         void clearTabResources(tabId, pageResourceKey(tabId, changeInfo.url)).catch(() => undefined)
@@ -3373,13 +3374,21 @@ export default defineBackground(() => {
     }
   })
 
+  const friendlyTabMessageError = (error: unknown, action: string): string => {
+    const detail = errorText(error)
+    if (/receiving end does not exist|could not establish connection|message port closed|extension context invalidated/i.test(detail)) {
+      return `${action}：当前页面尚未加载扩展脚本（或为浏览器受限页），请刷新网页后重试`
+    }
+    return `${action}：${detail || '请刷新网页后重试'}`
+  }
+
   browser.contextMenus.onClicked.addListener((info, tab) => {
     const frameId = Number((info as any).frameId)
     if (info.menuItemId === CONTEXT_MENU_IDS.downloadSelection) {
       if (tab?.id !== undefined) {
         void browser.tabs.sendMessage(tab.id, { type: 'collect-selection' },
           Number.isInteger(frameId) && frameId >= 0 ? { frameId } : undefined)
-          .catch(error => reportDownloadError(tab.id!, `无法读取选中的链接：${errorText(error)}`))
+          .catch(error => reportDownloadError(tab.id!, friendlyTabMessageError(error, '无法读取选中的链接')))
       }
       return
     }
@@ -3395,7 +3404,7 @@ export default defineBackground(() => {
             }
             throw error
           })
-          .catch(error => reportDownloadError(tab.id!, `无法扫描页面全部链接：${errorText(error)}`))
+          .catch(error => reportDownloadError(tab.id!, friendlyTabMessageError(error, '无法扫描页面全部链接')))
       }
       return
     }
@@ -3438,9 +3447,9 @@ export default defineBackground(() => {
         const targetResource = splitAudioUrl ? { ...resource, audioUrl: splitAudioUrl } : resource
         const response = await pushMedia(isCast ? 'cast' : 'tvbox', targetResource)
         if (!response.ok) return reportDownloadError(tab?.id, response.error)
-      })().catch(error => console.warn(
-        isCast ? 'Wanguan Downloader context cast failed' : 'Wanguan Downloader context TVBox push failed',
-        error,
+      })().catch(error => reportDownloadError(
+        tab?.id,
+        errorText(error) || (isCast ? '投屏失败，请检查桌面端连接' : '推送到 TVBox 失败，请检查桌面端连接'),
       ))
       return
     }
@@ -3774,10 +3783,16 @@ export default defineBackground(() => {
         let sentCount = 0
         let failedCount = 0
         let firstError = ''
+        let abortBatchReason = ''
         for (const rawItem of rawItems) {
           if (!rawItem || typeof rawItem !== 'object' || !rawItem.url) continue
           const resource = await resolveTrustedActionResource(rawItem, pageSender)
           const selectionKey = downloadSelectionKey(resource)
+          if (abortBatchReason) {
+            failedCount += 1
+            results.push({ id: resource.id, selectionKey, ok: false, error: abortBatchReason })
+            continue
+          }
           try {
             const response = await requestDownload(resource, undefined, {
               allowUnverified: true,
@@ -3798,12 +3813,26 @@ export default defineBackground(() => {
                 ownership_uncertain: Boolean(response?.ownership_uncertain),
                 error: errMsg,
               })
+              const errCode = String(response?.error_code || response?.code || '').trim().toLowerCase()
+              const isTransportFailure = Boolean(response?.ownership_uncertain)
+                || response?.transport_error === true
+                || classifyEngineConnectionState(response) === 'host_missing'
+                || errCode === 'core_unreachable'
+                || errCode === 'host_disconnected'
+                || errCode === 'host_missing'
+                || errCode === 'host_forbidden'
+              if (isTransportFailure) {
+                abortBatchReason = errMsg
+              }
             }
           } catch (error) {
             failedCount += 1
             const errMsg = errorText(error) || '发送到桌面端失败'
             if (!firstError) firstError = errMsg
             results.push({ id: resource.id, selectionKey, ok: false, error: errMsg })
+            if (isDefiniteUnsentNativeError(error) || error instanceof NativeHostError) {
+              abortBatchReason = errMsg
+            }
           }
         }
         return {
@@ -3954,7 +3983,6 @@ export default defineBackground(() => {
           sendResponse({
             ok: false,
             ...(code ? { code, error_code: code } : {}),
-            reconnecting: lastDesktopPingAt > 0 && Date.now() - lastDesktopPingAt < 90_000,
             error: errorText(error),
           })
         })

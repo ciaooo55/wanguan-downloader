@@ -166,12 +166,21 @@ impl Player {
         {
             let mut inner = self.inner.lock().map_err(|_| "player lock")?;
             if let Backend::Child(child) = &mut *inner {
-                child.request(
+                match child.request(
                     "finish_download",
                     Some(serde_json::json!({ "path": path, "title": title })),
-                )?;
-                *self.last_url.lock().map_err(|_| "player lock")? = path.into();
-                return Ok(());
+                ) {
+                    Ok(_) => {
+                        *self.last_url.lock().map_err(|_| "player lock")? = path.into();
+                        return Ok(());
+                    }
+                    Err(_) if child.requests.is_none() => {
+                        // 子进程已退出，不再持有分片或媒体句柄；行为与 Backend::Mpv 退出一致。
+                        *inner = Backend::Idle;
+                        return Ok(());
+                    }
+                    Err(error) => return Err(error),
+                }
             }
         }
         let metadata = self.metadata();
@@ -355,14 +364,21 @@ impl Player {
             return PlayerMetadata::default();
         };
         if let Backend::Child(child) = &mut *inner {
-            return child
-                .request("metadata", None)
-                .ok()
-                .and_then(|value| serde_json::from_value(value).ok())
-                .unwrap_or_else(|| PlayerMetadata {
+            return match child.request("metadata", None) {
+                Ok(value) => serde_json::from_value(value).unwrap_or_else(|_| PlayerMetadata {
                     session_active: Some(false),
                     ..PlayerMetadata::default()
-                });
+                }),
+                Err(_) => {
+                    if child.requests.is_none() {
+                        *inner = Backend::Idle;
+                    }
+                    PlayerMetadata {
+                        session_active: Some(false),
+                        ..PlayerMetadata::default()
+                    }
+                }
+            };
         }
         if matches!(&*inner, Backend::Mpv(session) if mpv_has_shutdown(session)) {
             *inner = Backend::Idle;
@@ -449,10 +465,15 @@ impl Player {
             let mut inner = self.inner.lock().map_err(|_| "player lock")?;
             self.ensure_backend(&mut inner)?;
             if let Backend::Child(child) = &mut *inner {
-                child.request(
+                if let Err(error) = child.request(
                     "embed",
                     Some(serde_json::json!({"parent":parent,"x":x,"y":y,"w":w,"h":h})),
-                )?;
+                ) {
+                    if child.requests.is_none() {
+                        *inner = Backend::Idle;
+                    }
+                    return Err(error);
+                }
                 return Ok(());
             }
         }
@@ -570,7 +591,12 @@ impl Player {
     pub fn detach_embed(&self) -> Result<(), String> {
         let mut inner = self.inner.lock().map_err(|_| "player lock")?;
         if let Backend::Child(child) = &mut *inner {
-            child.request("detach_embed", None)?;
+            if let Err(error) = child.request("detach_embed", None) {
+                if child.requests.is_none() {
+                    *inner = Backend::Idle;
+                }
+                return Err(error);
+            }
             return Ok(());
         }
         #[cfg(windows)]
@@ -598,7 +624,12 @@ impl Player {
     pub fn hide_embed(&self) -> Result<(), String> {
         let mut inner = self.inner.lock().map_err(|_| "player lock")?;
         if let Backend::Child(child) = &mut *inner {
-            child.request("hide_embed", None)?;
+            if let Err(error) = child.request("hide_embed", None) {
+                if child.requests.is_none() {
+                    *inner = Backend::Idle;
+                }
+                return Err(error);
+            }
             return Ok(());
         }
         #[cfg(windows)]
@@ -658,9 +689,18 @@ impl Player {
                     Ok(())
                 }
             }
-            Backend::Child(child) => child
-                .request("mpv", Some(serde_json::json!({ "command": command })))
-                .map(|_| ()),
+            Backend::Child(child) => {
+                if let Err(error) =
+                    child.request("mpv", Some(serde_json::json!({ "command": command })))
+                {
+                    if child.requests.is_none() {
+                        *inner = Backend::Idle;
+                    }
+                    Err(error)
+                } else {
+                    Ok(())
+                }
+            }
             Backend::Idle => {
                 if null_backend_enabled() {
                     Ok(())

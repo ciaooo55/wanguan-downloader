@@ -110,18 +110,47 @@ pub(super) fn expand_segment_base(
     if range.length > MAX_SIDX_BYTES {
         return Err("DASH SIDX exceeds index byte limit".into());
     }
-    if read_control(control) != "run" {
-        return Err(control_stop_error(control));
-    }
-    let bytes = crate::http_engine::fetch_index_bytes_range(
-        &track.base_url,
-        headers,
-        proxy,
-        range.start,
-        range.length,
-        control,
-    )
-    .map_err(|error| error.to_string())?;
+    let mut attempt = 0u32;
+    let bytes = loop {
+        attempt += 1;
+        if read_control(control) != "run" {
+            return Err(control_stop_error(control));
+        }
+        match crate::http_engine::fetch_index_bytes_range(
+            &track.base_url,
+            headers,
+            proxy,
+            range.start,
+            range.length,
+            control,
+        ) {
+            Ok(bytes) => break bytes,
+            Err(error) => {
+                if read_control(control) != "run" {
+                    return Err(control_stop_error(control));
+                }
+                let message = error.to_string();
+                let retryable = crate::media::transfer::is_transient_manifest_error(&message)
+                    || message.contains("incomplete response body");
+                if attempt < 3 && retryable {
+                    let delay = if cfg!(test) {
+                        std::time::Duration::from_millis(1)
+                    } else {
+                        std::time::Duration::from_millis(400 * u64::from(attempt))
+                    };
+                    sleep_checked(delay, || {
+                        if read_control(control) != "run" {
+                            Err(control_stop_error(control))
+                        } else {
+                            Ok(())
+                        }
+                    })?;
+                    continue;
+                }
+                return Err(message);
+            }
+        }
+    };
     let segments = parse_sidx(&bytes, range.start)?;
     if track.base_url.len().saturating_mul(segments.len()) > crate::media::MAX_EXPANDED_MEDIA_BYTES
     {

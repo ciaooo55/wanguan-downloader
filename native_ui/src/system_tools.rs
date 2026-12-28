@@ -615,7 +615,6 @@ impl SystemTools {
                 .cloned()
                 .collect::<Vec<_>>()
                 .join("\n\n"),
-            "updates" if self.update.borrow().is_empty() => tr!("尚未检查更新", "No update check yet").into(),
             "updates" => self.update.borrow().clone(),
             _ if self.about_showing_legal.get() => {
                 let install_root = (self.hooks.install_root)();

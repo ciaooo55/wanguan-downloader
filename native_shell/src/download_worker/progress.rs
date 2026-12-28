@@ -62,18 +62,12 @@ pub(super) fn task_failure_from_error(
             "CHECKSUM_FAILED".into(),
             "文件校验未通过，请重新下载或确认发布方提供的校验值".into(),
         )
-    } else if lower.contains("no space")
-        || lower.contains("disk full")
-        || lower.contains("磁盘空间")
-    {
+    } else if is_disk_full_error(&lower) {
         (
             "DISK_FULL".into(),
             "清理保存盘空间或更换下载目录后重试".into(),
         )
-    } else if lower.contains("access denied")
-        || lower.contains("permission denied")
-        || lower.contains("拒绝访问")
-    {
+    } else if is_output_permission_error(&lower) {
         (
             "OUTPUT_PERMISSION".into(),
             "更换到当前用户可写的下载目录后重试".into(),
@@ -259,6 +253,48 @@ pub(super) fn is_auto_retryable_task_failure(failure_code: &str, error: &str) ->
         return false;
     }
     extract_http_status(error).is_none_or(crate::http_engine::retryable_http_status)
+}
+
+fn contains_os_error(lower: &str, code: u32) -> bool {
+    let needle = format!("os error {code}");
+    let bytes = lower.as_bytes();
+    let mut offset = 0;
+    while let Some(pos) = lower[offset..].find(&needle) {
+        let after = offset + pos + needle.len();
+        if after >= bytes.len() || !bytes[after].is_ascii_digit() {
+            return true;
+        }
+        offset = after;
+    }
+    false
+}
+
+pub(crate) fn is_disk_full_error(lower: &str) -> bool {
+    lower.contains("no space")
+        || lower.contains("not enough space")
+        || lower.contains("disk full")
+        || lower.contains("disk is full")
+        || lower.contains("磁盘空间")
+        || lower.contains("磁盘已满")
+        || contains_os_error(lower, 112)
+        || contains_os_error(lower, 39)
+}
+
+pub(crate) fn is_output_permission_error(lower: &str) -> bool {
+    lower.contains("access denied")
+        || lower.contains("access is denied")
+        || lower.contains("permission denied")
+        || lower.contains("拒绝访问")
+        || lower.contains("write protect")
+        || lower.contains("写入保护")
+        || lower.contains("read-only file system")
+        || (!lower.contains("input/output error") && contains_os_error(lower, 5))
+        || contains_os_error(lower, 19)
+}
+
+pub(crate) fn is_local_storage_error(error: &str) -> bool {
+    let lower = error.to_ascii_lowercase();
+    is_disk_full_error(&lower) || is_output_permission_error(&lower)
 }
 
 /// Every transport words a size disagreement differently, so the classifier has

@@ -116,8 +116,9 @@ export class NativeBridgeError extends Error {
   }
 }
 
-export function isDefiniteUnsentNativeError(error: unknown): error is NativeBridgeError {
-  return error instanceof NativeBridgeError && error.definiteUnsent === true
+export function isDefiniteUnsentNativeError(error: unknown): error is NativeBridgeError | NativeHostError {
+  return (error instanceof NativeBridgeError && error.definiteUnsent === true)
+    || (error instanceof NativeHostError && (error.code === 'host_missing' || error.code === 'host_forbidden'))
 }
 
 export function nativeDisconnectError(detail: string): NativeHostError {
@@ -449,7 +450,9 @@ export class NativeBridge {
       this.pump()
       return
     }
-    if (request && request.retriesRemaining > 0 && !this.closed) {
+    const permanentHostError = error instanceof NativeHostError
+      && (error.code === 'host_missing' || error.code === 'host_forbidden')
+    if (request && request.retriesRemaining > 0 && !this.closed && !permanentHostError) {
       request.retriesRemaining -= 1
       request.startedAt = undefined
       this.active = null
