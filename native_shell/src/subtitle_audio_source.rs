@@ -417,7 +417,7 @@ fn build_ffmpeg_decode_command(
         "-nostdin",
         "-protocol_whitelist",
         ffmpeg_protocol_whitelist(http_proxy.is_some()),
-        "-follow_redirects",
+        "-max_redirects",
         "0",
         "-rw_timeout",
         "10000000",
@@ -954,8 +954,8 @@ mod tests {
             .collect();
         let pos = args
             .iter()
-            .position(|a| a == "-follow_redirects")
-            .expect("missing -follow_redirects flag");
+            .position(|a| a == "-max_redirects")
+            .expect("missing -max_redirects flag");
         assert_eq!(args[pos + 1], "0");
 
         // Loopback audio must bypass global manual proxy; explicit proxy overrides ambient policy.
