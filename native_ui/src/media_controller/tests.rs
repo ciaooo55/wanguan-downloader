@@ -568,3 +568,133 @@ fn escape_closes_options_drawer_before_exiting_fullscreen_and_click_keeps_space_
     );
     player.hide().unwrap();
 }
+
+#[test]
+fn notice_clears_on_successful_control_new_session_and_external_inactive() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let main = WorkbenchWindow::new().unwrap();
+    let ids = Rc::new(Cell::new(0));
+    let controller = MediaController::new(
+        main,
+        Rc::new(|_| true),
+        Rc::new(move || {
+            let id = ids.get() + 1;
+            ids.set(id);
+            id
+        }),
+    );
+    controller.event(&track_event(1, "English"));
+    let player = controller.player.borrow().as_ref().unwrap().clone_strong();
+
+    // Control error sets notice; subsequent successful control clears it.
+    controller.action("pause");
+    let first_id = *controller.pending_controls.borrow().iter().next().unwrap();
+    controller.response(&CorePipeResponse::Error {
+        request_id: Some(first_id),
+        code: "busy".into(),
+        message: "temporary error".into(),
+    });
+    assert_eq!(player.get_notice().as_str(), "temporary error");
+
+    controller.action("pause");
+    let second_id = *controller.pending_controls.borrow().iter().next().unwrap();
+    controller.response(&CorePipeResponse::Events {
+        request_id: second_id,
+        events: Vec::new(),
+    });
+    assert_eq!(
+        player.get_notice().as_str(),
+        "",
+        "successful control reply must clear previous notice"
+    );
+
+    // A stale error must also clear on new session generation and external active=false (plus closing options).
+    controller.notice("stale error");
+    player.set_options_open(true);
+    let inactive_event: EventEnvelope = serde_json::from_value(serde_json::json!({
+        "sequence": 2,
+        "event": {
+            "kind": "player_session",
+            "active": false,
+            "session_generation": 42,
+            "status": "IDLE",
+            "title": "",
+            "duration_seconds": 0.0,
+            "position_seconds": 0.0,
+            "tracks": []
+        }
+    }))
+    .unwrap();
+    controller.event(&inactive_event);
+    assert_eq!(player.get_notice().as_str(), "");
+    assert!(!player.get_options_open());
+
+    controller.notice("stale before new session");
+    let next_session_event: EventEnvelope = serde_json::from_value(serde_json::json!({
+        "sequence": 3,
+        "event": {
+            "kind": "player_session",
+            "active": true,
+            "session_generation": 43,
+            "task_id": "t2",
+            "status": "PLAYING",
+            "title": "Next",
+            "duration_seconds": 60.0,
+            "position_seconds": 0.0,
+            "tracks": []
+        }
+    }))
+    .unwrap();
+    controller.event(&next_session_event);
+    assert_eq!(player.get_notice().as_str(), "");
+
+    // PlayerEmbed success clears an embed error but MUST preserve an active control error.
+    let host = VideoHost {
+        parent: Some(100),
+        x: 0,
+        y: 0,
+        width: 640,
+        height: 360,
+    };
+    controller
+        .pending_embed
+        .replace(Some((901, 43, host.clone())));
+    controller.response(&CorePipeResponse::Error {
+        request_id: Some(901),
+        code: "embed_failed".into(),
+        message: "视频画面初始化失败".into(),
+    });
+    assert_eq!(player.get_notice().as_str(), "视频画面初始化失败");
+    controller
+        .pending_embed
+        .replace(Some((902, 43, host.clone())));
+    controller.response(&CorePipeResponse::Events {
+        request_id: 902,
+        events: Vec::new(),
+    });
+    assert_eq!(
+        player.get_notice().as_str(),
+        "",
+        "embed success must clear a previous embed error"
+    );
+
+    controller.action("pause");
+    let ctrl_id = *controller.pending_controls.borrow().iter().next().unwrap();
+    controller.response(&CorePipeResponse::Error {
+        request_id: Some(ctrl_id),
+        code: "busy".into(),
+        message: "暂停失败，请重试".into(),
+    });
+    assert_eq!(player.get_notice().as_str(), "暂停失败，请重试");
+    controller.pending_embed.replace(Some((903, 43, host)));
+    controller.response(&CorePipeResponse::Events {
+        request_id: 903,
+        events: Vec::new(),
+    });
+    assert_eq!(
+        player.get_notice().as_str(),
+        "暂停失败，请重试",
+        "embed success must NOT clear an unrelated PlayerControl error"
+    );
+    player.hide().unwrap();
+}

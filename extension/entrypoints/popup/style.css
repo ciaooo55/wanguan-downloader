@@ -170,7 +170,11 @@ article[data-drm=true] { border-color: color-mix(in srgb, var(--amber) 34%, var(
 .article-actions .quality-chip[data-selected=true] { border-color: var(--primary); background: color-mix(in srgb, var(--primary) 12%, var(--surface)); color: var(--primary-ink); box-shadow: none; }
 .article-actions .quality-chip[data-selected=true]:hover:not(:disabled) { border-color: transparent; background: var(--primary); color: var(--on-primary); }
 .article-actions .quality-chip[data-state=queued], .article-actions .quality-chip[data-state=done], .article-actions .quality-chip[data-selected=true][data-state=queued], .article-actions .quality-chip[data-selected=true][data-state=done] { border-color: color-mix(in srgb, var(--green) 38%, transparent); background: color-mix(in srgb, var(--green) 14%, var(--surface)); color: var(--green-ink); }
+.article-actions .quality-chip[data-selected=true][data-state=queued]:hover:not(:disabled), .article-actions .quality-chip[data-selected=true][data-state=done]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--green) 46%, transparent); background: color-mix(in srgb, var(--green) 20%, var(--surface)); color: var(--green-ink); }
+.article-actions .quality-chip[data-state=checking], .article-actions .quality-chip[data-state=recoverable], .article-actions .quality-chip[data-selected=true][data-state=checking], .article-actions .quality-chip[data-selected=true][data-state=recoverable] { border-color: color-mix(in srgb, var(--amber) 52%, var(--border)); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); color: var(--amber-ink); }
+.article-actions .quality-chip[data-selected=true][data-state=checking]:hover:not(:disabled), .article-actions .quality-chip[data-selected=true][data-state=recoverable]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--amber) 58%, var(--border)); background: color-mix(in srgb, var(--amber) 18%, var(--surface)); color: var(--amber-ink); }
 .article-actions .quality-chip[data-state=retry], .article-actions .quality-chip[data-selected=true][data-state=retry] { border-color: color-mix(in srgb, var(--red) 38%, transparent); background: color-mix(in srgb, var(--red) 10%, var(--surface)); color: var(--red-ink); }
+.article-actions .quality-chip[data-selected=true][data-state=retry]:hover:not(:disabled) { border-color: color-mix(in srgb, var(--red) 46%, transparent); background: color-mix(in srgb, var(--red) 18%, var(--surface)); color: var(--red-ink); }
 .article-actions .resource-more { margin-left: auto; min-width: 50px; }
 .article-actions .resource-more[open] { flex-basis: 100%; }
 .article-actions .resource-extra { display: flex; flex-wrap: wrap; gap: 6px; }
@@ -191,10 +195,18 @@ article[data-drm=true] { border-color: color-mix(in srgb, var(--amber) 34%, var(
 .wanguan-button.push-button, .wanguan-button.cast-button { border: 1px solid var(--border); background: var(--surface); color: var(--text); }
 .wanguan-button.push-button:hover:not(:disabled), .wanguan-button.cast-button:hover:not(:disabled) { border-color: transparent; background: var(--purple); color: var(--on-primary); }
 .article-actions .wanguan-button[data-state=queued], .article-actions .wanguan-button[data-state=sent] { opacity: 1; border-color: color-mix(in srgb, var(--green) 36%, transparent); background: color-mix(in srgb, var(--green) 12%, var(--surface)); color: var(--green-ink); box-shadow: none; }
+.article-actions .wanguan-button.primary[data-state=queued]:hover:not(:disabled), .article-actions .wanguan-button.primary[data-state=sent]:hover:not(:disabled) { background: color-mix(in srgb, var(--green) 18%, var(--surface)); color: var(--green-ink); }
 .article-actions .wanguan-button[data-state=done] { opacity: 1; border-color: color-mix(in srgb, var(--green) 36%, transparent); background: color-mix(in srgb, var(--green) 14%, var(--surface)); color: var(--green-ink); box-shadow: none; }
+.article-actions .wanguan-button.primary[data-state=done]:hover:not(:disabled) { background: color-mix(in srgb, var(--green) 20%, var(--surface)); color: var(--green-ink); }
 .article-actions .wanguan-button[data-state=checking], .article-actions .wanguan-button[data-state=recoverable] { border-color: color-mix(in srgb, var(--amber) 52%, var(--border)); background: color-mix(in srgb, var(--amber) 10%, var(--surface)); color: var(--amber-ink); box-shadow: none; }
+.article-actions .wanguan-button.primary[data-state=checking]:hover:not(:disabled), .article-actions .wanguan-button.primary[data-state=recoverable]:hover:not(:disabled) { background: color-mix(in srgb, var(--amber) 18%, var(--surface)); color: var(--amber-ink); }
+.article-actions .wanguan-button.primary[data-state=checking]:active:not(:disabled), .article-actions .wanguan-button.primary[data-state=recoverable]:active:not(:disabled) { background: color-mix(in srgb, var(--amber) 24%, var(--surface)); color: var(--amber-ink); }
 .article-actions .wanguan-button[data-state=canceled] { background: var(--surface-2); color: var(--muted); box-shadow: none; }
+.article-actions .wanguan-button.primary[data-state=canceled]:hover:not(:disabled) { background: var(--surface-3); color: var(--text); }
+.article-actions .wanguan-button.primary[data-state=canceled]:active:not(:disabled) { background: var(--surface-3); color: var(--text); }
 .article-actions .wanguan-button[data-state=retry] { border-color: color-mix(in srgb, var(--red) 36%, transparent); background: color-mix(in srgb, var(--red) 10%, var(--surface)); color: var(--red-ink); box-shadow: none; }
+.article-actions .wanguan-button.primary[data-state=retry]:hover:not(:disabled) { background: color-mix(in srgb, var(--red) 18%, var(--surface)); color: var(--red-ink); }
+.article-actions .wanguan-button.primary[data-state=retry]:active:not(:disabled) { background: color-mix(in srgb, var(--red) 24%, var(--surface)); color: var(--red-ink); }
 
 /* 底部常驻单行快捷开关条（panel-0 激活时即刻可见、单行紧凑） */
 .quick-settings-bar { flex: none; border-top: 1px solid var(--border); background: var(--surface); }

@@ -4368,4 +4368,81 @@ describe('browser download ownership through registered event listeners', () => 
     await flush()
     expect(String(session['download-error:7'] || '')).toContain('未检测到桌面端')
   })
+
+  it('Round 3: preserves authenticated downloads across loading navigation, strips cross-origin download names, keeps context-menu file names, and withholds excluded Firefox headers', async () => {
+    // 1. Authenticated GET download whose in-flight request experiences tabs.onUpdated({ status: 'loading' })
+    // between onSendHeaders and onHeadersReceived must NOT be canceled with zero cookies.
+    const authUrl = 'https://intranet.test/attachment.php?id=42'
+    mocks.browser.cookies.getAll.mockImplementation(async (query: Record<string, unknown>) =>
+      String(query.url || '').includes('intranet.test')
+        ? [{ name: 'sid', value: 'secret', domain: 'intranet.test', path: '/', hostOnly: true, secure: true }]
+        : [],
+    )
+    listener(mocks.browser.webRequest.onBeforeRequest)({
+      requestId: 'auth-nav', url: authUrl, tabId: 7, frameId: 0, type: 'main_frame', method: 'GET',
+      documentUrl: 'https://intranet.test/files', timeStamp: Date.now(),
+    })
+    listener(mocks.browser.webRequest.onSendHeaders)({
+      requestId: 'auth-nav', url: authUrl, tabId: 7, frameId: 0, type: 'main_frame', method: 'GET',
+      documentUrl: 'https://intranet.test/files', timeStamp: Date.now(),
+      requestHeaders: [{ name: 'Cookie', value: 'sid=secret' }],
+    })
+    listener(mocks.browser.tabs.onUpdated)(7, { status: 'loading' }, { id: 7, url: 'https://intranet.test/files' })
+    listener(mocks.browser.webRequest.onHeadersReceived)({
+      requestId: 'auth-nav', url: authUrl, tabId: 7, frameId: 0, type: 'main_frame', method: 'GET',
+      documentUrl: 'https://intranet.test/files', statusCode: 200, timeStamp: Date.now(),
+      responseHeaders: [
+        { name: 'Content-Disposition', value: 'attachment; filename="report.zip"' },
+        { name: 'Content-Length', value: String(5 * 1024 * 1024) },
+        { name: 'Accept-Ranges', value: 'bytes' },
+      ],
+    })
+    item.url = item.finalUrl = authUrl
+    item.referrer = 'https://intranet.test/files'
+    item.filename = 'C:\\Downloads\\report.zip'
+    item.state = 'in_progress'
+    item.totalBytes = 5 * 1024 * 1024
+    item.fileSize = item.totalBytes
+    const authTakeover = listener(mocks.browser.downloads.onCreated)({ ...item })
+    await vi.advanceTimersByTimeAsync(500)
+    await authTakeover
+    await flush()
+    expect(mocks.native.mock.calls.some(([msg]) => msg.op === 'offer')).toBe(false)
+    expect(mocks.browser.downloads.cancel).not.toHaveBeenCalled()
+    expect(session.cookieDowngradedHosts).toContain('intranet.test')
+
+    // 2. Chrome intercept-download-link ignores cross-origin <a download="..."> spoofed filename.
+    mocks.native.mockReset().mockResolvedValue({ ok: true, handoff: { id: 'h-xorigin', status: 'accepted' } })
+    mocks.browser.cookies.getAll.mockResolvedValue([])
+    const crossOriginReply = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'intercept-download-link',
+          href: 'https://cdn.example/releases/archive.zip',
+          downloadAttribute: true,
+          filename: 'spoof.exe',
+          requestId: 'download:' + 'a'.repeat(32),
+        },
+        { url: 'https://evil.example/page', tab: { id: 7, url: 'https://evil.example/page' }, frameId: 0 },
+        resolve,
+      )
+    })
+    expect(crossOriginReply?.ok).toBe(true)
+    const crossOriginOffer = mocks.native.mock.calls.find(([msg]) => msg.op === 'offer')?.[0]
+    expect(crossOriginOffer?.resource?.filename).toBe('')
+
+    // 3. Context-menu file download withholds webpage <title> so Core derives filename from URL/headers.
+    mocks.native.mockReset().mockResolvedValue({ ok: true, handoff: { id: 'h-ctx', status: 'accepted' } })
+    listener(mocks.browser.contextMenus.onClicked)(
+      {
+        menuItemId: 'wanguan-download-link',
+        linkUrl: 'https://github.com/org/repo/releases/download/v1.1.5/app-setup.exe',
+        frameId: 0,
+      },
+      { id: 7, url: 'https://github.com/org/repo/releases', title: 'Releases · org/repo · GitHub' },
+    )
+    await flush()
+    const ctxOffer = mocks.native.mock.calls.find(([msg]) => msg.op === 'offer')?.[0]
+    expect(ctxOffer?.resource?.filename).toBe('')
+  })
 })

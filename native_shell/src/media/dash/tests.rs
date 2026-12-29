@@ -5624,3 +5624,132 @@ fn expand_segment_base_retries_transient_http_503_sidx_fetch() {
     let _ = server.join();
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn live_dash_subtitles_skip_404_segment_defer_merge_and_finalize_cached_on_finish() {
+    use std::io::Write;
+    use std::net::TcpListener;
+    use std::sync::{
+        atomic::{AtomicUsize, Ordering},
+        Arc,
+    };
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let seg1_hits = Arc::new(AtomicUsize::new(0));
+    let seg1_hits_srv = Arc::clone(&seg1_hits);
+    let server = std::thread::spawn(move || {
+        // Expect: seg0 (200), seg1 (404), seg2 (200); on reload 2, seg1 must be skipped, seg3 fetched if run.
+        for _ in 0..3 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 1024];
+            let n = std::io::Read::read(&mut stream, &mut req_buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            let line = req.lines().next().unwrap_or("");
+            if line.contains("/sub0.vtt") {
+                let body = "WEBVTT\n\n00:00:00.000 --> 00:00:02.000\nFirst cue\n";
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            } else if line.contains("/sub1.vtt") {
+                seg1_hits_srv.fetch_add(1, Ordering::SeqCst);
+                let _ = stream.write_all(
+                    b"HTTP/1.1 404 Not Found\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                );
+            } else if line.contains("/sub2.vtt") {
+                let body = "WEBVTT\n\n00:00:04.000 --> 00:00:06.000\nThird cue\n";
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            }
+        }
+    });
+
+    let dir = std::env::temp_dir().join(format!(
+        "wanguan-dash-live-sub-r3-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let control = dir.join("control");
+    fs::write(&control, "run").unwrap();
+
+    let mut vod = DashCheckpoint::load(&dir);
+    let mut failed_segments = std::collections::HashSet::new();
+    let mut track = Representation {
+        id: "sub-en".into(),
+        lang: "en".into(),
+        mime: "text/vtt".into(),
+        media: vec![
+            format!("http://{addr}/sub0.vtt"),
+            format!("http://{addr}/sub1.vtt"),
+            format!("http://{addr}/sub2.vtt"),
+        ],
+        media_ranges: vec![None, None, None],
+        media_durations: vec![2.0, 2.0, 2.0],
+        ..Default::default()
+    };
+
+    // LiveCapture fetches seg0 + skips 404 seg1 + fetches seg2, and does NOT merge yet.
+    save_dash_subtitles_with_mode(
+        &dir,
+        std::slice::from_ref(&track),
+        &HashMap::new(),
+        "",
+        &control,
+        &mut vod,
+        DashSubtitleMode::LiveCapture,
+        &mut failed_segments,
+    )
+    .unwrap();
+    assert!(!dir.join("subs/en.vtt").exists());
+    assert_eq!(seg1_hits.load(Ordering::SeqCst), 1);
+
+    // Repeating LiveCapture must NOT re-fetch cached seg0/seg2 OR dead 404 seg1.
+    save_dash_subtitles_with_mode(
+        &dir,
+        std::slice::from_ref(&track),
+        &HashMap::new(),
+        "",
+        &control,
+        &mut vod,
+        DashSubtitleMode::LiveCapture,
+        &mut failed_segments,
+    )
+    .unwrap();
+    assert_eq!(seg1_hits.load(Ordering::SeqCst), 1);
+
+    // User clicks Stop & Save ("finish") with an uncached seg3 still in the manifest:
+    // LiveFinish must merge already-cached seg0 & seg2 without attempting network fetches.
+    track.media.push(format!("http://{addr}/sub3.vtt"));
+    track.media_ranges.push(None);
+    track.media_durations.push(2.0);
+    fs::write(&control, "finish").unwrap();
+    save_dash_subtitles_with_mode(
+        &dir,
+        std::slice::from_ref(&track),
+        &HashMap::new(),
+        "",
+        &control,
+        &mut vod,
+        DashSubtitleMode::LiveFinish,
+        &mut failed_segments,
+    )
+    .unwrap();
+    let merged = fs::read_to_string(dir.join("subs/en.vtt")).unwrap();
+    assert!(merged.contains("First cue"), "{merged}");
+    assert!(merged.contains("Third cue"), "{merged}");
+
+    let _ = server.join();
+    let _ = fs::remove_dir_all(dir);
+}

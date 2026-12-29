@@ -474,7 +474,20 @@ fn download_hls_scoped_with_control(
             _ => {}
         }
         if live && options.download_subtitles {
-            live_subs.capture(headers, proxy, task_dir, control);
+            match live_subs.capture(headers, proxy, task_dir, control) {
+                Ok(()) => {}
+                Err(error) if error == "canceled" || live_ctl.effective_action() == "cancel" => {
+                    return Err("canceled".into());
+                }
+                Err(error) if error == "paused" || live_ctl.effective_action() == "pause" => {
+                    timeline.persist(task_dir, playlist.target_duration)?;
+                    return Err("paused".into());
+                }
+                Err(error) if error == "finish" || live_ctl.effective_action() == "finish" => {
+                    break;
+                }
+                Err(_) => {}
+            }
         }
         if live {
             timeline.observe_playlist(&playlist);
@@ -1014,21 +1027,75 @@ fn download_hls_scoped_with_control(
         let staged = task_dir.join(REMUX_STAGING_TS);
         concat_files(&files, &staged)?;
         let muxed = task_dir.join("muxed.mp4");
-        let mux_result = mux_av_with_offset(
+        match mux_av_with_offset(
             &staged,
             audio_merged.as_deref(),
             &subtitles,
             &muxed,
             merge_control,
             audio_offset,
-        );
-        let _ = fs::remove_file(&staged);
-        mux_result?;
-        if let Some(audio) = &audio_merged {
-            let _ = fs::remove_file(audio);
+        ) {
+            Ok(()) => {
+                let _ = fs::remove_file(&staged);
+                if let Some(audio) = &audio_merged {
+                    let _ = fs::remove_file(audio);
+                }
+                return Ok(muxed);
+            }
+            Err(error) if error == "paused" || error == "canceled" => {
+                let _ = fs::remove_file(&staged);
+                return Err(error);
+            }
+            Err(error) if !subtitles.is_empty() => {
+                eprintln!(
+                    "HLS subtitle mux failed, preserving video and sidecar subtitles: {error}"
+                );
+                if let Some(audio) = audio_merged.as_deref() {
+                    let retry = mux_av_with_offset(
+                        &staged,
+                        Some(audio),
+                        &[],
+                        &muxed,
+                        merge_control,
+                        audio_offset,
+                    );
+                    let _ = fs::remove_file(&staged);
+                    retry?;
+                    let _ = fs::remove_file(audio);
+                    return Ok(muxed);
+                }
+                // 外挂字幕封装失败且无独立音轨时，回落到纯视频 TS→MP4 无损重封装或保留拼接 TS。
+                if options.remux_ts_to_mp4 && super::merge::locate_ffmpeg().is_some() {
+                    match super::merge::remux_ts_to_mp4_opts(&staged, &output, merge_control, true)
+                    {
+                        Ok(()) => {
+                            let _ = fs::remove_file(&staged);
+                            return Ok(output);
+                        }
+                        Err(remux_err) if remux_err == "paused" || remux_err == "canceled" => {
+                            let _ = fs::remove_file(&staged);
+                            return Err(remux_err);
+                        }
+                        Err(remux_err) => {
+                            eprintln!(
+                                "HLS TS→MP4 remux fallback failed, keeping concatenated TS: {remux_err}"
+                            );
+                        }
+                    }
+                }
+                if let Err(replace_error) = crate::atomic_replace::replace_file(&staged, &output) {
+                    let _ = fs::remove_file(&staged);
+                    return Err(replace_error.to_string());
+                }
+                return Ok(output);
+            }
+            Err(error) => {
+                let _ = fs::remove_file(&staged);
+                return Err(error);
+            }
         }
-        return Ok(muxed);
     }
+    let mut used_ts_fallback = false;
     if can_concat && options.remux_ts_to_mp4 && super::merge::locate_ffmpeg().is_some() {
         // 可选：先拼接到 merged.ts，再无损重封装为 MP4；FFmpeg 失败时回落为原拼接结果。
         let staged = task_dir.join(REMUX_STAGING_TS);
@@ -1048,6 +1115,7 @@ fn download_hls_scoped_with_control(
                     let _ = fs::remove_file(&staged);
                     return Err(replace_error.to_string());
                 }
+                used_ts_fallback = true;
             }
         }
     } else if can_concat {
@@ -1071,25 +1139,56 @@ fn download_hls_scoped_with_control(
                 // 插播广告等不连续段可能改变分辨率，MP4 无法容纳时保留拼接后的 TS。
                 eprintln!("HLS discontinuity merge failed, keeping concatenated TS: {error}");
                 concat_files(&files, &output)?;
+                used_ts_fallback = true;
             }
         }
     }
     if needs_final_mux {
+        if used_ts_fallback && audio_merged.is_none() {
+            // 已回落为原生拼接 TS，跳过 MP4 内嵌字幕封装，保留外置字幕文件。
+            return Ok(output);
+        }
         let muxed = task_dir.join("muxed.mp4");
-        let mux_result = mux_av_with_offset(
+        let embed_subs: &[PathBuf] = if used_ts_fallback { &[] } else { &subtitles };
+        match mux_av_with_offset(
             &output,
             audio_merged.as_deref(),
-            &subtitles,
+            embed_subs,
             &muxed,
             merge_control,
             audio_offset,
-        );
-        let _ = fs::remove_file(&output);
-        mux_result?;
-        if let Some(audio) = &audio_merged {
-            let _ = fs::remove_file(audio);
+        ) {
+            Ok(()) => {
+                let _ = fs::remove_file(&output);
+                if let Some(audio) = &audio_merged {
+                    let _ = fs::remove_file(audio);
+                }
+                return Ok(muxed);
+            }
+            Err(error) if error == "paused" || error == "canceled" => {
+                return Err(error);
+            }
+            Err(error) if !embed_subs.is_empty() => {
+                eprintln!(
+                    "HLS final subtitle mux failed, preserving merged video and sidecar subtitles: {error}"
+                );
+                if let Some(audio) = audio_merged.as_deref() {
+                    mux_av_with_offset(
+                        &output,
+                        Some(audio),
+                        &[],
+                        &muxed,
+                        merge_control,
+                        audio_offset,
+                    )?;
+                    let _ = fs::remove_file(&output);
+                    let _ = fs::remove_file(audio);
+                    return Ok(muxed);
+                }
+                return Ok(output);
+            }
+            Err(error) => return Err(error),
         }
-        return Ok(muxed);
     }
     Ok(output)
 }

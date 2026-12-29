@@ -58,6 +58,7 @@ fn manual_stop_discards_uncommitted_future_audio_before_finish() {
                     last_seen: Instant::now(),
                 }));
                 let (tx, rx) = mpsc::channel(16);
+                let (_reset_tx, reset_rx) = watch::channel(0u64);
                 let stop = Arc::new(Notify::new());
                 let worker_state = state.clone();
                 let worker_stop = stop.clone();
@@ -69,6 +70,7 @@ fn manual_stop_discards_uncommitted_future_audio_before_finish() {
                         "en",
                         "zh",
                         rx,
+                        reset_rx,
                         worker_stop,
                         worker_state,
                         true,
@@ -313,12 +315,14 @@ fn hostile_requests_cannot_change_another_owner_or_reset_a_full_queue() {
         last_seen: Instant::now(),
     }));
     let (input, mut receiver) = mpsc::channel(1);
+    let (reset_tx, mut reset_rx) = watch::channel(7u64);
     let stop = Arc::new(Notify::new());
     service.sessions.lock().unwrap().insert(
         "test".into(),
         Session {
             owner: "owner".into(),
             input,
+            reset_tx,
             stop: stop.clone(),
             state: state.clone(),
             audio_source: None,
@@ -354,23 +358,18 @@ fn hostile_requests_cannot_change_another_owner_or_reset_a_full_queue() {
         "audio":STANDARD.encode([0,0]),"position":120,"rate":2,"epoch":7}),
         )
         .unwrap();
-    assert!(service
-        .dispatch(
-            &core,
-            &json!({"action":"reset","session_id":"test","owner":"owner","epoch":8})
-        )
-        .is_err());
-    assert_eq!(state.lock().unwrap().epoch, 7);
-    assert!(
-        matches!(receiver.try_recv().unwrap(), Input::Audio { position, epoch: 7, .. } if position == 120.0)
-    );
+    // Reset uses a dedicated watch channel so it succeeds even when the audio channel is full.
     service
         .dispatch(
             &core,
             &json!({"action":"reset","session_id":"test","owner":"owner","epoch":8}),
         )
         .unwrap();
-    assert!(matches!(receiver.try_recv().unwrap(), Input::Reset(8)));
+    assert_eq!(state.lock().unwrap().epoch, 8);
+    assert_eq!(*reset_rx.borrow_and_update(), 8);
+    assert!(
+        matches!(receiver.try_recv().unwrap(), Input::Audio { position, epoch: 7, .. } if position == 120.0)
+    );
     for action in ["reset", "audio"] {
         assert!(service
             .dispatch(
@@ -430,11 +429,13 @@ fn long_unicode_cues_paginate_below_native_message_limit_without_loss() {
         state.push(json!({"type":"cue","id":index.to_string(),"text":character.repeat(4096),"start":index,"end":index+1}));
     }
     let (input, _receiver) = mpsc::channel(1);
+    let (reset_tx, _reset_rx) = watch::channel(0u64);
     service.sessions.lock().unwrap().insert(
         "test".into(),
         Session {
             owner: "owner".into(),
             input,
+            reset_tx,
             stop: Arc::new(Notify::new()),
             state: Arc::new(Mutex::new(state)),
             audio_source: None,
@@ -499,6 +500,7 @@ fn websocket_disconnect_and_invalid_payload_fail_without_fabricated_cues() {
                     last_seen: Instant::now(),
                 }));
                 let (tx, rx) = mpsc::channel(1);
+                let (_reset_tx, reset_rx) = watch::channel(0u64);
                 tx.send(Input::Audio {
                     pcm: vec![0; 8000],
                     position: 0.0,
@@ -514,6 +516,7 @@ fn websocket_disconnect_and_invalid_payload_fail_without_fabricated_cues() {
                     "auto",
                     "zh",
                     rx,
+                    reset_rx,
                     Arc::new(Notify::new()),
                     state.clone(),
                     false
@@ -656,10 +659,25 @@ fn websocket_pcm_translation_and_seek_reset_use_real_transport() {
             });
             let state = Arc::new(Mutex::new(State { status:"connecting", error:String::new(), epoch:0, sequence:0, events:VecDeque::new(), last_seen:Instant::now() }));
             let (tx, rx) = mpsc::channel(16);
+            let (reset_tx, reset_rx) = watch::channel(0u64);
             let worker_state = state.clone();
             let stop = Arc::new(Notify::new());
             let worker_stop = stop.clone();
-            let worker = tokio::spawn(async move { run(&endpoint,"test-secret","","auto","zh",rx,worker_stop,worker_state,false).await });
+            let worker = tokio::spawn(async move {
+                run(
+                    &endpoint,
+                    "test-secret",
+                    "",
+                    "auto",
+                    "zh",
+                    rx,
+                    reset_rx,
+                    worker_stop,
+                    worker_state,
+                    false,
+                )
+                .await
+            });
             for epoch in 0..2 {
                 if epoch > 0 {
                     {
@@ -667,7 +685,7 @@ fn websocket_pcm_translation_and_seek_reset_use_real_transport() {
                         state.epoch = epoch;
                         state.status = "connecting";
                     }
-                    tx.send(Input::Reset(epoch)).await.unwrap();
+                    let _ = reset_tx.send(epoch);
                     while state.lock().unwrap().status != "running" {
                         tokio::task::yield_now().await;
                     }
@@ -742,11 +760,13 @@ fn stopping_sessions_do_not_exhaust_four_session_cap() {
         let mut sessions = service.sessions.lock().unwrap();
         for i in 0..4 {
             let (tx, _rx) = mpsc::channel(1);
+            let (reset_tx, _reset_rx) = watch::channel(0u64);
             sessions.insert(
                 format!("stopping-{i}"),
                 Session {
                     owner: "owner".into(),
                     input: tx,
+                    reset_tx,
                     stop: Arc::new(Notify::new()),
                     state: Arc::new(Mutex::new(State {
                         status: "stopping",
@@ -813,11 +833,13 @@ fn poisoned_session_state_mutex_does_not_panic_poll_or_stop() {
     assert!(state.lock().is_err());
 
     let (tx, _rx) = mpsc::channel(1);
+    let (reset_tx, _reset_rx) = watch::channel(3u64);
     service.sessions.lock().unwrap().insert(
         "poisoned-session".into(),
         Session {
             owner: "owner".into(),
             input: tx,
+            reset_tx,
             stop: Arc::new(Notify::new()),
             state: state.clone(),
             audio_source: None,
@@ -930,4 +952,82 @@ fn subtitle_websocket_connects_through_http_connect_proxy_and_fails_closed_on_in
         ws_server.await.unwrap();
         proxy_server.await.unwrap();
     });
+}
+
+#[test]
+fn configure_recovers_from_corrupt_setting_and_reset_works_when_audio_queue_is_full() {
+    let service = SubtitleService::default();
+    let core = CoreCoordinator::new(crate::PersistentCore::in_memory().unwrap());
+
+    // 1. Corrupt stored subtitle_provider JSON must not lock out saving a valid new configuration.
+    {
+        let mut locked = core.lock().unwrap();
+        locked
+            .store_mut()
+            .set_setting(PROVIDER_SETTING, "{corrupt json")
+            .unwrap();
+    }
+    let repaired = service
+        .dispatch(
+            &core,
+            &json!({"action":"configure","provider":"qwencloud","preferences":{"enabled":true}}),
+        )
+        .unwrap();
+    assert_eq!(repaired["provider"], QWENCLOUD);
+    assert_eq!(repaired["preferences"]["enabled"], true);
+
+    // 2. Filling all 16 slots in the audio channel must NOT starve seek `reset`.
+    let (input_tx, _input_rx) = mpsc::channel(16);
+    let (reset_tx, mut reset_rx) = watch::channel(0u64);
+    let state = Arc::new(Mutex::new(State {
+        status: "running",
+        error: String::new(),
+        epoch: 0,
+        sequence: 0,
+        events: VecDeque::new(),
+        last_seen: Instant::now(),
+    }));
+    for i in 0..16 {
+        input_tx
+            .try_send(Input::Audio {
+                pcm: vec![0, 0],
+                position: i as f64,
+                rate: 1.0,
+                epoch: 0,
+            })
+            .unwrap();
+    }
+    assert!(
+        input_tx
+            .try_send(Input::Audio {
+                pcm: vec![0, 0],
+                position: 16.0,
+                rate: 1.0,
+                epoch: 0,
+            })
+            .is_err(),
+        "audio channel must be completely full"
+    );
+    service.sessions.lock().unwrap().insert(
+        "full-queue-session".into(),
+        Session {
+            owner: "owner-1".into(),
+            input: input_tx,
+            reset_tx,
+            stop: Arc::new(Notify::new()),
+            state: Arc::clone(&state),
+            audio_source: None,
+            player_generation: None,
+            decode_active: Arc::new(AtomicBool::new(false)),
+        },
+    );
+    let reset_reply = service
+        .dispatch(
+            &core,
+            &json!({"action":"reset","session_id":"full-queue-session","owner":"owner-1","epoch":3}),
+        )
+        .unwrap();
+    assert_eq!(reset_reply["ok"], true);
+    assert_eq!(state.lock().unwrap().epoch, 3);
+    assert_eq!(*reset_rx.borrow_and_update(), 3);
 }

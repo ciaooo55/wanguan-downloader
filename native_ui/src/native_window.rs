@@ -1358,6 +1358,121 @@ pub fn position_media_preview(parent: &Window, preview: &Window, x: f32, y: f32)
     true
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn anchored_bottom_origin_and_size(
+    work_area: (i32, i32, i32, i32),
+    origin: (i32, i32),
+    old_outer: (u32, u32),
+    new_outer: (u32, u32),
+) -> ((i32, i32), (u32, u32)) {
+    if origin.0 <= -16_000 || origin.1 <= -16_000 {
+        return clamp_window_to_work_area(work_area, origin, new_outer);
+    }
+    let delta_h = old_outer.1 as i32 - new_outer.1 as i32;
+    let shifted_y = origin.1.saturating_add(delta_h);
+    clamp_window_to_work_area(work_area, (origin.0, shifted_y), new_outer)
+}
+
+pub fn set_window_logical_size_anchored_bottom(
+    window: &Window,
+    logical_width: f32,
+    logical_height: f32,
+) {
+    if !window.is_visible() {
+        set_window_logical_size(window, logical_width, logical_height);
+        return;
+    }
+    let old_size = window.size();
+    let old_pos = window.position();
+    #[cfg(windows)]
+    let prev_rect = hwnd(window).and_then(|handle| {
+        use windows_sys::Win32::{Foundation::RECT, UI::WindowsAndMessaging::GetWindowRect};
+        // SAFETY: `RECT` is a plain integer `#[repr(C)]` struct valid when zero-initialized,
+        // and `handle` is the live Win32 `HWND` for `window` with a writable stack `rect`.
+        unsafe {
+            let mut rect: RECT = std::mem::zeroed();
+            (GetWindowRect(handle as _, &mut rect) != 0).then_some(rect)
+        }
+    });
+    window.set_size(slint::LogicalSize::new(logical_width, logical_height));
+    #[cfg(windows)]
+    if let Some(handle) = hwnd(window) {
+        use slint::winit_030::{winit::dpi::PhysicalSize, WinitWindowAccessor};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SetWindowPos, SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOZORDER,
+        };
+        let scale = window.scale_factor();
+        let scale = if scale.is_finite() && scale > 0.0 {
+            scale
+        } else {
+            1.0
+        };
+        let inner_width = (logical_width * scale).round().max(1.0) as u32;
+        let inner_height = (logical_height * scale).round().max(1.0) as u32;
+        let border = window
+            .with_winit_window(|native| {
+                let _ = native.request_inner_size(PhysicalSize::new(inner_width, inner_height));
+                let outer = native.outer_size();
+                let inner = native.inner_size();
+                (
+                    outer.width.saturating_sub(inner.width),
+                    outer.height.saturating_sub(inner.height),
+                )
+            })
+            .unwrap_or_default();
+        let new_outer_w = inner_width.saturating_add(border.0).max(1);
+        let new_outer_h = inner_height.saturating_add(border.1).max(1);
+        if let (Some(rect), Some(work)) = (prev_rect, work_area(Some(handle))) {
+            let old_outer = (
+                (rect.right - rect.left).max(1) as u32,
+                (rect.bottom - rect.top).max(1) as u32,
+            );
+            let ((x, y), (clamped_w, clamped_h)) = anchored_bottom_origin_and_size(
+                work,
+                (rect.left, rect.top),
+                old_outer,
+                (new_outer_w, new_outer_h),
+            );
+            // SAFETY: `handle` is the live Win32 `HWND` for `window`; `SWP_NOZORDER` ignores `null_mut()`.
+            unsafe {
+                SetWindowPos(
+                    handle as _,
+                    std::ptr::null_mut(),
+                    x,
+                    y,
+                    clamped_w as i32,
+                    clamped_h as i32,
+                    SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        } else {
+            // SAFETY: `handle` is the live Win32 `HWND` for `window`; `SWP_NOZORDER` ignores `null_mut()`.
+            unsafe {
+                SetWindowPos(
+                    handle as _,
+                    std::ptr::null_mut(),
+                    0,
+                    0,
+                    new_outer_w as i32,
+                    new_outer_h as i32,
+                    SWP_NOMOVE | SWP_NOZORDER | SWP_NOACTIVATE,
+                );
+            }
+        }
+        return;
+    }
+    if old_pos.x > -16_000 && old_pos.y > -16_000 {
+        let new_size = window.size();
+        let delta_h = old_size.height as i32 - new_size.height as i32;
+        if delta_h != 0 {
+            window.set_position(slint::PhysicalPosition::new(
+                old_pos.x,
+                old_pos.y.saturating_add(delta_h),
+            ));
+        }
+    }
+}
+
 pub fn set_window_logical_size(window: &Window, logical_width: f32, logical_height: f32) {
     window.set_size(slint::LogicalSize::new(logical_width, logical_height));
     #[cfg(windows)]

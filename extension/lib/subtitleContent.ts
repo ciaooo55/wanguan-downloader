@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser'
 import { captureSubtitleAudio } from './subtitleAudio'
 import type { MediaResource } from './resources'
+import { sameSiteVideoIdentity } from './siteManifest'
 import { subtitlePage, subtitleSettings, visibleSubtitle, type SubtitleCue, type SubtitleSettings } from './subtitleSettings'
 
 export function installSubtitleContent(ctx: { onInvalidated(callback: () => void): void },
@@ -86,9 +87,11 @@ export function installSubtitleContent(ctx: { onInvalidated(callback: () => void
   const updatePolicy = async () => {
     const response = await send({ type: 'subtitle-policy-get' }).catch(() => null)
     if (!response?.ok || invalidated) return
+    const wasAllowed = allowed
     settings = subtitleSettings(response.settings); allowed = response.allowed === true
     if (cueLanguages && cueLanguages !== `${settings.source}:${settings.target}`) { cues.clear(); live = undefined }
     render()
+    if (!wasAllowed && allowed && players.size > 0) void inventory(true)
   }
   const seekCue = (media: HTMLMediaElement, direction: -1 | 1) => {
     const ordered = [...cues.values()].filter(cue => cue.final && cue.translation).sort((a, b) => a.start - b.start)
@@ -226,7 +229,7 @@ export function installSubtitleContent(ctx: { onInvalidated(callback: () => void
           settings = subtitleSettings(response.settings); allowed = response.allowed === true
           if (cueLanguages && cueLanguages !== `${settings.source}:${settings.target}`) { cues.clear(); live = undefined }
           const nextPage = subtitlePage(response.pageUrl)
-          if (pageUrl && nextPage !== pageUrl) { cues.clear(); live = undefined }
+          if (pageUrl && nextPage !== pageUrl && !sameSiteVideoIdentity(pageUrl, nextPage)) { cues.clear(); live = undefined }
           pageUrl = nextPage
         }
       }
@@ -363,14 +366,15 @@ export function installSubtitleContent(ctx: { onInvalidated(callback: () => void
     }
     if (message?.type === 'subtitle-capture-start' && message.sessionId === sessionId && selected) {
       const media = selected as HTMLMediaElement & { captureStream?: () => MediaStream; mozCaptureStream?: () => MediaStream }
+      const useMozCapture = !media.captureStream && Boolean(media.mozCaptureStream)
       const capture = media.captureStream || media.mozCaptureStream
       if (!capture) { respond({ ok: false, error: '当前浏览器不支持播放器音频采集，请使用 Edge 或 Chrome' }); return }
       const id = sessionId
       void (async () => {
         const stream = capture.call(media)
         if (!stream.getAudioTracks().length) { stream.getTracks().forEach(t => t.stop()); throw new Error('播放器未提供可采集音轨，请开始播放或使用 Edge / Chrome') }
-        // AudioContext 只读取音频；保持采集流完整，统一在结束时释放各轨道。
-        const cleanup = await captureSubtitleAudio(stream, false, (audio, capturedAt, finalFlush) => {
+        // AudioContext 只读取音频；Firefox mozCaptureStream 会断开元素自身扬声器输出，需直通回放。
+        const cleanup = await captureSubtitleAudio(stream, useMozCapture, (audio, capturedAt, finalFlush) => {
           if (id === sessionId) return send({ type: 'subtitle-audio', sessionId: id, audio, capturedAt, finalFlush }).then(response => {
             if (!response?.ok) throw new Error('音频尾部未能提交给字幕服务')
           })
@@ -387,7 +391,8 @@ export function installSubtitleContent(ctx: { onInvalidated(callback: () => void
       })().then(() => respond({ ok: true })).catch(reason => respond({ ok: false, error: reason instanceof Error ? reason.message : '播放器音频采集失败' }))
       return true
     }
-    if (message?.type === 'subtitle-capture-stop' && message.sessionId === sessionId) {
+    if (message?.type === 'subtitle-capture-stop') {
+      if (message.sessionId !== sessionId) { respond({ ok: true }); return }
       status = 'stopping'
       const cleanup = stopCapture; stopCapture = undefined
       void Promise.resolve(cleanup?.()).then(() => respond({ ok: true }), () => respond({ ok: false, error: '音频尾部未能提交给字幕服务' }))

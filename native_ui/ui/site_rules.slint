@@ -38,7 +38,7 @@ export component SiteRulesEditor inherits VerticalLayout {
                 AppButton { subtle: true; label: root.expanded == index ? @tr("ui" => "收起规则") : @tr("ui" => "编辑规则"); icon: root.expanded == index ? "up" : "down"; icon-only: true; enabled: root.enabled; clicked => { root.expanded = root.expanded == index ? -1 : index; } }
                 AppButton { subtle: true; label: @tr("ui" => "规则上移"); icon: "arrow-up"; icon-only: true; enabled: root.enabled && index > 0; clicked => { root.expanded = index - 1; root.action(index, "up"); } }
                 AppButton { subtle: true; label: @tr("ui" => "规则下移"); icon: "arrow-down"; icon-only: true; enabled: root.enabled && index + 1 < root.rows.length; clicked => { root.expanded = index + 1; root.action(index, "down"); } }
-                AppButton { subtle: true; label: @tr("ui" => "移除规则"); icon: "delete"; icon-only: true; danger: true; enabled: root.enabled; clicked => { root.action(index, "remove"); } }
+                AppButton { subtle: true; label: @tr("ui" => "移除规则"); icon: "delete"; icon-only: true; danger: true; enabled: root.enabled; clicked => { if root.expanded == index { root.expanded = -1; } else if root.expanded > index { root.expanded -= 1; } root.action(index, "remove"); } }
             }
             // 与其它表单一致：标签与控件成组 6px，组间 12px。
             Rectangle {

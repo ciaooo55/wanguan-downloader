@@ -331,4 +331,30 @@ describe('DASH browser inspection', () => {
       { label: 'ja', language: 'ja' },
     ])
   })
+
+  it('parses ISO-8601 P0Y0M0DT durations and correlates audio-only DASH manifests', () => {
+    const gpacMpd = `<MPD type="static" mediaPresentationDuration="P0Y0M0DT0H5M12,5S"><Period>
+      <AdaptationSet contentType="video" mimeType="video/mp4">
+        <Representation id="v1" width="1280" height="720" bandwidth="2000000"/>
+      </AdaptationSet>
+    </Period></MPD>`
+    expect(parseDashManifest(gpacMpd, 'https://cdn.test/gpac.mpd')).toMatchObject({
+      duration: 312.5,
+      estimatedSize: 78_125_000,
+    })
+
+    const audioOnlyMpd = `<MPD type="static" mediaPresentationDuration="P0Y0M0DT0H10M0S"><Period>
+      <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="zh">
+        <SegmentTemplate initialization="audio/$RepresentationID$/init.m4s" media="audio/$RepresentationID$/$Number$.m4s"/>
+        <Representation id="a128" codecs="mp4a.40.2" bandwidth="128000"/>
+      </AdaptationSet>
+    </Period></MPD>`
+    expect(parseDashManifest(audioOnlyMpd, 'https://cdn.test/podcast/manifest.mpd')).toMatchObject({
+      duration: 600,
+      bandwidth: 128_000,
+      estimatedSize: 9_600_000,
+      playbackUrls: ['https://cdn.test/podcast/audio/a128/init.m4s'],
+      playbackPatterns: ['https://cdn.test/podcast/audio/a128/*.m4s'],
+    })
+  })
 })

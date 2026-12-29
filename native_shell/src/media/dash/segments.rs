@@ -211,10 +211,6 @@ pub(super) fn resume_or_fetch(
     let identity = dash_file_identity(kind, slot, representation, url, range, mime);
     let size = dest.metadata().map(|meta| meta.len()).unwrap_or(0);
     if dest.is_file() && vod.can_reuse(&rel, &identity, size) {
-        if checkpoint {
-            vod.remember(&rel, &identity, size);
-            vod.save(task_dir)?;
-        }
         crate::media::preview::mark_ready(task_dir, dest)?;
         return Ok(dest.to_path_buf());
     }

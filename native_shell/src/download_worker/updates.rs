@@ -21,13 +21,13 @@ pub(super) fn check_update(
         crate::updater::set_last_update(None);
     }
     // 网络请求完成后再获取任务/数据库共享锁，避免阻塞进度写入和其他客户端。
-    let event = match crate::updater::check_for_update_with_proxy(
-        crate::updater::CURRENT_VERSION,
-        &coordinator.transfer_proxy(&settings_proxy(
-            &coordinator.settings()?,
-            crate::updater::LATEST_API,
-        ))?,
-    ) {
+    let proxy = coordinator.transfer_proxy(&settings_proxy(
+        &coordinator.settings()?,
+        crate::updater::LATEST_API,
+    ))?;
+    let event = match coordinator.with_update_network_policy(|| {
+        crate::updater::check_for_update_with_proxy(crate::updater::CURRENT_VERSION, &proxy)
+    }) {
         Ok(info) if info.newer => CoreEvent::UpdateAvailable {
             current: info.current,
             latest: info.latest,
@@ -56,26 +56,31 @@ pub(super) fn check_update(
 pub(super) fn download_update(coordinator: &CoreCoordinator) -> Result<Vec<EventEnvelope>, String> {
     let info = match crate::updater::last_update() {
         Some(info) => info,
-        None => crate::updater::check_for_update_with_proxy(
-            crate::updater::CURRENT_VERSION,
-            &coordinator.transfer_proxy(&settings_proxy(
+        None => {
+            let api_proxy = coordinator.transfer_proxy(&settings_proxy(
                 &coordinator.settings()?,
                 crate::updater::LATEST_API,
-            ))?,
-        )?,
+            ))?;
+            coordinator.with_update_network_policy(|| {
+                crate::updater::check_for_update_with_proxy(
+                    crate::updater::CURRENT_VERSION,
+                    &api_proxy,
+                )
+            })?
+        }
     };
     if !info.newer {
         return coordinator.lock()?.emit(CoreEvent::UpdateCurrent {
             current: info.current,
         });
     }
-    let path = crate::updater::download_installer_with_proxy(
-        &info,
-        &coordinator.transfer_proxy(&settings_proxy(
-            &coordinator.settings()?,
-            &info.installer_url,
-        ))?,
-    )?;
+    let installer_proxy = coordinator.transfer_proxy(&settings_proxy(
+        &coordinator.settings()?,
+        &info.installer_url,
+    ))?;
+    let path = coordinator.with_update_network_policy(|| {
+        crate::updater::download_installer_with_proxy(&info, &installer_proxy)
+    })?;
     let identity = crate::updater::verify_installer_identity(&path, &info.latest)?;
     coordinator.lock()?.emit(CoreEvent::UpdateReady {
         latest: info.latest,
@@ -96,13 +101,13 @@ pub(super) fn install_update(
     if !info.newer {
         return Err("当前已经是最新版本".into());
     }
-    let path = crate::updater::download_installer_with_proxy(
-        &info,
-        &coordinator.transfer_proxy(&settings_proxy(
-            &coordinator.settings()?,
-            &info.installer_url,
-        ))?,
-    )?;
+    let installer_proxy = coordinator.transfer_proxy(&settings_proxy(
+        &coordinator.settings()?,
+        &info.installer_url,
+    ))?;
+    let path = coordinator.with_update_network_policy(|| {
+        crate::updater::download_installer_with_proxy(&info, &installer_proxy)
+    })?;
     crate::updater::verify_installer_identity(&path, &info.latest)?;
     let tracked = coordinator.prepare_for_update_tracking(Duration::from_secs(15))?;
     let launch = match crate::updater::launch_update_helper(&path, &info.latest, workbench_pid) {

@@ -2,6 +2,71 @@
 
 use super::*;
 
+pub(crate) fn is_always_forbidden_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => {
+            v4.is_link_local()
+                || v4.is_unspecified()
+                || v4.is_multicast()
+                || v4.is_broadcast()
+                || v4.octets()[0] == 0
+        }
+        IpAddr::V6(v6) => {
+            if let Some(v4) = v6.to_ipv4_mapped() {
+                return is_always_forbidden_ip(IpAddr::V4(v4));
+            }
+            let segments = v6.segments();
+            // RFC 6052 well-known NAT64 (64:ff9b::/96) and RFC 8215 local-use NAT64 (64:ff9b:1::/48).
+            if segments[0] == 0x0064 && segments[1] == 0xff9b {
+                if segments[2] == 0x0001 {
+                    return true;
+                }
+                if segments[2..6] == [0, 0, 0, 0] {
+                    let embedded = std::net::Ipv4Addr::new(
+                        (segments[6] >> 8) as u8,
+                        segments[6] as u8,
+                        (segments[7] >> 8) as u8,
+                        segments[7] as u8,
+                    );
+                    return is_always_forbidden_ip(IpAddr::V4(embedded));
+                }
+            }
+            // Deprecated IPv4-compatible IPv6 addresses (::a.b.c.d), preserving ::1 loopback.
+            if segments[0..6] == [0, 0, 0, 0, 0, 0]
+                && segments[6..8] != [0, 0]
+                && segments[6..8] != [0, 1]
+            {
+                let embedded = std::net::Ipv4Addr::new(
+                    (segments[6] >> 8) as u8,
+                    segments[6] as u8,
+                    (segments[7] >> 8) as u8,
+                    segments[7] as u8,
+                );
+                return is_always_forbidden_ip(IpAddr::V4(embedded));
+            }
+            v6.is_unicast_link_local() || v6.is_unspecified() || v6.is_multicast()
+        }
+    }
+}
+
+pub(crate) fn is_ambiguous_ip_host(host: &str) -> bool {
+    let name = host.trim_end_matches('.').trim_matches(['[', ']']);
+    // Some transports accept legacy numeric, hex, short IPv4, or scoped IPv6 spellings.
+    name.parse::<IpAddr>().is_err()
+        && (name.contains('%')
+            || (!name.is_empty()
+                && name.split('.').all(|part| {
+                    !part.is_empty()
+                        && (part.bytes().all(|b| b.is_ascii_digit())
+                            || part
+                                .strip_prefix("0x")
+                                .or_else(|| part.strip_prefix("0X"))
+                                .is_some_and(|n| {
+                                    !n.is_empty() && n.bytes().all(|b| b.is_ascii_hexdigit())
+                                }))
+                })))
+}
+
 pub(super) fn validate_download_destination(job: &Job, url: &str) -> Result<(), EngineError> {
     if job.installer_download && !crate::updater::installer_url_allowed(url) {
         return Err(EngineError::Failed(
@@ -14,6 +79,20 @@ pub(super) fn validate_download_destination(job: &Job, url: &str) -> Result<(), 
         && !crate::net_policy::url_allowed(url, &allowed_hosts)
     {
         return Err(EngineError::Failed("下载地址不在允许的域名范围内".into()));
+    }
+    let (host, _) = crate::net_policy::url_host_port(url);
+    let trimmed_host = host.trim_matches(['[', ']']);
+    if is_ambiguous_ip_host(&host)
+        || trimmed_host
+            .parse::<IpAddr>()
+            .is_ok_and(is_always_forbidden_ip)
+    {
+        if public_entry(&job.url) {
+            return Err(EngineError::Failed(
+                "public URL cannot target a private network".into(),
+            ));
+        }
+        return Err(EngineError::Failed("下载地址属于链路本地或受限网段".into()));
     }
     Ok(())
 }
@@ -221,11 +300,19 @@ pub(crate) fn entry_network_scope(url: &str, proxy: &str) -> NetworkScope {
         Ok(ProxyRoute::System) => system_route_is_direct(url, || Ok(())).unwrap_or(false),
         Ok(ProxyRoute::Manual(_)) | Err(_) => false,
     };
-    if resolves_direct && parsed.host.parse::<IpAddr>().is_err() {
+    if resolves_direct
+        && parsed
+            .host
+            .trim_matches(['[', ']'])
+            .parse::<IpAddr>()
+            .is_err()
+        && !is_ambiguous_ip_host(&parsed.host)
+    {
         if let Ok(addresses) = resolve_socket_addrs(&parsed.host, parsed.port) {
-            let mut iter = addresses.into_iter();
-            if iter.next().is_some_and(|addr| private_address(addr.ip()))
-                && iter.all(|addr| private_address(addr.ip()))
+            if !addresses.is_empty()
+                && addresses
+                    .iter()
+                    .all(|addr| private_address(addr.ip()) && !is_always_forbidden_ip(addr.ip()))
             {
                 return NetworkScope::LocalDns(parsed.host);
             }
@@ -259,6 +346,7 @@ impl NetworkScope {
             ProxyRoute::Manual(_) => false,
             ProxyRoute::System => system_route_is_direct(url, check)?,
         };
+        let trimmed_host = parsed.host.trim_matches(['[', ']']);
         let public = match self {
             Self::Public => {
                 validate_public_host(&parsed.host)?;
@@ -267,9 +355,9 @@ impl NetworkScope {
                         "proxied international host must use Punycode".into(),
                     ));
                 }
-                true
+                Some(true)
             }
-            Self::LocalDns(host) if parsed.host.eq_ignore_ascii_case(host) => false,
+            Self::LocalDns(host) if parsed.host.eq_ignore_ascii_case(host) => Some(false),
             Self::LocalDns(_) => {
                 validate_public_host(&parsed.host)?;
                 if !is_direct && !parsed.host.is_ascii() {
@@ -277,18 +365,34 @@ impl NetworkScope {
                         "proxied international host must use Punycode".into(),
                     ));
                 }
-                true
+                Some(true)
             }
-            Self::Local => return Ok(Vec::new()),
+            Self::Local => None,
         };
-        if !is_direct || parsed.host.parse::<IpAddr>().is_ok() {
+        if is_ambiguous_ip_host(&parsed.host)
+            || trimmed_host
+                .parse::<IpAddr>()
+                .is_ok_and(is_always_forbidden_ip)
+        {
+            return Err(EngineError::Failed("下载地址属于链路本地或受限网段".into()));
+        }
+        if !is_direct || trimmed_host.parse::<IpAddr>().is_ok() {
             return Ok(Vec::new());
         }
-        let addresses: Vec<_> = resolve_socket_addrs(&parsed.host, parsed.port)
-            .map_err(|e| EngineError::Failed(e.to_string()))?
-            .into_iter()
-            .filter(|addr| private_address(addr.ip()) != public)
-            .collect();
+        let resolved = resolve_socket_addrs(&parsed.host, parsed.port)
+            .map_err(|e| EngineError::Failed(e.to_string()))?;
+        let addresses: Vec<_> = match public {
+            Some(public) => resolved
+                .into_iter()
+                .filter(|addr| {
+                    !is_always_forbidden_ip(addr.ip()) && private_address(addr.ip()) != public
+                })
+                .collect(),
+            None => resolved
+                .into_iter()
+                .filter(|addr| !is_always_forbidden_ip(addr.ip()))
+                .collect(),
+        };
         if addresses.is_empty() {
             return Err(EngineError::Failed(
                 "DNS returned no address in the permitted network".into(),
@@ -299,18 +403,7 @@ impl NetworkScope {
 }
 
 pub(super) fn validate_public_host(host: &str) -> Result<(), EngineError> {
-    let name = host.trim_end_matches('.');
-    // Some transports accept legacy numeric or escaped IPv4 spellings.
-    let ambiguous = name.parse::<IpAddr>().is_err()
-        && (name.contains('%')
-            || name.split('.').all(|part| {
-                part.bytes().all(|b| b.is_ascii_digit())
-                    || part
-                        .strip_prefix("0x")
-                        .or_else(|| part.strip_prefix("0X"))
-                        .is_some_and(|n| n.bytes().all(|b| b.is_ascii_hexdigit()))
-            }));
-    if local_host(host) || ambiguous {
+    if local_host(host) || is_ambiguous_ip_host(host) {
         return Err(EngineError::Failed(
             "public URL cannot target a private network".into(),
         ));

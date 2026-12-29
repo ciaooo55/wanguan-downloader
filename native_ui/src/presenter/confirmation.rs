@@ -36,6 +36,30 @@ pub(crate) fn sync_confirm_save_preview(item: &ConfirmWindow) {
     item.set_save_preview(preview.into());
 }
 
+pub(crate) fn sync_confirm_window_height(item: &ConfirmWindow) {
+    let window = item.window();
+    if !window.is_visible() {
+        return;
+    }
+    let scale = window.scale_factor().max(0.1);
+    let current = window.size().to_logical(scale);
+    let target_height = item.get_dialog_height();
+    if (current.height - target_height).abs() < 0.5 {
+        return;
+    }
+    let width = if current.width > 0.0 {
+        current.width
+    } else {
+        CONFIRM_WIDTH
+    };
+    item.set_expansion_lift(resize_popup(
+        window,
+        width,
+        target_height,
+        item.get_expansion_lift(),
+    ));
+}
+
 pub(crate) fn toggle_confirm_details(item: &ConfirmWindow) {
     if item.get_busy() {
         return;
@@ -166,6 +190,7 @@ pub(crate) fn sync_confirm_selectors(
             .collect::<Vec<_>>(),
     )));
     sync_recent_dir_index(item, current_dir);
+    sync_confirm_window_height(item);
 }
 
 pub(crate) fn sync_recent_dir_index(item: &ConfirmWindow, current: &str) {
@@ -204,6 +229,7 @@ pub(crate) fn refresh_confirm_target(item: &ConfirmWindow, state: &EventLoopStat
     else {
         item.set_duplicate_text("".into());
         item.set_duplicate_task_id("".into());
+        sync_confirm_window_height(item);
         state.disk_space_probe.request(item, 0, false);
         return;
     };
@@ -219,6 +245,7 @@ pub(crate) fn refresh_confirm_target(item: &ConfirmWindow, state: &EventLoopStat
         confirm_duplicate_notice(state, &offer, &download_dir, &filename, hls_remux_ts_to_mp4);
     item.set_duplicate_text(duplicate_text.into());
     item.set_duplicate_task_id(duplicate_task_id.into());
+    sync_confirm_window_height(item);
     state.disk_space_probe.request(item, offer.size, false);
 }
 
@@ -412,6 +439,7 @@ pub(crate) fn apply_confirm_disk_space_status(
             item.set_free_space_low(false);
         }
     }
+    sync_confirm_window_height(item);
 }
 
 pub(crate) fn sync_confirm_filename_category(
@@ -503,6 +531,7 @@ pub(crate) fn set_confirm_issue(item: &ConfirmWindow, text: &str, actions: [(&st
     item.set_error_primary_command(actions[0].1.into());
     item.set_error_secondary_label(actions[1].0.into());
     item.set_error_secondary_command(actions[1].1.into());
+    sync_confirm_window_height(item);
 }
 
 pub(crate) fn clear_confirm_issue(item: &ConfirmWindow) {

@@ -239,7 +239,17 @@ async function checkAcceleratedDownloadCookies(
     : (validDownloadIdentity(resource.frameId) ? resource.frameId : 0)
   const requestCookie = requestHeader(chain, 'cookie').trim()
   if (!requestCookie) {
-    return { ok: true, resourceCookies: [] }
+    if (chain.sendHeadersObserved) {
+      return { ok: true, resourceCookies: [] }
+    }
+    const hasCookies = await tabHasCookiesForUrl(targetUrl, pageUrl, tabId, frameId)
+    if (!hasCookies) {
+      return { ok: true, resourceCookies: [] }
+    }
+    if (!cookiePermissionAllows(targetUrl, pageUrl, authorizedCookieHosts)) {
+      void recordCookieDowngradedHost(targetUrl, pageUrl)
+    }
+    return { ok: false }
   }
   if (!cookiePermissionAllows(targetUrl, pageUrl, authorizedCookieHosts)) {
     void recordCookieDowngradedHost(targetUrl, pageUrl)
@@ -2702,11 +2712,24 @@ async function interceptFirefoxDownload(details: any, chain: RequestChain | unde
 
 const preparingFirefoxFileRequests = new Map<string, Promise<{ cancel: boolean } | undefined>>()
 
+function rawCookieHeader(headersList: Array<{ name?: string, value?: string }> | undefined): string {
+  if (!Array.isArray(headersList)) return ''
+  for (const header of headersList) {
+    if (String(header?.name || '').trim().toLowerCase() === 'cookie') {
+      return String(header?.value || '').replace(/[\r\n]/g, '')
+    }
+  }
+  return ''
+}
+
 function interceptFirefoxFileRequest(details: any) {
   if (details.method !== 'GET' || !['main_frame', 'sub_frame'].includes(details.type)
     || !validDownloadIdentity(details.tabId)
     || (details.proxyInfo && details.proxyInfo.type !== 'direct')) return undefined
-  const chain = requestChains.observeRequest(details)
+  const allowed = requestCaptureAllowed([details.url, details.documentUrl, details.initiator])
+  const chain = requestChains.observeRequest(
+    allowed ? details : { ...details, requestHeaders: [], headersSuppressed: true },
+  )
   // An authentication retry or redirect has already reached the server. Keep
   // that browser transfer and its original response on the existing path.
   if (chain.statusCode || chain.urls.length !== 1) return undefined
@@ -2793,7 +2816,10 @@ async function prepareFirefoxFileRequest(details: any, chain: RequestChain) {
     // If that snapshot cannot reproduce this request, preserve the browser's
     // response instead of starting a desktop request with different credentials.
     resourceCookies = await cookieRecordsFor((await settings()).authorizedCookieHosts, details.url, pageUrl, chain.tabId, chain.frameId, true)
-    if (!cookieHeadersEquivalent(requestHeader(chain, 'cookie'), cookieHeaderForUrl(resourceCookies, details.url))) {
+    const observedRequestCookie = details.requestHeaders !== undefined
+      ? rawCookieHeader(details.requestHeaders)
+      : requestHeader(chain, 'cookie')
+    if (!cookieHeadersEquivalent(observedRequestCookie, cookieHeaderForUrl(resourceCookies, details.url))) {
       await clickIntentStore.remember(intent)
       return browserFallback()
     }
@@ -3009,7 +3035,9 @@ export default defineBackground(() => {
   const captureAllowed = (details: any) => requestCaptureAllowed([details.url, details.documentUrl, details.initiator])
   ;(browser.webRequest.onSendHeaders.addListener as any)((details: any) => {
     // An explicit empty capture is authoritative and clears earlier headers.
-    requestChains.observeRequest(captureAllowed(details) ? details : { ...details, requestHeaders: [] })
+    requestChains.observeRequest(
+      captureAllowed(details) ? details : { ...details, requestHeaders: [], headersSuppressed: true },
+    )
   }, TRACKED_REQUEST_FILTER, requestHeaderExtraInfo(import.meta.env.CHROME))
   ;(browser.webRequest.onBeforeRequest.addListener as any)((details: any) => {
     requestChains.observeRequest(captureAllowed(details) ? details : { ...details, requestBody: {} })
@@ -3431,7 +3459,9 @@ export default defineBackground(() => {
       return
     }
     const resource = {
-      id: resourceId(url), url, kind, pageUrl: info.frameUrl || tab?.url, title: tab?.title, tabId: tab?.id,
+      id: resourceId(url), url, kind, pageUrl: info.frameUrl || tab?.url,
+      title: kind !== 'file' || info.mediaType === 'video' || info.mediaType === 'audio' ? tab?.title : undefined,
+      tabId: tab?.id,
       frameId: Number.isInteger(frameId) && frameId >= 0 ? frameId : 0,
       seenAt: Date.now(), evidence: ['context_menu'], owner: 'context-menu', confidence: 0.99,
       replayContext: { method: 'GET', page_url: String(tab?.url || '') },
@@ -3562,9 +3592,15 @@ export default defineBackground(() => {
           return { ok: false, browserFallback: true, preserveLocal: true }
         }
         await clickIntentStore.consume({ url: href, referrer: pageUrl, tabId })
+        let sameOriginDownloadName = ''
+        try {
+          if (message.downloadAttribute && new URL(pageUrl).origin === new URL(href).origin) {
+            sameOriginDownloadName = String(message.filename || '')
+          }
+        } catch {}
         const resource: MediaResource = {
           id: resourceId(href), url: href, kind: 'file', pageUrl: topPageUrl, tabId,
-          frameId: sender.frameId ?? 0, filename: String(message.filename || ''),
+          frameId: sender.frameId ?? 0, filename: sameOriginDownloadName,
           method: 'GET', seenAt: Date.now(), evidence: ['trusted_download_link'], confidence: 0.99,
           replayContext: { method: 'GET', page_url: topPageUrl },
         }

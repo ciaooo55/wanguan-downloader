@@ -31,6 +31,27 @@ describe('resource filename bounds', () => {
     })).toBe('Tech Keynote 2026.mp4')
   })
 
+  it('never overwrites ordinary file offers with webpage titles and preserves explicit filenames', () => {
+    expect(suggestedResourceFilename({
+      kind: 'file',
+      url: 'https://github.com/org/repo/releases/download/v1.1.5/Wanguan-1.1.5-setup.exe',
+      title: 'Releases · org/repo · GitHub',
+    })).toBe('')
+
+    expect(suggestedResourceFilename({
+      kind: 'file',
+      url: 'https://github.com/org/repo/releases/download/v1.1.5/Wanguan-1.1.5-setup.exe',
+      filename: 'Wanguan-1.1.5-setup.exe',
+      title: 'Releases · org/repo · GitHub',
+    })).toBe('Wanguan-1.1.5-setup.exe')
+
+    expect(suggestedResourceFilename({
+      kind: 'file',
+      url: 'https://site.test/attachment.php?id=42',
+      title: 'Internal Portal · Document Center',
+    })).toBe('')
+  })
+
   it('classifies playable media vs archives, installers, documents', () => {
     expect(isPlayableMediaResource({ kind: 'hls', url: 'https://cdn.test/master.m3u8' })).toBe(true)
     expect(isPlayableMediaResource({ kind: 'dash', url: 'https://cdn.test/manifest.mpd' })).toBe(true)

@@ -137,4 +137,40 @@ describe('字幕会话的停止归属和异步响应', () => {
       settings: expect.objectContaining({ source: 'auto' }),
     })
   })
+
+  it('允许 SW 唤醒后凭内容脚本的 mediaId 直接启动字幕，且 SPA replaceState 与 #hash 不中断活动会话', async () => {
+    const bilibiliUrl = 'https://www.bilibili.com/video/BV1xx411c7mD'
+    vi.mocked(browser.tabs.get).mockResolvedValue({ id: 1, url: bilibiliUrl } as any)
+    vi.mocked(browser.storage.session.get).mockImplementation(async () => ({ [SUBTITLE_SESSIONS_KEY]: {} }))
+    vi.mocked(browser.tabs.sendMessage).mockImplementation(async (_tab, message: any) => {
+      if (message?.type === 'subtitle-select') return { ok: true, position: 0, duration: 120, drm: false }
+      return { ok: true }
+    })
+    const native = vi.fn(async (request: Record<string, unknown>): Promise<any> => {
+      if (request.action === 'configuration') {
+        return { ok: true, provider: 'qwencloud', has_key: true, preferences: { enabled: true, prefetch: false } }
+      }
+      if (request.action === 'poll') return { ok: true, status: 'running', latest_sequence: 0, events: [] }
+      return { ok: true }
+    })
+    installSubtitleBackground(native, async () => ({}))
+    const onMessage = vi.mocked(browser.runtime.onMessage.addListener).mock.calls[0][0]
+    const onUpdated = vi.mocked(browser.tabs.onUpdated.addListener).mock.calls[0][0]
+
+    // Cold SW has empty `players` map; clicking in-page button sends mediaId directly from sender.frameId.
+    const started = await new Promise<any>(resolve => {
+      onMessage({ type: 'subtitle-start', mediaId: 'media-1' }, { tab: { id: 1 }, frameId: 0 } as any, resolve)
+    })
+    expect(started).toMatchObject({ ok: true, session: expect.objectContaining({ mediaId: 'media-1', frameId: 0 }) })
+
+    // Bilibili replaceState locale/query rewrite (without status: 'loading') must keep the session alive.
+    onUpdated(1, { url: 'https://www.bilibili.com/en/video/BV1xx411c7mD?spm_id_from=333.999' } as any, { id: 1 } as any)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(native.mock.calls.some(([req]) => req.action === 'stop')).toBe(false)
+
+    // Fragment-only hash update must also keep the session alive.
+    onUpdated(1, { url: 'https://www.bilibili.com/en/video/BV1xx411c7mD?spm_id_from=333.999#t=42' } as any, { id: 1 } as any)
+    await vi.advanceTimersByTimeAsync(0)
+    expect(native.mock.calls.some(([req]) => req.action === 'stop')).toBe(false)
+  })
 })

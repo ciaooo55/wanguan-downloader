@@ -14,7 +14,7 @@ const MAX_REFERENCES: usize = 4096;
 
 #[derive(Default)]
 struct Routes {
-    by_id: HashMap<u64, (String, bool, u64)>,
+    by_id: HashMap<u64, (String, bool, Option<&'static str>, u64)>,
     by_url: HashMap<(String, bool), u64>,
     access: BTreeMap<u64, u64>,
     clock: u64,
@@ -24,22 +24,27 @@ struct Routes {
 
 impl Routes {
     fn touch(&mut self, id: u64) {
-        let (_, _, previous) = self.by_id.get_mut(&id).expect("registered route");
+        let (_, _, _, previous) = self.by_id.get_mut(&id).expect("registered route");
         self.access.remove(previous);
         self.clock += 1;
         *previous = self.clock;
         self.access.insert(self.clock, id);
     }
 
-    fn register(&mut self, url: String, is_template: bool) -> u64 {
+    fn register(&mut self, url: String, is_template: bool, hint: Option<&'static str>) -> u64 {
         let key = (url.clone(), is_template);
         if let Some(&id) = self.by_url.get(&key) {
+            if hint.is_some() {
+                if let Some(entry) = self.by_id.get_mut(&id) {
+                    entry.2 = hint;
+                }
+            }
             self.touch(id);
             return id;
         }
         while self.by_id.len() >= MAX_ROUTES || self.bytes + url.len() > MAX_ROUTE_BYTES {
             if let Some((_, id)) = self.access.pop_first() {
-                if let Some((evicted_url, evicted_template, _)) = self.by_id.remove(&id) {
+                if let Some((evicted_url, evicted_template, _, _)) = self.by_id.remove(&id) {
                     self.bytes -= evicted_url.len();
                     self.by_url.remove(&(evicted_url, evicted_template));
                 }
@@ -49,32 +54,16 @@ impl Routes {
         self.bytes += url.len();
         let id = self.next_id;
         self.by_url.insert((url.clone(), is_template), id);
-        self.by_id.insert(id, (url, is_template, 0));
+        self.by_id.insert(id, (url, is_template, hint, 0));
         self.touch(id);
         id
     }
 
-    fn get(&mut self, id: u64) -> Option<(String, bool)> {
-        let (url, is_template, _) = self.by_id.get(&id)?;
-        let result = (url.clone(), *is_template);
+    fn get(&mut self, id: u64) -> Option<(String, bool, Option<&'static str>)> {
+        let (url, is_template, hint, _) = self.by_id.get(&id)?;
+        let result = (url.clone(), *is_template, *hint);
         self.touch(id);
         Some(result)
-    }
-}
-
-fn is_always_forbidden_media_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || v4.octets()[0] == 0
-        }
-        std::net::IpAddr::V6(v6) => v6.to_ipv4().map_or_else(
-            || v6.is_unicast_link_local() || v6.is_unspecified() || v6.is_multicast(),
-            |v4| is_always_forbidden_media_ip(std::net::IpAddr::V4(v4)),
-        ),
     }
 }
 
@@ -113,10 +102,12 @@ impl MediaProxy {
             return Err("媒体地址无效".into());
         }
         let (root_host, _) = crate::net_policy::url_host_port(&spec.url);
-        if root_host.is_empty()
-            || root_host
+        let root_trimmed = root_host.trim_matches(['[', ']']);
+        if root_trimmed.is_empty()
+            || crate::http_engine::is_ambiguous_ip_host(&root_host)
+            || root_trimmed
                 .parse::<std::net::IpAddr>()
-                .is_ok_and(is_always_forbidden_media_ip)
+                .is_ok_and(crate::http_engine::is_always_forbidden_ip)
         {
             return Err("媒体地址无效".into());
         }
@@ -161,13 +152,16 @@ impl MediaProxy {
         }
         crate::http_engine::validate_media_target(self.public_only(), url)?;
         let (host, _) = crate::net_policy::url_host_port(url);
-        if host.is_empty() {
+        let host_trimmed = host.trim_matches(['[', ']']);
+        if host_trimmed.is_empty() {
             return Err("清单包含无效媒体地址".into());
         }
-        if let Ok(ip) = host.parse::<std::net::IpAddr>() {
-            if is_always_forbidden_media_ip(ip) {
-                return Err("清单不能引用链路本地或未指定地址".into());
-            }
+        if crate::http_engine::is_ambiguous_ip_host(&host)
+            || host_trimmed
+                .parse::<std::net::IpAddr>()
+                .is_ok_and(crate::http_engine::is_always_forbidden_ip)
+        {
+            return Err("清单不能引用链路本地或未指定地址".into());
         }
         if !self.root_is_loopback && is_loopback_media_host(&host) {
             return Err("非本机回环媒体源不能引用本机回环地址".into());
@@ -204,13 +198,18 @@ impl MediaProxy {
         }
     }
 
-    fn route_literal(&self, prefix: &str, url: String) -> Result<String, String> {
+    fn route_literal(
+        &self,
+        prefix: &str,
+        url: String,
+        hint: Option<&'static str>,
+    ) -> Result<String, String> {
         self.validate_sub_url(&url)?;
         let id = self
             .routes
             .lock()
             .map_err(|_| "media routes poisoned")?
-            .register(url, false);
+            .register(url, false, hint);
         Ok(format!("{prefix}/r/{id}"))
     }
 
@@ -225,7 +224,7 @@ impl MediaProxy {
             .routes
             .lock()
             .map_err(|_| "media routes poisoned")?
-            .register(url, true);
+            .register(url, true, None);
         let mut local = format!("{prefix}/r/{id}");
         for name in variables {
             local.push_str(&format!("/${name}$"));
@@ -233,9 +232,9 @@ impl MediaProxy {
         Ok(local)
     }
 
-    fn source(&self, sub: &str) -> Result<String, String> {
+    fn source(&self, sub: &str) -> Result<(String, Option<&'static str>), String> {
         if sub.is_empty() || sub == self.cast_name() {
-            return Ok(self.spec.url.clone());
+            return Ok((self.spec.url.clone(), None));
         }
         let mut parts = sub.split('/');
         if parts.next() != Some("r") {
@@ -245,7 +244,7 @@ impl MediaProxy {
             .next()
             .and_then(|id| id.parse::<u64>().ok())
             .ok_or("media route not found")?;
-        let (url, is_template) = self
+        let (url, is_template, hint) = self
             .routes
             .lock()
             .map_err(|_| "media routes poisoned")?
@@ -256,9 +255,9 @@ impl MediaProxy {
             if !args.is_empty() {
                 return Err("media route not found".into());
             }
-            return Ok(url);
+            return Ok((url, hint));
         }
-        instantiate_template(&url, &args)
+        instantiate_template(&url, &args).map(|resolved| (resolved, hint))
     }
 
     pub fn serve(
@@ -279,18 +278,20 @@ impl MediaProxy {
         if self.canceled.load(Ordering::Relaxed) {
             return status(&stream, 404);
         }
-        let Ok(url) = self.source(sub) else {
+        let Ok((url, route_hint)) = self.source(sub) else {
             return status(&stream, 404);
         };
-        let kind = manifest_kind(
-            &url,
-            if url == self.spec.url {
-                &self.spec.mime_type
-            } else {
-                ""
-            },
-            b"",
-        );
+        let kind = route_hint.or_else(|| {
+            manifest_kind(
+                &url,
+                if url == self.spec.url {
+                    &self.spec.mime_type
+                } else {
+                    ""
+                },
+                b"",
+            )
+        });
         let query = request
             .lines()
             .next()
@@ -331,20 +332,22 @@ impl MediaProxy {
                 .retain(|name, _| !crate::credentials::sensitive_header_name(name));
         }
         spec.url = url;
-        let range = if kind.is_some() { None } else { range };
+        let mut effective_range = if kind.is_some() { None } else { range };
         // Share the accepted socket without creating an inheritable Windows handle.
         let peer = Arc::new(stream);
         let mut stream = peer.as_ref();
         let mut started = false;
         let _network =
             crate::http_engine::set_media_network_scope(Some(self.network_scope.clone()));
-        let result = crate::net_policy::with_network_policy(self.network_policy.clone(), || {
-            crate::http_engine::with_media_response(
+        let mut retried_manifest_without_range = false;
+        let result = crate::net_policy::with_network_policy(self.network_policy.clone(), || loop {
+            const RETRY_MANIFEST_WITHOUT_RANGE: &str = "__retry_manifest_without_range__";
+            let attempt = crate::http_engine::with_media_response(
                 &spec,
                 &self.replay,
                 &request_url,
                 method,
-                range,
+                effective_range,
                 &self.canceled,
                 Arc::clone(&peer),
                 |mut response| {
@@ -366,14 +369,23 @@ impl MediaProxy {
                             .read_to_end(&mut first)
                             .map_err(|e| e.to_string())?;
                     }
-                    let kind = manifest_kind(&response.final_url, &response.content_type, &first);
+                    let kind = route_hint.or_else(|| {
+                        manifest_kind(&response.final_url, &response.content_type, &first)
+                    });
                     if let Some(kind) = kind {
                         if method == "HEAD" {
                             started = true;
                             return write_head(stream, 200, mime(kind), None, None, false);
                         }
                         if response.status != 200 {
-                            return Err("清单未返回完整正文".into());
+                            let full_206 = response.status == 206
+                                && is_complete_content_range(response.content_range.as_deref());
+                            if !full_206 {
+                                if effective_range.is_some() && !retried_manifest_without_range {
+                                    return Err(RETRY_MANIFEST_WITHOUT_RANGE.into());
+                                }
+                                return Err("清单未返回完整正文".into());
+                            }
                         }
                         let limit = crate::media::MAX_MANIFEST_BYTES;
                         if response.content_length.is_some_and(|n| n > limit) {
@@ -394,21 +406,30 @@ impl MediaProxy {
                         }
                         let text = std::str::from_utf8(&first).map_err(|_| "投屏清单不是 UTF-8")?;
                         let mut route_bytes = 0;
-                        let mut register = |url: String, is_template: bool| {
-                            route_bytes += url.len();
-                            if route_bytes > MAX_ROUTE_BYTES / 2 {
-                                return Err("投屏清单地址总长度超限".into());
-                            }
-                            if is_template {
-                                self.route_template(prefix, url)
-                            } else {
-                                self.route_literal(prefix, url)
-                            }
-                        };
+                        let mut register =
+                            |url: String, is_template: bool, hint: Option<&'static str>| {
+                                route_bytes += url.len();
+                                if route_bytes > MAX_ROUTE_BYTES / 2 {
+                                    return Err("投屏清单地址总长度超限".into());
+                                }
+                                if is_template {
+                                    self.route_template(prefix, url)
+                                } else {
+                                    self.route_literal(prefix, url, hint)
+                                }
+                            };
                         let rewritten = if kind == "hls" {
-                            rewrite_hls(text, &response.final_url, |url| register(url, false))?
+                            rewrite_hls_with_hints(
+                                text,
+                                &response.final_url,
+                                |url, is_playlist| {
+                                    register(url, false, is_playlist.then_some("hls"))
+                                },
+                            )?
                         } else {
-                            rewrite_dash(text, &response.final_url, &mut register)?
+                            rewrite_dash(text, &response.final_url, &mut |url, is_template| {
+                                register(url, is_template, None)
+                            })?
                         };
                         started = true;
                         write_head(
@@ -446,7 +467,18 @@ impl MediaProxy {
                     }
                     Ok(())
                 },
-            )
+            );
+            match attempt {
+                Err(error)
+                    if error == RETRY_MANIFEST_WITHOUT_RANGE
+                        && effective_range.is_some()
+                        && !retried_manifest_without_range =>
+                {
+                    retried_manifest_without_range = true;
+                    effective_range = None;
+                }
+                other => break other,
+            }
         });
         if result.is_err() && !started {
             return status(stream, 502);
@@ -591,10 +623,45 @@ fn manifest_kind(url: &str, content_type: &str, first: &[u8]) -> Option<&'static
     }
 }
 
+fn is_complete_content_range(value: Option<&str>) -> bool {
+    let Some(raw) = value.map(str::trim) else {
+        return false;
+    };
+    let Some(rest) = raw
+        .strip_prefix("bytes ")
+        .or_else(|| raw.strip_prefix("BYTES "))
+    else {
+        return false;
+    };
+    let Some((span, total_str)) = rest.split_once('/') else {
+        return false;
+    };
+    let Some((start_str, end_str)) = span.split_once('-') else {
+        return false;
+    };
+    let (Ok(start), Ok(end), Ok(total)) = (
+        start_str.trim().parse::<u64>(),
+        end_str.trim().parse::<u64>(),
+        total_str.trim().parse::<u64>(),
+    ) else {
+        return false;
+    };
+    start == 0 && total > 0 && end.checked_add(1) == Some(total)
+}
+
+#[cfg(test)]
 fn rewrite_hls(
     text: &str,
     base: &str,
     mut route: impl FnMut(String) -> Result<String, String>,
+) -> Result<String, String> {
+    rewrite_hls_with_hints(text, base, |url, _| route(url))
+}
+
+fn rewrite_hls_with_hints(
+    text: &str,
+    base: &str,
+    mut route: impl FnMut(String, bool) -> Result<String, String>,
 ) -> Result<String, String> {
     if !text
         .trim_start_matches('\u{feff}')
@@ -605,15 +672,22 @@ fn rewrite_hls(
     }
     let mut out = String::new();
     let mut count = 0;
+    let mut expect_variant_playlist = false;
     for line in text.trim_start_matches('\u{feff}').lines() {
         let trimmed = line.trim();
         if trimmed.starts_with("#EXT-X-CONTENT-STEERING:") {
             continue;
         }
-        let mut edits = Vec::new();
+        let mut edits: Vec<(std::ops::Range<usize>, &str, bool)> = Vec::new();
         if !trimmed.is_empty() && !trimmed.starts_with('#') {
-            edits.push((0..line.len(), trimmed));
+            let is_playlist = std::mem::take(&mut expect_variant_playlist);
+            edits.push((0..line.len(), trimmed, is_playlist));
         } else if trimmed.starts_with('#') {
+            if trimmed.starts_with("#EXT-X-STREAM-INF:") {
+                expect_variant_playlist = true;
+            }
+            let tag_uri_is_playlist = trimmed.starts_with("#EXT-X-I-FRAME-STREAM-INF:")
+                || trimmed.starts_with("#EXT-X-MEDIA:");
             // Covers keys, maps, alternate tracks and LL-HLS hints without dropping tags.
             let mut pos = 0;
             while let Some(i) = line[pos..].find("URI=\"") {
@@ -623,12 +697,12 @@ fn rewrite_hls(
                     continue;
                 }
                 let end = start + line[start..].find('"').ok_or("HLS URI 未闭合")?;
-                edits.push((start..end, &line[start..end]));
+                edits.push((start..end, &line[start..end], tag_uri_is_playlist));
                 pos = end + 1;
             }
         }
         let mut from = 0;
-        for (span, reference) in edits {
+        for (span, reference, is_playlist) in edits {
             count += 1;
             if count > MAX_REFERENCES || reference.contains("{$") {
                 return Err("HLS 清单引用超限或包含未解析变量".into());
@@ -638,7 +712,10 @@ fn rewrite_hls(
             if reference.starts_with("data:") {
                 out.push_str(reference);
             } else {
-                out.push_str(&route(crate::media::resolve_http_uri(base, reference))?);
+                out.push_str(&route(
+                    crate::media::resolve_http_uri(base, reference),
+                    is_playlist,
+                )?);
             }
             from = span.end;
         }

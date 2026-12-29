@@ -1274,3 +1274,74 @@ fn dlna_description_handles_empty_url_base_xml_entities_and_namespaces() {
     assert_eq!(fallback.label, "Vendor TV");
     assert_eq!(fallback.control_url, "http://192.168.1.43:8080/ctl/av");
 }
+
+#[test]
+fn chromecast_read_cast_handles_split_header_and_mid_body_wouldblock() {
+    struct ChunkedReader {
+        steps: std::collections::VecDeque<std::io::Result<Vec<u8>>>,
+    }
+    impl Read for ChunkedReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            match self.steps.pop_front() {
+                Some(Ok(chunk)) => {
+                    let n = chunk.len().min(buf.len());
+                    buf[..n].copy_from_slice(&chunk[..n]);
+                    if n < chunk.len() {
+                        self.steps.push_front(Ok(chunk[n..].to_vec()));
+                    }
+                    Ok(n)
+                }
+                Some(Err(err)) => Err(err),
+                None => Ok(0),
+            }
+        }
+    }
+
+    let payload = r#"{"type":"RECEIVER_STATUS"}"#;
+    let encoded = encode_cast_message(CAST_NS_RECEIVER, "receiver-0", payload);
+    let mut reader = ChunkedReader {
+        steps: std::collections::VecDeque::from([
+            // 0 bytes read + WouldBlock => returns Ok(None) cleanly
+            Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+            // Split 4-byte length prefix across WouldBlock
+            Ok(encoded[0..2].to_vec()),
+            Err(std::io::Error::from(std::io::ErrorKind::WouldBlock)),
+            Ok(encoded[2..4].to_vec()),
+            // Split body across WouldBlock
+            Ok(encoded[4..12].to_vec()),
+            Err(std::io::Error::from(std::io::ErrorKind::TimedOut)),
+            Ok(encoded[12..].to_vec()),
+        ]),
+    };
+    let deadline = Instant::now() + Duration::from_secs(2);
+    assert_eq!(read_cast_until(&mut reader, deadline).unwrap(), None);
+    let frame = read_cast_until(&mut reader, deadline)
+        .unwrap()
+        .expect("split frame must decode without desync");
+    assert_eq!(frame.0, CAST_NS_RECEIVER);
+    assert_eq!(frame.1, payload);
+
+    // Trickling Ok(1) / Interrupted reads must still honor deadline instead of looping forever.
+    struct TrickleReader {
+        bytes: Vec<u8>,
+        pos: usize,
+    }
+    impl Read for TrickleReader {
+        fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+            if self.pos < self.bytes.len() {
+                buf[0] = self.bytes[self.pos];
+                self.pos += 1;
+                Ok(1)
+            } else {
+                Err(std::io::Error::from(std::io::ErrorKind::Interrupted))
+            }
+        }
+    }
+    let mut expired_reader = TrickleReader {
+        bytes: encoded[..2].to_vec(),
+        pos: 0,
+    };
+    let past = Instant::now() - Duration::from_millis(1);
+    let err = read_cast_until(&mut expired_reader, past).unwrap_err();
+    assert!(err.contains("超时"), "{err}");
+}

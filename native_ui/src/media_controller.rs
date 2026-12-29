@@ -77,6 +77,7 @@ pub struct MediaController {
     position_updated: Cell<Instant>,
     pending_subtitle_reset: Cell<Option<u64>>,
     pending_controls: RefCell<HashSet<u64>>,
+    embed_error_active: Cell<bool>,
     timer: slint::Timer,
 }
 
@@ -130,6 +131,7 @@ impl MediaController {
             position_updated: Cell::new(now),
             pending_subtitle_reset: Cell::new(None),
             pending_controls: RefCell::new(HashSet::new()),
+            embed_error_active: Cell::new(false),
             timer: slint::Timer::default(),
         });
         let weak = Rc::downgrade(&this);
@@ -193,6 +195,7 @@ impl MediaController {
     }
 
     fn notice(&self, text: &str) {
+        self.embed_error_active.set(false);
         *self.notice_text.borrow_mut() = text.into();
         if let Some(player) = self.player.borrow().as_ref() {
             player.set_notice(text.into());
@@ -227,6 +230,7 @@ impl MediaController {
                 }
             }
             "stop" => {
+                self.notice("");
                 if let Some(player) = self.player.borrow().as_ref() {
                     player.set_options_open(false);
                 }
@@ -421,6 +425,7 @@ impl MediaController {
             self.closing.set(false);
         }
         if new_session || !active {
+            self.notice("");
             self.pending_stop.set(None);
             self.pending_subtitle_reset.set(None);
             self.pending_controls.borrow_mut().clear();
@@ -468,6 +473,7 @@ impl MediaController {
         if !active {
             self.closing.set(false);
             if let Some(player) = self.player.borrow().as_ref() {
+                player.set_options_open(false);
                 player.set_fullscreen(false);
                 player.window().set_fullscreen(false);
                 let _ = player.hide();
@@ -564,6 +570,8 @@ impl MediaController {
         if id.is_some_and(|id| self.pending_controls.borrow_mut().remove(&id)) {
             if let Some(message) = crate::core_feedback::response_error(response) {
                 self.notice(message);
+            } else {
+                self.notice("");
             }
         }
         if self.pending_stop.get().is_some() && self.pending_stop.get() == id {
@@ -621,6 +629,9 @@ impl MediaController {
                     }
                 }
                 self.confirmed_host.replace(Some(host));
+                if self.embed_error_active.replace(false) {
+                    self.notice("");
+                }
             } else {
                 self.next_embed_attempt
                     .set(Instant::now() + Duration::from_secs(2));
@@ -650,6 +661,7 @@ impl MediaController {
         if let CorePipeResponse::Error { message, .. } = response {
             if had_pending {
                 self.notice(message);
+                self.embed_error_active.set(true);
             }
         }
     }

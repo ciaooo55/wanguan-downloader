@@ -659,7 +659,7 @@ fn offer_keeps_custom_queue_until_settings_arrive() {
         "speed_limit_kib": 0, "download_dir": "D:/Media",
         "queue_profiles": [
             {"id": "default", "name": "默认队列", "priority": 0},
-            {"id": "vip", "name": "视频队列", "priority": -10}
+            {"id": "vip", "name": "视频队列", "priority": 10}
         ]
     }))
     .unwrap();
@@ -889,7 +889,7 @@ fn ui_show_new_download_and_clipboard_offer_open_prefilled_editor_with_queue_com
         "download_dir": "D:/Downloads",
         "queue_profiles": [
             {"id": "default", "name": "默认队列", "priority": 0},
-            {"id": "vip", "name": "高速队列", "priority": -10}
+            {"id": "vip", "name": "高速队列", "priority": 10}
         ]
     }))
     .unwrap();
@@ -2753,7 +2753,7 @@ fn speed_limit_toggle_rolls_back_on_error_queue_save_syncs_and_power_toast_clear
         "download_dir": "D:/Downloads",
         "queue_profiles": [
             {"id": "default", "name": "默认队列", "priority": 0},
-            {"id": "night", "name": "夜间低速队列", "priority": 5}
+            {"id": "night", "name": "夜间低速队列", "priority": -5}
         ]
     }))
     .unwrap();
@@ -3552,4 +3552,60 @@ fn right_clicking_menu_backdrop_and_clicking_menu_item_restore_keyboard_shortcut
         "Enter shortcut must not be swallowed by hidden disabled menu AppButton"
     );
     window.hide().unwrap();
+}
+
+#[test]
+fn open_settings_handles_unsaved_edits_within_tabs_and_warns_across_web_mode() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let workbench = Workbench::new(Vec::new(), 1, false, true, true).unwrap();
+    let settings: CorePipeResponse = serde_json::from_value(serde_json::json!({
+        "type": "settings",
+        "request_id": 1,
+        "takeover_enabled": true,
+        "takeover_minimum_bytes": 0,
+        "speed_limit_kib": 0,
+        "download_dir": "D:/Downloads"
+    }))
+    .unwrap();
+
+    // Open Web Download Rules and create an unsaved change.
+    workbench.open_settings(&settings, SettingsGroup::Web);
+    {
+        let mut editor = workbench.settings.borrow_mut();
+        let editor = editor.as_mut().unwrap();
+        editor.rule_action(-1, "add").unwrap();
+        assert!(editor.has_unsaved_changes());
+    }
+
+    // Attempting to switch to General Settings while Web has unsaved edits must show a warning
+    // instead of silently ignoring the request.
+    workbench.open_settings(&settings, SettingsGroup::General);
+    {
+        let editor = workbench.settings.borrow();
+        let editor = editor.as_ref().unwrap();
+        assert_eq!(editor.selected_group(), SettingsGroup::Web);
+        assert_eq!(editor.window.get_status_tone().as_str(), "warning");
+        assert!(
+            !editor.window.get_status().is_empty(),
+            "cross-mode switch blocked by unsaved edits must surface warning text"
+        );
+        let _ = editor.window.hide();
+    }
+
+    // Within tabbed SettingsGroup::ALL, switching tabs with unsaved edits must succeed directly.
+    workbench.open_settings(&settings, SettingsGroup::General);
+    {
+        let mut editor = workbench.settings.borrow_mut();
+        let editor = editor.as_mut().unwrap();
+        let _ = editor.edit("speed_limit_kib", "512");
+        assert!(editor.has_unsaved_changes());
+    }
+    workbench.open_settings(&settings, SettingsGroup::Download);
+    {
+        let editor = workbench.settings.borrow();
+        let editor = editor.as_ref().unwrap();
+        assert_eq!(editor.selected_group(), SettingsGroup::Download);
+        assert!(editor.has_unsaved_changes());
+        let _ = editor.window.hide();
+    }
 }

@@ -613,7 +613,7 @@ fn presenter_settings_preserves_mru_dirs_and_maps_queue_profiles_across_reloads(
         "category_dir_archive": "D:\\Archives",
         "queue_profiles": [
             {"id": "default", "name": "默认队列", "priority": 0},
-            {"id": "night", "name": "夜间队列", "priority": 10}
+            {"id": "night", "name": "夜间队列", "priority": -10}
         ]
     }))
     .unwrap();
@@ -652,7 +652,7 @@ fn confirm_window_selectors_populate_queues_and_recent_dirs_offscreen() {
         "download_dir": "D:\\Downloads",
         "category_dir_media": "D:\\Media",
         "queue_profiles": [
-            {"id": "fast", "name": "高速队列", "priority": -5},
+            {"id": "fast", "name": "高速队列", "priority": 5},
             {"id": "default", "name": "默认队列", "priority": 0}
         ]
     }))
@@ -697,7 +697,7 @@ fn confirm_window_selectors_populate_queues_and_recent_dirs_offscreen() {
     let runtime = std::cell::RefCell::new(PresenterRuntimeSettings::default());
     let mut reordered = response;
     if let CorePipeResponse::Settings { queue_profiles, .. } = &mut reordered {
-        queue_profiles[0].priority = 10;
+        queue_profiles[0].priority = -10;
     }
     super::handle_settings_response(&reordered, &settings, &runtime, Some(&confirm)).unwrap();
     assert_eq!(confirm.get_queue_index(), 1);
@@ -1772,7 +1772,7 @@ fn confirm_more_keeps_edits_until_explicit_editor_transfer_and_guards_local_payl
             wanguan_client::QueueProfile {
                 id: "vip".into(),
                 name: "高速优先".into(),
-                priority: -10,
+                priority: 10,
                 ..Default::default()
             },
         ]),
@@ -2967,4 +2967,174 @@ fn failed_task_without_filename_shows_title_in_progress_hud() {
     );
     assert!(progress.get_failed());
     assert_eq!(progress.get_filename().as_str(), "retry-test.bin");
+}
+
+#[test]
+fn round3_hot_window_sizing_wheel_helpers_and_power_countdown_reset() {
+    use super::{
+        apply_confirm_disk_space_status, clear_complete_power_state, complete_window_logical_size,
+        render_progress_hud, set_confirm_issue, sync_confirm_window_height, wheel_delta_to_logical,
+        CompleteWindow, ConfirmWindow, PresenterRuntimeSettings, ProgressWindow,
+        PROGRESS_HUD_COMPACT_HEIGHT,
+    };
+    use slint::ComponentHandle;
+
+    crate::offscreen::OffscreenPlatform::init_test();
+
+    // 1. Wheel delta conversion maps line deltas (x60) and DPI-scaled pixel deltas accurately.
+    assert_eq!(wheel_delta_to_logical(0.0, -2.0, true, 1.5), (0.0, -120.0));
+    assert_eq!(
+        wheel_delta_to_logical(15.0, -45.0, false, 1.5),
+        (10.0, -30.0)
+    );
+
+    // 2. Visible ConfirmWindow resizes dynamically on async low-disk-space and inline error.
+    let confirm = ConfirmWindow::new().unwrap();
+    confirm.show().unwrap();
+    let base_h = confirm.get_dialog_height();
+    confirm
+        .window()
+        .set_size(slint::LogicalSize::new(520.0, base_h));
+    apply_confirm_disk_space_status(
+        &confirm,
+        Some(crate::target_check::DiskSpaceStatus {
+            hint: "可用空间不足".into(),
+            low_space: true,
+        }),
+    );
+    let expanded_h = confirm.get_dialog_height();
+    assert!(expanded_h > base_h);
+    assert!(
+        (confirm
+            .window()
+            .size()
+            .to_logical(confirm.window().scale_factor())
+            .height
+            - expanded_h)
+            .abs()
+            < 1.0
+    );
+    apply_confirm_disk_space_status(&confirm, None);
+    set_confirm_issue(&confirm, "目标路径无效", [("", ""), ("", "")]);
+    assert_eq!(confirm.get_dialog_height(), expanded_h);
+    set_confirm_issue(&confirm, "", [("", ""), ("", "")]);
+    sync_confirm_window_height(&confirm);
+    assert!(
+        (confirm
+            .window()
+            .size()
+            .to_logical(confirm.window().scale_factor())
+            .height
+            - base_h)
+            .abs()
+            < 1.0
+    );
+    confirm.hide().unwrap();
+
+    // 3. ProgressWindow shrinks back to compact height after failed state is cleared externally.
+    let progress = ProgressWindow::new().unwrap();
+    progress.show().unwrap();
+    let failed = TaskSnapshot {
+        task_id: "t-fail".into(),
+        filename: "a.bin".into(),
+        status: "failed".into(),
+        ..Default::default()
+    };
+    let settings = PresenterRuntimeSettings {
+        show_progress: true,
+        ..Default::default()
+    };
+    render_progress_hud(
+        &progress.as_weak(),
+        settings,
+        &failed,
+        (1, 1),
+        "",
+        None,
+        None,
+    );
+    assert!(
+        (progress
+            .window()
+            .size()
+            .to_logical(progress.window().scale_factor())
+            .height
+            - (PROGRESS_HUD_COMPACT_HEIGHT + 36.0))
+            .abs()
+            < 1.0
+    );
+    // Simulate dismiss path clearing failed without resizing yet; next active task must still snap back.
+    progress.set_failed(false);
+    let active = TaskSnapshot {
+        task_id: "t-ok".into(),
+        filename: "b.bin".into(),
+        status: "downloading".into(),
+        total_bytes: Some(1000),
+        downloaded_bytes: 250,
+        ..Default::default()
+    };
+    render_progress_hud(
+        &progress.as_weak(),
+        settings,
+        &active,
+        (1, 1),
+        "",
+        None,
+        None,
+    );
+    assert!(
+        (progress
+            .window()
+            .size()
+            .to_logical(progress.window().scale_factor())
+            .height
+            - PROGRESS_HUD_COMPACT_HEIGHT)
+            .abs()
+            < 1.0
+    );
+    progress.hide().unwrap();
+
+    // 4. CompleteWindow shrinks back after power countdown clears and resets power_total across runs.
+    let complete = CompleteWindow::new().unwrap();
+    complete.show().unwrap();
+    complete.set_task_id("t-done".into());
+    complete.set_power_hint("即将关机".into());
+    complete.set_power_seconds(180);
+    assert_eq!(complete_window_logical_size(&complete), (330.0, 248.0));
+    let shown_at = std::cell::Cell::new(None);
+    clear_complete_power_state(&complete, &shown_at, true);
+    assert_eq!(complete_window_logical_size(&complete), (330.0, 160.0));
+    assert!(
+        (complete
+            .window()
+            .size()
+            .to_logical(complete.window().scale_factor())
+            .height
+            - 160.0)
+            .abs()
+            < 1.0
+    );
+    // Subsequent shorter 60s countdown starts cleanly after power_total reset.
+    complete.set_power_seconds(60);
+    assert_eq!(complete.get_power_seconds(), 60);
+    complete.hide().unwrap();
+
+    // 5. Bottom-anchored toast resize preserves bottom edge when growing/shrinking and clamps to work area.
+    let work = (0, 0, 1920, 1040);
+    let ((gx, gy), (gw, gh)) = crate::native_window::anchored_bottom_origin_and_size(
+        work,
+        (1574, 864),
+        (330, 160),
+        (330, 184),
+    );
+    assert_eq!((gx, gy, gw, gh), (1574, 840, 330, 184));
+    assert_eq!(gy + gh as i32, 864 + 160);
+    let ((sx, sy), (sw, sh)) = crate::native_window::anchored_bottom_origin_and_size(
+        work,
+        (1574, 776),
+        (330, 248),
+        (330, 160),
+    );
+    assert_eq!((sx, sy, sw, sh), (1574, 864, 330, 160));
+    assert_eq!(sy + sh as i32, 776 + 248);
 }

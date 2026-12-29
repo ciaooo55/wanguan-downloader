@@ -275,10 +275,10 @@ export component TaskEditorWindow inherits Window {
                                 Rectangle { height: 1px; background: Tokens.hairline; }
                                 VerticalLayout {
                                     padding: 16px; spacing: 12px;
-                                    HorizontalLayout {
+                                    if root.mode != "curl": HorizontalLayout {
                                         spacing: Tokens.control-gap;
-                                        if root.mode != "curl": FieldLabel { label: @tr("ui" => "请求方法"); width: 88px; }
-                                        if root.mode != "curl": HotComboBox { enabled: !root.busy && root.show-advanced;
+                                        FieldLabel { label: @tr("ui" => "请求方法"); width: 88px; }
+                                        HotComboBox { enabled: !root.busy && root.show-advanced;
                                             height: Tokens.control-height;
                                             model: ["GET", "POST", "PUT", "PATCH", "HEAD"];
                                             property <string> bound: root.method;
@@ -286,9 +286,12 @@ export component TaskEditorWindow inherits Window {
                                             changed bound => { self.current-index = root.method == "HEAD" ? 4 : root.method == "PATCH" ? 3 : root.method == "PUT" ? 2 : root.method == "POST" ? 1 : 0; }
                                             selected(value) => { root.method = value; }
                                         }
-                                        FieldLabel { label: @tr("ui" => "并发连接"); }
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Tokens.control-gap;
+                                        FieldLabel { label: @tr("ui" => "并发连接"); width: 88px; }
                                         SpinBox { enabled: !root.busy && root.show-advanced; value <=> root.concurrency; accessible-label: @tr("ui" => "并发连接"); height: Tokens.control-height; minimum: 0; maximum: 128; }
-                                        Text { text: @tr("ui" => "0 使用设置中的默认值"); color: Tokens.faint; font-size: Tokens.text-caption; vertical-alignment: center; }
+                                        Text { text: @tr("ui" => "0 使用设置中的默认值"); color: Tokens.faint; font-size: Tokens.text-caption; vertical-alignment: center; horizontal-stretch: 1; overflow: elide; }
                                     }
                                     if root.mode != "curl": HorizontalLayout {
                                         spacing: Tokens.control-gap;

@@ -14454,3 +14454,33 @@ fn round2_storage_error_classification_player_teardown_and_filename_dedup() {
     }
     let _ = fs::remove_file(probe_file);
 }
+
+#[test]
+fn update_network_policy_clears_allowed_hosts_while_keeping_proxy_settings() {
+    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().expect("in_memory"));
+    coordinator
+        .set_setting("allowed_hosts", serde_json::json!("intranet.example"))
+        .expect("allowed_hosts");
+    coordinator
+        .set_setting("proxy_url", serde_json::json!("http://127.0.0.1:8888"))
+        .expect("proxy_url");
+    coordinator
+        .set_setting("proxy_mode", serde_json::json!("manual"))
+        .expect("proxy_mode");
+    coordinator
+        .set_setting("proxy_bypass", serde_json::json!("corp.local"))
+        .expect("proxy_bypass");
+
+    let observed = coordinator
+        .with_update_network_policy(|| {
+            Ok(crate::net_policy::current_network_policy().expect("update policy must be mounted"))
+        })
+        .expect("with_update_network_policy");
+    assert_eq!(
+        observed.allowed_hosts, "",
+        "update policy must clear download allowed_hosts so GitHub checks succeed"
+    );
+    assert_eq!(observed.proxy_mode, "manual");
+    assert_eq!(observed.proxy_url, "http://127.0.0.1:8888");
+    assert_eq!(observed.proxy_bypass, "corp.local");
+}

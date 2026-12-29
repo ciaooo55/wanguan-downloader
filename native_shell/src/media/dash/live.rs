@@ -717,6 +717,8 @@ pub(super) fn download_live_dash(
             Vec::new(),
         )
     });
+    let mut failed_subtitle_segments: std::collections::HashSet<String> =
+        std::collections::HashSet::new();
     // 每次保存取当前状态，不让长生命周期的闭包占用录制中的可变借用。
     macro_rules! checkpoint {
         () => {
@@ -1161,7 +1163,25 @@ pub(super) fn download_live_dash(
                     }
                 }
                 if subtitles_changed {
-                    save_dash_subtitles(task_dir, &subtitles, headers, proxy, control, vod);
+                    match save_dash_subtitles_with_mode(
+                        task_dir,
+                        &subtitles,
+                        headers,
+                        proxy,
+                        control,
+                        vod,
+                        DashSubtitleMode::LiveCapture,
+                        &mut failed_subtitle_segments,
+                    ) {
+                        Ok(()) => {}
+                        Err(error) if error == "canceled" => return Err("canceled".into()),
+                        Err(error) if error == "paused" => {
+                            checkpoint!();
+                            return Err("paused".into());
+                        }
+                        Err(error) if error == "finish" => break,
+                        Err(_) => {}
+                    }
                 }
             }
             if appended_any || subtitles_changed {
@@ -1281,7 +1301,7 @@ pub(super) fn download_live_dash(
         matroska |= webm;
         Some(merge_dash_audio(task_dir, control, webm)?)
     };
-    finish_dash(
+    finish_dash_with_subtitle_mode(
         task_dir,
         matroska,
         merged_audio.map(|path| (path, live_av_offset(&primary, &audio))),
@@ -1290,6 +1310,8 @@ pub(super) fn download_live_dash(
         proxy,
         control,
         vod,
+        DashSubtitleMode::LiveFinish,
+        &mut failed_subtitle_segments,
     )
 }
 

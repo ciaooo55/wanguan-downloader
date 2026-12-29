@@ -67,7 +67,7 @@ pub(super) fn chromecast_connect_windows(
     .map_err(|error| error.to_string())?;
     raw.set_write_timeout(Some(Duration::from_secs(4)))
         .map_err(|error| error.to_string())?;
-    raw.set_read_timeout(Some(Duration::from_millis(900)))
+    raw.set_read_timeout(Some(Duration::from_secs(4)))
         .map_err(|error| error.to_string())?;
     let cred = schannel::schannel_cred::SchannelCred::builder()
         .acquire(schannel::schannel_cred::Direction::Outbound)
@@ -82,7 +82,7 @@ pub(super) fn chromecast_connect_windows(
         .parent()
         .ok_or("无法定位 Chromecast 证书记录目录")?
         .to_owned();
-    schannel::tls_stream::Builder::new()
+    let stream = schannel::tls_stream::Builder::new()
         .domain(host)
         .verify_callback(move |validation| {
             let fingerprint = cast_certificate_fingerprint(&validation).ok_or_else(|| {
@@ -94,7 +94,11 @@ pub(super) fn chromecast_connect_windows(
             remember_cast_tls_pin(&root, &endpoint, &fingerprint)
         })
         .connect(cred, raw)
-        .map_err(|e| e.to_string())
+        .map_err(|e| e.to_string())?;
+    let _ = stream
+        .get_ref()
+        .set_read_timeout(Some(Duration::from_millis(1500)));
+    Ok(stream)
 }
 
 /// SHA-256 fingerprint of the leaf certificate the server presented, uppercase hex.
@@ -264,7 +268,7 @@ pub(super) fn chromecast_transport<W: Read + Write>(
     let deadline = Instant::now() + Duration::from_secs(6);
     let mut launched = false;
     while Instant::now() < deadline {
-        let Some((namespace, payload)) = read_cast(stream)? else {
+        let Some((namespace, payload)) = read_cast_until(stream, deadline)? else {
             continue;
         };
         if namespace == CAST_NS_HEARTBEAT && payload.contains("PING") {
@@ -364,7 +368,7 @@ pub(super) fn chromecast_read_status<W: Read + Write>(
     )?;
     let deadline = Instant::now() + Duration::from_secs(5);
     while Instant::now() < deadline {
-        let Some((namespace, payload)) = read_cast(stream)? else {
+        let Some((namespace, payload)) = read_cast_until(stream, deadline)? else {
             continue;
         };
         if namespace == CAST_NS_HEARTBEAT && payload.contains("PING") {
@@ -530,22 +534,98 @@ pub(super) fn write_cast<W: Write>(
         .map_err(|error| error.to_string())
 }
 
+#[cfg(test)]
 pub(super) fn read_cast<R: Read>(stream: &mut R) -> Result<Option<(String, String)>, String> {
+    read_cast_until(stream, Instant::now() + Duration::from_secs(5))
+}
+
+pub(super) fn read_cast_until<R: Read>(
+    stream: &mut R,
+    deadline: Instant,
+) -> Result<Option<(String, String)>, String> {
     let mut header = [0u8; 4];
-    if let Err(error) = stream.read_exact(&mut header) {
-        return match error.kind() {
-            std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut => Ok(None),
-            _ => Err(format!("Chromecast 连接已断开: {error}")),
-        };
+    let mut header_read = 0usize;
+    while header_read < header.len() {
+        if header_read > 0 && Instant::now() >= deadline {
+            return Err("Chromecast 读取帧头超时".into());
+        }
+        match stream.read(&mut header[header_read..]) {
+            Ok(0) => return Err("Chromecast 连接已断开: unexpected EOF".into()),
+            Ok(n) => {
+                header_read += n;
+                if header_read < header.len() && Instant::now() >= deadline {
+                    return Err("Chromecast 读取帧头超时".into());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                if header_read > 0 && Instant::now() >= deadline {
+                    return Err("Chromecast 读取帧头超时".into());
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                if header_read == 0 {
+                    return Ok(None);
+                }
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err("Chromecast 读取帧头超时".into());
+                }
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    std::thread::sleep(
+                        Duration::from_millis(5).min(deadline.saturating_duration_since(now)),
+                    );
+                }
+            }
+            Err(error) => return Err(format!("Chromecast 连接已断开: {error}")),
+        }
     }
     let len = u32::from_be_bytes(header) as usize;
     if len == 0 || len > 64 * 1024 {
         return Err("Chromecast 帧过长".into());
     }
     let mut body = vec![0u8; len];
-    stream
-        .read_exact(&mut body)
-        .map_err(|error| error.to_string())?;
+    let mut body_read = 0usize;
+    while body_read < len {
+        if Instant::now() >= deadline {
+            return Err("Chromecast 读取帧正文超时".into());
+        }
+        match stream.read(&mut body[body_read..]) {
+            Ok(0) => return Err("Chromecast 连接已断开: unexpected EOF".into()),
+            Ok(n) => {
+                body_read += n;
+                if body_read < len && Instant::now() >= deadline {
+                    return Err("Chromecast 读取帧正文超时".into());
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::Interrupted => {
+                if Instant::now() >= deadline {
+                    return Err("Chromecast 读取帧正文超时".into());
+                }
+            }
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
+                ) =>
+            {
+                let now = Instant::now();
+                if now >= deadline {
+                    return Err("Chromecast 读取帧正文超时".into());
+                }
+                if error.kind() == std::io::ErrorKind::WouldBlock {
+                    std::thread::sleep(
+                        Duration::from_millis(5).min(deadline.saturating_duration_since(now)),
+                    );
+                }
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
     let mut frame = header.to_vec();
     frame.extend(body);
     Ok(decode_cast_payload(&frame))

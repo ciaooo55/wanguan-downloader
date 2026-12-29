@@ -62,6 +62,7 @@ pub(crate) fn bind_complete_commands(
             } else if command == "open_file" || command == "open_folder" {
                 let Some(task_id) = task_id.clone() else {
                     item.set_action_text(tr!("无法找到已完成任务，请在主窗口打开任务详情", "Couldn't find the completed task. Open its details in the main window.").into());
+                    sync_complete_window_size(&item);
                     return;
                 };
                 CoreCommand::OpenCompleted {
@@ -76,6 +77,7 @@ pub(crate) fn bind_complete_commands(
             item.set_pending_action(command);
             item.set_action_busy(true);
             item.set_action_text("".into());
+            sync_complete_window_size(&item);
             let results_tx = complete_results_tx.clone();
             let confirm_weak = confirm.clone();
             thread::spawn(move || {
@@ -111,6 +113,25 @@ pub(crate) fn has_active_power_countdown(item: &CompleteWindow) -> bool {
     item.get_power_seconds() > 0 || !item.get_power_hint().is_empty()
 }
 
+pub(crate) fn complete_window_logical_size(item: &CompleteWindow) -> (f32, f32) {
+    let mut height = 160.0_f32;
+    if !item.get_power_hint().is_empty() {
+        height += 88.0;
+    }
+    if !item.get_action_text().is_empty() {
+        height += 24.0;
+    }
+    (330.0, height)
+}
+
+pub(crate) fn sync_complete_window_size(item: &CompleteWindow) {
+    let (width, height) = complete_window_logical_size(item);
+    native_window::set_window_logical_size_anchored_bottom(item.window(), width, height);
+    if item.window().is_visible() {
+        round_native_window(item.window());
+    }
+}
+
 pub(crate) fn clear_complete_power_state(
     item: &CompleteWindow,
     complete_shown_at: &std::cell::Cell<Option<std::time::Instant>>,
@@ -119,6 +140,7 @@ pub(crate) fn clear_complete_power_state(
     item.set_power_hint("".into());
     item.set_power_action_label("".into());
     item.set_power_seconds(0);
+    sync_complete_window_size(item);
     if item.get_task_id().is_empty() || !show_complete {
         complete_shown_at.set(None);
         let _ = item.hide();
@@ -173,7 +195,8 @@ pub(crate) fn apply_complete_command_result(
             let _ = item.hide();
         }
         Err(error) => {
-            item.set_action_text(tr_format!("操作失败：{error}", "Action failed: {error}").into())
+            item.set_action_text(tr_format!("操作失败：{error}", "Action failed: {error}").into());
+            sync_complete_window_size(item);
         }
     }
 }
@@ -197,6 +220,7 @@ pub(crate) fn present_complete_toast(item: &CompleteWindow, hud: &slint::Weak<Pr
         item.set_entered(false);
         native_window::set_cloaked(item.window(), true);
     }
+    sync_complete_window_size(item);
     if item.show().is_ok() {
         if reopening {
             play_complete_entrance(item);

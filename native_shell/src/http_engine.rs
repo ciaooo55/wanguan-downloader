@@ -19,6 +19,8 @@ pub(crate) use response_body::with_media_response;
 use response_body::*;
 mod network_scope;
 pub(crate) use network_scope::entry_network_scope;
+pub(crate) use network_scope::is_always_forbidden_ip;
+pub(crate) use network_scope::is_ambiguous_ip_host;
 pub(crate) use network_scope::media_network_scope;
 pub(crate) use network_scope::public_entry;
 pub(crate) use network_scope::set_media_network_scope;

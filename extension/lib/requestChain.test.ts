@@ -544,4 +544,51 @@ describe('browser request chains', () => {
     expect(store.find({ url: 'https://download.test/generated-file' }, 21_101))
       .toBeUndefined()
   })
+
+  it('preserves in-flight main_frame GET headers across navigation loading and tracks sendHeadersObserved accurately', () => {
+    const store = new RequestChainStore()
+    const inFlight = store.observeRequest({
+      requestId: 'auth-dl',
+      url: 'https://site.test/attachment.php?id=42',
+      tabId: 7,
+      frameId: 0,
+      type: 'main_frame',
+      method: 'GET',
+      requestHeaders: [{ name: 'Cookie', value: 'sid=secret' }],
+      timeStamp: 1_000,
+    })
+    expect(inFlight.sendHeadersObserved).toBe(true)
+
+    store.clearTab(7, true)
+    const afterLoading = store.find({ url: 'https://site.test/attachment.php?id=42', tabId: 7 }, 1_100)
+    expect(afterLoading?.requestId).toBe('auth-dl')
+    expect(requestHeader(afterLoading, 'cookie')).toBe('sid=secret')
+    expect(afterLoading?.sendHeadersObserved).toBe(true)
+
+    // Redirect resets sendHeadersObserved until the target hop's onSendHeaders arrives.
+    store.observeRedirect({
+      requestId: 'auth-dl',
+      url: 'https://site.test/attachment.php?id=42',
+      redirectUrl: 'https://cdn.test/report.zip',
+      tabId: 7,
+      statusCode: 302,
+      timeStamp: 1_150,
+    })
+    expect(store.find({ url: 'https://cdn.test/report.zip', tabId: 7 }, 1_160)?.sendHeadersObserved).toBe(false)
+
+    // Suppressed headers capture must not falsely claim zero cookies were observed.
+    const suppressed = store.observeRequest({
+      requestId: 'suppressed-req',
+      url: 'https://bank.test/statement.pdf',
+      tabId: 7,
+      frameId: 0,
+      type: 'main_frame',
+      method: 'GET',
+      requestHeaders: [],
+      headersSuppressed: true,
+      timeStamp: 1_200,
+    })
+    expect(suppressed.sendHeadersObserved).toBe(false)
+    expect(suppressed.requestHeaders).toEqual({})
+  })
 })

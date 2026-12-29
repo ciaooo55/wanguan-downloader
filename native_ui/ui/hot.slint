@@ -354,7 +354,7 @@ export component ConfirmWindow inherits Window {
                             label: @tr("ui" => "取消时，忽略本站同类下载提示");
                             enabled: !root.busy;
                             checked <=> root.suppress_site_kind;
-                            toggled(value) => { root.suppress_site_kind = value; }
+                            toggled(value) => { root.suppress_site_kind = value; root.command("sync_height"); }
                         }
                         if root.details_expanded && !root.is_local_payload: VerticalLayout {
                             spacing: Tokens.control-gap;
@@ -699,7 +699,9 @@ export component CompleteWindow inherits Window {
     private property <int> power_total: 1;
     init => { self.power_total = max(1, root.power_seconds); }
     changed power_seconds => {
-        if self.power_seconds > self.power_total {
+        if self.power_seconds <= 0 {
+            self.power_total = 1;
+        } else if self.power_seconds > self.power_total {
             self.power_total = self.power_seconds;
         }
     }

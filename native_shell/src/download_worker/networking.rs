@@ -12,6 +12,16 @@ impl CoreCoordinator {
         crate::net_policy::with_network_policy(Some(policy), work)
     }
 
+    pub(crate) fn with_update_network_policy<T>(
+        &self,
+        work: impl FnOnce() -> Result<T, String>,
+    ) -> Result<T, String> {
+        let mut policy = network_policy_for_explicit(&self.core, "")?;
+        // 更新通道有独立的 GitHub 官方域名白名单，不受用户下载任务域名白名单限制。
+        policy.allowed_hosts.clear();
+        crate::net_policy::with_network_policy(Some(policy), work)
+    }
+
     #[cfg(test)]
     pub(super) fn uncollapsed_proxy_for_ephemeral_spec(
         &self,

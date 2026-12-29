@@ -778,6 +778,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                                     ) {
                                         item.set_action_busy(false);
                                         item.set_action_text("".into());
+                                        sync_complete_window_size(&item);
                                     }
                                     if !has_active_power_countdown(&item) {
                                         complete_shown_at.set(None);

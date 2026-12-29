@@ -154,6 +154,21 @@ pub(crate) fn move_window(window: &slint::Window, dx: f32, dy: f32) {
     ));
 }
 
+#[cfg(any(windows, test))]
+pub(crate) fn wheel_delta_to_logical(
+    delta_x: f32,
+    delta_y: f32,
+    is_lines: bool,
+    scale: f32,
+) -> (f32, f32) {
+    if is_lines {
+        (delta_x * 60.0, delta_y * 60.0)
+    } else {
+        let scale = scale.max(0.1);
+        (delta_x / scale, delta_y / scale)
+    }
+}
+
 pub(crate) fn correct_native_click_position(window: &slint::Window) {
     #[cfg(windows)]
     {
@@ -164,8 +179,44 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
         use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
-        // Winit 跨窗口复用并合并鼠标位置。每个窗口立即派发移动，避免按钮坐标串窗，
-        // 也避免事件排队时 GetCursorPos 已变成拖动终点，导致按下位置落在标题栏外。
+        let resolve_pointer =
+            |window: &slint::Window,
+             cursor_position: &std::cell::Cell<Option<slint::LogicalPosition>>|
+             -> Option<(windows_sys::Win32::Foundation::HWND, slint::LogicalPosition)> {
+                window
+                    .with_winit_window(|native| {
+                        let RawWindowHandle::Win32(handle) = native.window_handle().ok()?.as_raw()
+                        else {
+                            return None;
+                        };
+                        let position = if let Some(position) = cursor_position.get() {
+                            position
+                        } else {
+                            let mut point = POINT { x: 0, y: 0 };
+                            // SAFETY: `point` is a writable stack `POINT`, and `handle.hwnd` is the
+                            // live Win32 `HWND` borrowed from `native` on this GUI thread.
+                            unsafe {
+                                if GetCursorPos(&mut point) == 0
+                                    || ScreenToClient(handle.hwnd.get() as _, &mut point) == 0
+                                {
+                                    return None;
+                                }
+                            }
+                            slint::LogicalPosition::new(
+                                point.x as f32 / window.scale_factor().max(0.1),
+                                point.y as f32 / window.scale_factor().max(0.1),
+                            )
+                        };
+                        Some((
+                            handle.hwnd.get() as windows_sys::Win32::Foundation::HWND,
+                            position,
+                        ))
+                    })
+                    .flatten()
+            };
+
+        // Winit 跨窗口复用并合并鼠标位置。每个窗口立即派发移动、滚轮和全部按键，避免按钮坐标串窗，
+        // 也避免拦截 CursorMoved 后 Winit 默认滚轮/右键事件退回陈旧的 (0, 0) 坐标。
         let cursor_position = std::cell::Cell::new(None::<slint::LogicalPosition>);
         let left_pressed = std::cell::Cell::new(false);
         window.on_winit_window_event(move |window, event| {
@@ -177,9 +228,10 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
                 round_native_window(window);
             }
             if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
+                let scale = window.scale_factor().max(0.1);
                 let position = slint::LogicalPosition::new(
-                    position.x as f32 / window.scale_factor(),
-                    position.y as f32 / window.scale_factor(),
+                    position.x as f32 / scale,
+                    position.y as f32 / scale,
                 );
                 cursor_position.set(Some(position));
                 let _ = window
@@ -205,64 +257,67 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
                 cursor_position.set(None);
                 return EventResult::Propagate;
             }
-            let winit::event::WindowEvent::MouseInput {
-                state,
-                button: winit::event::MouseButton::Left,
-                ..
-            } = event
-            else {
+            if let winit::event::WindowEvent::MouseWheel { delta, .. } = event {
+                let Some((_, position)) = resolve_pointer(window, &cursor_position) else {
+                    return EventResult::Propagate;
+                };
+                let (delta_x, delta_y) = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(x, y) => {
+                        wheel_delta_to_logical(*x, *y, true, window.scale_factor())
+                    }
+                    winit::event::MouseScrollDelta::PixelDelta(pos) => wheel_delta_to_logical(
+                        pos.x as f32,
+                        pos.y as f32,
+                        false,
+                        window.scale_factor(),
+                    ),
+                };
+                let _ = window.try_dispatch_event(slint::platform::WindowEvent::PointerScrolled {
+                    position,
+                    delta_x,
+                    delta_y,
+                });
+                return EventResult::PreventDefault;
+            }
+            let winit::event::WindowEvent::MouseInput { state, button, .. } = event else {
                 return EventResult::Propagate;
             };
-            let native_position = window
-                .with_winit_window(|native| {
-                    let RawWindowHandle::Win32(handle) = native.window_handle().ok()?.as_raw()
-                    else {
-                        return None;
-                    };
-                    let position = if let Some(position) = cursor_position.get() {
-                        position
-                    } else {
-                        let mut point = POINT { x: 0, y: 0 };
-                        // SAFETY: `point` is a writable stack `POINT`, and `handle.hwnd` is the
-                        // live Win32 `HWND` borrowed from `native` on this GUI thread.
-                        unsafe {
-                            if GetCursorPos(&mut point) == 0
-                                || ScreenToClient(handle.hwnd.get() as _, &mut point) == 0
-                            {
-                                return None;
-                            }
-                        }
-                        slint::LogicalPosition::new(
-                            point.x as f32 / window.scale_factor(),
-                            point.y as f32 / window.scale_factor(),
-                        )
-                    };
-                    Some((
-                        handle.hwnd.get() as windows_sys::Win32::Foundation::HWND,
-                        position,
-                    ))
-                })
-                .flatten();
-            let Some((hwnd, position)) = native_position else {
+            let Some((hwnd, position)) = resolve_pointer(window, &cursor_position) else {
                 return EventResult::Propagate;
+            };
+            let is_left = *button == winit::event::MouseButton::Left;
+            let slint_button = match button {
+                winit::event::MouseButton::Left => slint::platform::PointerEventButton::Left,
+                winit::event::MouseButton::Right => slint::platform::PointerEventButton::Right,
+                winit::event::MouseButton::Middle => slint::platform::PointerEventButton::Middle,
+                winit::event::MouseButton::Back => slint::platform::PointerEventButton::Back,
+                winit::event::MouseButton::Forward => slint::platform::PointerEventButton::Forward,
+                winit::event::MouseButton::Other(_) => slint::platform::PointerEventButton::Other,
             };
             if *state == winit::event::ElementState::Pressed {
-                // 默认鼠标事件被下方拦截，需自行捕获才能在拖出窗口后继续收到移动和释放。
-                // SAFETY: `hwnd` was obtained from `with_winit_window` on the current GUI thread.
-                unsafe {
-                    SetCapture(hwnd);
+                if is_left {
+                    // 默认鼠标事件被下方拦截，需自行捕获才能在拖出窗口后继续收到移动和释放。
+                    // SAFETY: `hwnd` was obtained from `with_winit_window` on the current GUI thread.
+                    unsafe {
+                        SetCapture(hwnd);
+                    }
+                    left_pressed.set(true);
                 }
-                left_pressed.set(true);
                 let _ = window
                     .try_dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
             }
-            let button = slint::platform::PointerEventButton::Left;
             let event = if *state == winit::event::ElementState::Pressed {
-                slint::platform::WindowEvent::PointerPressed { position, button }
+                slint::platform::WindowEvent::PointerPressed {
+                    position,
+                    button: slint_button,
+                }
             } else {
-                slint::platform::WindowEvent::PointerReleased { position, button }
+                slint::platform::WindowEvent::PointerReleased {
+                    position,
+                    button: slint_button,
+                }
             };
-            if *state == winit::event::ElementState::Released {
+            if is_left && *state == winit::event::ElementState::Released {
                 // 先释放鼠标捕获，再派发点击，避免回调里打开系统文件夹模态窗时仍占着捕获。
                 // SAFETY: `ReleaseCapture` takes no pointer arguments and releases mouse capture on this thread.
                 unsafe {
@@ -272,7 +327,7 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
                 cursor_position.set(None);
             }
             trace(&format!(
-                "native left button: {state:?} at {},{}",
+                "native mouse {button:?}: {state:?} at {},{}",
                 position.x, position.y
             ));
             let _ = window.try_dispatch_event(event);

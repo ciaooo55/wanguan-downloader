@@ -363,6 +363,7 @@ describe('字幕的实际行为边界', () => {
       seeking = false
       getAttribute() { return null }
       getBoundingClientRect() { return { left: 0, top: 0, bottom: 200, width: 640, height: 360 } }
+      getRootNode() { return fakeDocument }
       addEventListener() {}
       removeEventListener() {}
       querySelectorAll() { return [] }
@@ -501,6 +502,130 @@ describe('字幕的实际行为边界', () => {
       expect(hintEl.hidden).toBe(true)
     } finally {
       send.mockReset()
+      vi.clearAllTimers()
+      vi.useRealTimers()
+      vi.unstubAllGlobals()
+    }
+  })
+
+  it('同视频 SPA replaceState 保留已翻译字幕，切到不同视频时清空字幕缓存', async () => {
+    vi.useFakeTimers()
+    class FakeMediaElement {
+      isConnected = true
+      paused = false
+      ended = false
+      title = 'Bilibili Demo'
+      currentSrc = 'blob:https://www.bilibili.com/1'
+      currentTime = 1.5
+      duration = 120
+      playbackRate = 1
+      readyState = 4
+      seeking = false
+      getAttribute() { return null }
+      getBoundingClientRect() { return { left: 0, top: 0, bottom: 200, width: 640, height: 360 } }
+      getRootNode() { return fakeDocument }
+      addEventListener() {}
+      removeEventListener() {}
+      querySelectorAll() { return [] }
+    }
+    const createdNodes: any[] = []
+    const makeNode = (tag = 'div'): any => {
+      const node: any = {
+        tagName: tag.toUpperCase(),
+        className: '',
+        dataset: {},
+        style: {},
+        hidden: false,
+        disabled: false,
+        open: false,
+        textContent: '',
+        title: '',
+        parentElement: null as any,
+        setAttribute() {},
+        addEventListener() {},
+        removeEventListener() {},
+        append(...children: any[]) { children.forEach(c => { if (c && typeof c === 'object') c.parentElement = this }) },
+        remove() { this.parentElement = null },
+        attachShadow() { return makeNode('shadow') },
+      }
+      createdNodes.push(node)
+      return node
+    }
+    const fakeDocument = {
+      title: 'Bilibili Demo',
+      documentElement: makeNode('html'),
+      fullscreenElement: null,
+      createElement: (tag: string) => makeNode(tag),
+      querySelectorAll: () => [] as any[],
+      addEventListener: vi.fn(),
+      removeEventListener: vi.fn(),
+    }
+    const fakeWindow = { addEventListener: vi.fn(), removeEventListener: vi.fn() }
+    vi.stubGlobal('HTMLMediaElement', FakeMediaElement)
+    vi.stubGlobal('ShadowRoot', class {})
+    vi.stubGlobal('document', fakeDocument)
+    vi.stubGlobal('window', fakeWindow)
+    vi.stubGlobal('innerHeight', 800)
+
+    let currentPageUrl = 'https://www.bilibili.com/video/BV1xx411c7mD'
+    let messageHandler: ((message: any, sender: any, respond: (v: unknown) => void) => unknown) | undefined
+    const addListener = browser.runtime.onMessage.addListener as unknown as ReturnType<typeof vi.fn>
+    addListener.mockImplementation((fn: any) => { messageHandler = fn })
+    const sendMock = browser.runtime.sendMessage as unknown as ReturnType<typeof vi.fn>
+    sendMock.mockReset()
+    sendMock.mockImplementation(async (msg: any) => {
+      if (msg?.type === 'subtitle-players') {
+        return {
+          ok: true,
+          allowed: true,
+          settings: subtitleSettings({ enabled: true, source: 'en', target: 'zh', prefetch: true }),
+          pageUrl: currentPageUrl,
+        }
+      }
+      return { ok: true }
+    })
+
+    let invalidate!: () => void
+    try {
+      const discover = installSubtitleContent({ onInvalidated: cb => { invalidate = cb } }, () => undefined)
+      const video = new FakeMediaElement() as unknown as HTMLMediaElement
+      discover(video as unknown as ParentNode)
+      await vi.advanceTimersByTimeAsync(0)
+      const mediaId = sendMock.mock.calls[0][0].players[0].mediaId
+      const sender = { id: browser.runtime.id }
+      messageHandler?.({ type: 'subtitle-select', sessionId: 's-spa', mediaId }, sender, () => {})
+      messageHandler?.({
+        type: 'subtitle-state',
+        sessionId: 's-spa',
+        status: 'running',
+        epoch: 0,
+        events: [{
+          type: 'cue',
+          epoch: 0,
+          id: 'c1',
+          start: 0,
+          end: 5,
+          role: 'translation',
+          text: '你好',
+          final: true,
+        }],
+      }, sender, () => {})
+      const captionNode = createdNodes.find(node => node.className === 'line translation')
+      expect(captionNode?.textContent).toBe('你好')
+
+      // Same-video SPA replaceState (e.g. /en/ + tracking query) must keep cues intact.
+      currentPageUrl = 'https://www.bilibili.com/en/video/BV1xx411c7mD?spm_id_from=333.999'
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(captionNode?.textContent).toBe('你好')
+
+      // Navigating to a different video clears cached cues.
+      currentPageUrl = 'https://www.bilibili.com/video/BV2yy999z8qW'
+      await vi.advanceTimersByTimeAsync(2_000)
+      expect(captionNode?.textContent).toBe('')
+    } finally {
+      invalidate?.()
+      sendMock.mockReset()
+      addListener.mockReset()
       vi.clearAllTimers()
       vi.useRealTimers()
       vi.unstubAllGlobals()

@@ -1729,3 +1729,41 @@ fn media_seek_drag_commits_once_on_release_without_mid_drag_spam() {
     );
     player.hide().unwrap();
 }
+
+#[test]
+fn task_editor_min_width_advanced_and_site_rules_remove_tracks_expanded() {
+    use slint::{platform::WindowEvent, ComponentHandle};
+
+    crate::offscreen::OffscreenPlatform::init_test();
+
+    // 1. TaskEditorWindow at min-width 460px with advanced panel expanded renders cleanly and splits rows.
+    let editor = crate::TaskEditorWindow::new().unwrap();
+    editor.set_advanced_expanded(true);
+    editor.show().unwrap();
+    editor.window().dispatch_event(WindowEvent::Resized {
+        size: slint::LogicalSize::new(460., 400.),
+    });
+    slint::platform::update_timers_and_animations();
+    assert!(editor.get_advanced_expanded());
+    editor.hide().unwrap();
+    let editor_slint = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/task_editor.slint"),
+    )
+    .unwrap();
+    assert!(
+        editor_slint.contains("if root.mode != \"curl\": HorizontalLayout")
+            && editor_slint
+                .contains("FieldLabel { label: @tr(\"ui\" => \"并发连接\"); width: 88px; }"),
+        "TaskEditorWindow advanced panel must split method and concurrency onto aligned rows"
+    );
+
+    // 2. SiteRulesEditor remove handler adjusts expanded index for rows before/at expanded.
+    let slint_source = std::fs::read_to_string(
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("ui/site_rules.slint"),
+    )
+    .unwrap();
+    assert!(
+        slint_source.contains("if root.expanded == index { root.expanded = -1; } else if root.expanded > index { root.expanded -= 1; }"),
+        "SiteRulesEditor remove button must update expanded index before removing row"
+    );
+}

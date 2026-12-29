@@ -57,34 +57,6 @@ fn validate_cookie_fields(
     Ok(())
 }
 
-fn is_always_forbidden_subtitle_ip(ip: std::net::IpAddr) -> bool {
-    match ip {
-        std::net::IpAddr::V4(v4) => {
-            v4.is_link_local()
-                || v4.is_unspecified()
-                || v4.is_multicast()
-                || v4.is_broadcast()
-                || v4.octets()[0] == 0
-        }
-        std::net::IpAddr::V6(v6) => {
-            if let Some(v4) = v6.to_ipv4_mapped() {
-                return is_always_forbidden_subtitle_ip(std::net::IpAddr::V4(v4));
-            }
-            let segments = v6.segments();
-            if segments[0] == 0x0064 && segments[1] == 0xff9b && segments[2..6] == [0, 0, 0, 0] {
-                let embedded = std::net::Ipv4Addr::new(
-                    (segments[6] >> 8) as u8,
-                    segments[6] as u8,
-                    (segments[7] >> 8) as u8,
-                    segments[7] as u8,
-                );
-                return is_always_forbidden_subtitle_ip(std::net::IpAddr::V4(embedded));
-            }
-            v6.is_unicast_link_local() || v6.is_unspecified() || v6.is_multicast()
-        }
-    }
-}
-
 pub(crate) fn validate(source: &Value) -> Result<(), String> {
     let url = source["url"].as_str().unwrap_or("");
     if !crate::http_engine::http_fetch_url_allowed(url)
@@ -96,9 +68,10 @@ pub(crate) fn validate(source: &Value) -> Result<(), String> {
     let (host, _) = crate::net_policy::url_host_port(url);
     let host_trimmed = host.trim_matches(['[', ']']);
     if host_trimmed.is_empty()
+        || crate::http_engine::is_ambiguous_ip_host(&host)
         || host_trimmed
             .parse::<std::net::IpAddr>()
-            .is_ok_and(is_always_forbidden_subtitle_ip)
+            .is_ok_and(crate::http_engine::is_always_forbidden_ip)
     {
         return Err("音轨地址无效或属于受限网段".into());
     }
@@ -194,14 +167,125 @@ fn is_loopback_media_url(url: &str) -> bool {
     let Some(auth) = crate::net_policy::parse_url_authority(url) else {
         return false;
     };
-    let host = auth.host.trim_matches(['[', ']']);
-    if host.eq_ignore_ascii_case("localhost") {
+    let host = auth.host.trim_end_matches('.').trim_matches(['[', ']']);
+    let lower = host.to_ascii_lowercase();
+    if lower == "localhost" || lower.ends_with(".localhost") {
         return true;
     }
-    host.parse::<std::net::IpAddr>()
-        .is_ok_and(|ip| ip.is_loopback())
+    host.parse::<std::net::IpAddr>().is_ok_and(|ip| match ip {
+        std::net::IpAddr::V4(v4) => v4.is_loopback(),
+        std::net::IpAddr::V6(v6) => {
+            v6.is_loopback() || v6.to_ipv4_mapped().is_some_and(|v4| v4.is_loopback())
+        }
+    })
 }
 
+fn merge_loopback_proxy_bypass(primary: &str, secondary: &str) -> String {
+    let mut entries = vec![
+        "127.0.0.0/8".to_string(),
+        "localhost".to_string(),
+        "*.localhost".to_string(),
+        "::1".to_string(),
+    ];
+    for source in [primary, secondary] {
+        for raw in source.split([',', ';']) {
+            let token = raw.trim();
+            if token.is_empty() || token.chars().any(char::is_control) {
+                continue;
+            }
+            if !entries
+                .iter()
+                .any(|existing| existing.eq_ignore_ascii_case(token))
+            {
+                entries.push(token.to_string());
+            }
+        }
+    }
+    entries.join(",")
+}
+
+fn resolve_subtitle_proxy_policy(
+    url: &str,
+    trimmed_proxy: &str,
+    proxy_bypass: &str,
+    ambient: Option<crate::net_policy::NetworkPolicyContext>,
+) -> (String, crate::net_policy::NetworkPolicyContext) {
+    let ambient_bypass = ambient
+        .as_ref()
+        .map(|policy| policy.proxy_bypass.as_str())
+        .unwrap_or("");
+    let allowed_hosts = ambient
+        .as_ref()
+        .map(|policy| policy.allowed_hosts.clone())
+        .unwrap_or_default();
+    let merged_bypass = merge_loopback_proxy_bypass(proxy_bypass, ambient_bypass);
+    if is_loopback_media_url(url) {
+        return (
+            crate::net_policy::DIRECT_PROXY_SENTINEL.to_string(),
+            crate::net_policy::NetworkPolicyContext {
+                allowed_hosts,
+                proxy_mode: "direct".to_string(),
+                proxy_url: String::new(),
+                proxy_bypass: merged_bypass,
+                spec_proxy: crate::net_policy::DIRECT_PROXY_SENTINEL.to_string(),
+            },
+        );
+    }
+    if trimmed_proxy.is_empty() {
+        let mut policy = ambient.unwrap_or_else(|| crate::net_policy::NetworkPolicyContext {
+            allowed_hosts,
+            proxy_mode: "direct".to_string(),
+            proxy_url: String::new(),
+            proxy_bypass: String::new(),
+            spec_proxy: String::new(),
+        });
+        policy.proxy_bypass = merged_bypass;
+        return (String::new(), policy);
+    }
+    if trimmed_proxy == crate::net_policy::DIRECT_PROXY_SENTINEL {
+        if let Some(mut policy) = ambient {
+            if crate::net_policy::url_bypassed(url, &merged_bypass) {
+                policy.proxy_bypass = merged_bypass;
+                policy.spec_proxy.clear();
+                return (crate::net_policy::DIRECT_PROXY_SENTINEL.to_string(), policy);
+            }
+        }
+        return (
+            crate::net_policy::DIRECT_PROXY_SENTINEL.to_string(),
+            crate::net_policy::NetworkPolicyContext {
+                allowed_hosts,
+                proxy_mode: "direct".to_string(),
+                proxy_url: String::new(),
+                proxy_bypass: merged_bypass,
+                spec_proxy: crate::net_policy::DIRECT_PROXY_SENTINEL.to_string(),
+            },
+        );
+    }
+    if trimmed_proxy == crate::net_policy::SYSTEM_PROXY_SENTINEL {
+        return (
+            crate::net_policy::SYSTEM_PROXY_SENTINEL.to_string(),
+            crate::net_policy::NetworkPolicyContext {
+                allowed_hosts,
+                proxy_mode: "system".to_string(),
+                proxy_url: String::new(),
+                proxy_bypass: merged_bypass,
+                spec_proxy: String::new(),
+            },
+        );
+    }
+    (
+        trimmed_proxy.to_string(),
+        crate::net_policy::NetworkPolicyContext {
+            allowed_hosts,
+            proxy_mode: "manual".to_string(),
+            proxy_url: trimmed_proxy.to_string(),
+            proxy_bypass: merged_bypass,
+            spec_proxy: String::new(),
+        },
+    )
+}
+
+#[cfg(test)]
 fn build_ffmpeg_no_proxy(proxy_bypass: &str) -> String {
     let mut entries = vec![
         "127.0.0.1".to_string(),
@@ -228,6 +312,7 @@ fn build_ffmpeg_no_proxy(proxy_bypass: &str) -> String {
     entries.join(",")
 }
 
+#[cfg(test)]
 fn resolve_ffmpeg_proxy(
     url: &str,
     proxy: &str,
@@ -332,6 +417,8 @@ fn build_ffmpeg_decode_command(
         "-nostdin",
         "-protocol_whitelist",
         ffmpeg_protocol_whitelist(http_proxy.is_some()),
+        "-follow_redirects",
+        "0",
         "-rw_timeout",
         "10000000",
     ]);
@@ -436,44 +523,77 @@ pub(crate) fn decode_with_proxy(
         .as_str()
         .filter(|value| !value.is_empty())
         .ok_or("音轨地址必须是 HTTP/HTTPS")?;
-    let (http_proxy, no_proxy) = resolve_ffmpeg_proxy(url, proxy, proxy_bypass, || {
-        if cancelled() {
-            Err("音轨预取已取消或超时，请检查媒体链接和网络".into())
-        } else {
-            Ok(())
-        }
-    })?;
-    if http_proxy.is_none() {
-        let (host, port) = crate::net_policy::url_host_port(url);
-        let host_trimmed = host.trim_matches(['[', ']']);
-        if host_trimmed.parse::<std::net::IpAddr>().is_err() && !host_trimmed.is_empty() {
-            let resolve_port =
-                port.unwrap_or(if url.to_ascii_lowercase().starts_with("https://") {
-                    443
-                } else {
-                    80
-                });
-            if let Ok(addrs) =
-                std::net::ToSocketAddrs::to_socket_addrs(&(host_trimmed, resolve_port))
-            {
-                if addrs
-                    .into_iter()
-                    .any(|addr| is_always_forbidden_subtitle_ip(addr.ip()))
-                {
-                    return Err("音轨地址解析到受限网段".into());
-                }
-            }
-        }
+    let trimmed_proxy = proxy.trim();
+    if trimmed_proxy == crate::net_policy::INVALID_MANUAL_PROXY {
+        return Err("手动代理模式未配置代理服务器地址".into());
     }
+    let referer = source["referer"].as_str().unwrap_or("");
+    let user_agent = source["user_agent"].as_str().unwrap_or("");
+    let origin = source["origin"].as_str().unwrap_or("");
+    if referer.contains(['\r', '\n'])
+        || user_agent.contains(['\r', '\n'])
+        || origin.contains(['\r', '\n'])
+    {
+        return Err("音轨请求头无效".into());
+    }
+    let mut headers = std::collections::BTreeMap::new();
+    if !referer.is_empty() {
+        headers.insert("Referer".into(), referer.into());
+    }
+    if !user_agent.is_empty() {
+        headers.insert("User-Agent".into(), user_agent.into());
+    }
+    if !origin.is_empty() {
+        headers.insert("Origin".into(), origin.into());
+    }
+    let raw_mime = source["mime_type"].as_str().unwrap_or("");
+    let mime_type = if raw_mime.is_empty() && source["resource_kind"].as_str() == Some("hls") {
+        "application/vnd.apple.mpegurl".to_string()
+    } else {
+        raw_mime.to_string()
+    };
+    let (effective_proxy, policy) = resolve_subtitle_proxy_policy(
+        url,
+        trimmed_proxy,
+        proxy_bypass,
+        crate::net_policy::current_network_policy(),
+    );
+    let spec = crate::TaskSpec {
+        url: url.to_string(),
+        mime_type,
+        headers,
+        proxy: effective_proxy,
+        ..Default::default()
+    };
+    let server = crate::playback::MediaServer::start_local()
+        .map_err(|_| "无法启动本地音轨安全代理".to_string())?;
+    let token = format!(
+        "sub-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_nanos()
+    );
+    crate::net_policy::with_network_policy(Some(policy), || {
+        server.mount_proxy(&token, spec, String::new())
+    })?;
+    let local_url = server.cast_url_for(&token, "127.0.0.1");
+    let local_source = json!({
+        "url": local_url,
+        "resource_kind": source["resource_kind"],
+        "mime_type": source["mime_type"],
+        "audio_index": source["audio_index"],
+    });
     let ffmpeg = crate::media::locate_ffmpeg().ok_or("找不到音轨解码组件，请修复桌面端安装")?;
     let mut command = build_ffmpeg_decode_command(
         &ffmpeg,
-        source,
-        url,
+        &local_source,
+        &local_url,
         position,
         seconds,
-        http_proxy.as_deref(),
-        &no_proxy,
+        None,
+        "127.0.0.1,localhost,::1",
     )?;
     let mut child = command.spawn().map_err(|_| "无法启动音轨解码组件")?;
     crate::job_object::assign_child(&child);
@@ -504,6 +624,8 @@ pub(crate) fn decode_with_proxy(
     };
     let _ = child.kill();
     let _ = child.wait();
+    server.unmount(&token);
+    drop(server);
     let bytes = reader
         .join()
         .map_err(|_| "音轨读取线程异常")?
@@ -785,7 +907,11 @@ mod tests {
             "http://[::]/audio.m4a",
             "http://[ff02::1]/audio.m4a",
             "http://[::ffff:169.254.169.254]/audio.m4a",
+            "http://[::169.254.169.254]/audio.m4a",
             "http://[64:ff9b::169.254.169.254]/audio.m4a",
+            "http://[64:ff9b:1::1]/audio.m4a",
+            "http://2852039166/audio.m4a",
+            "http://0xa9fea9fe/audio.m4a",
         ] {
             let source = json!({ "url": blocked });
             assert!(
@@ -810,5 +936,78 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.contains("允许的域名范围"), "{err}");
+
+        // Direct FFmpeg command builder must always disable HTTP redirect following.
+        let cmd = build_ffmpeg_decode_command(
+            std::path::Path::new("ffmpeg"),
+            &json!({ "url": "https://cdn.example/audio.m4a" }),
+            "https://cdn.example/audio.m4a",
+            0.0,
+            2.0,
+            None,
+            "127.0.0.1,localhost,::1",
+        )
+        .unwrap();
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let pos = args
+            .iter()
+            .position(|a| a == "-follow_redirects")
+            .expect("missing -follow_redirects flag");
+        assert_eq!(args[pos + 1], "0");
+
+        // Loopback audio must bypass global manual proxy; explicit proxy overrides ambient policy.
+        let ambient_manual = crate::net_policy::NetworkPolicyContext {
+            allowed_hosts: "*.example".into(),
+            proxy_mode: "manual".into(),
+            proxy_url: "http://127.0.0.1:9999".into(),
+            proxy_bypass: "intranet.local".into(),
+            spec_proxy: String::new(),
+        };
+        let (loopback_proxy, loopback_policy) = resolve_subtitle_proxy_policy(
+            "http://127.0.0.1:43123/sample.m4a",
+            "http://127.0.0.1:9999",
+            "",
+            Some(ambient_manual.clone()),
+        );
+        assert_eq!(loopback_proxy, crate::net_policy::DIRECT_PROXY_SENTINEL);
+        assert_eq!(loopback_policy.proxy_mode, "direct");
+        assert_eq!(loopback_policy.allowed_hosts, "*.example");
+
+        let (explicit_proxy, explicit_policy) = resolve_subtitle_proxy_policy(
+            "https://cdn.example/audio.m4a",
+            "http://127.0.0.1:8888",
+            "bypass.example",
+            Some(ambient_manual.clone()),
+        );
+        assert_eq!(explicit_proxy, "http://127.0.0.1:8888");
+        assert_eq!(explicit_policy.proxy_mode, "manual");
+        assert_eq!(explicit_policy.proxy_url, "http://127.0.0.1:8888");
+        assert!(explicit_policy.proxy_bypass.contains("bypass.example"));
+        assert!(explicit_policy.proxy_bypass.contains("127.0.0.0/8"));
+        assert_eq!(explicit_policy.allowed_hosts, "*.example");
+
+        // Explicit direct overrides ambient manual proxy when the URL is not in proxy_bypass.
+        let (direct_proxy, direct_policy) = resolve_subtitle_proxy_policy(
+            "https://cdn.example/audio.m4a",
+            crate::net_policy::DIRECT_PROXY_SENTINEL,
+            "",
+            Some(ambient_manual.clone()),
+        );
+        assert_eq!(direct_proxy, crate::net_policy::DIRECT_PROXY_SENTINEL);
+        assert_eq!(direct_policy.proxy_mode, "direct");
+
+        // Bypassed root URL keeps global manual proxy active for non-bypassed HLS segment hosts.
+        let (bypassed_proxy, bypassed_policy) = resolve_subtitle_proxy_policy(
+            "https://intranet.local/index.m3u8",
+            crate::net_policy::DIRECT_PROXY_SENTINEL,
+            "intranet.local",
+            Some(ambient_manual),
+        );
+        assert_eq!(bypassed_proxy, crate::net_policy::DIRECT_PROXY_SENTINEL);
+        assert_eq!(bypassed_policy.proxy_mode, "manual");
+        assert_eq!(bypassed_policy.proxy_url, "http://127.0.0.1:9999");
     }
 }

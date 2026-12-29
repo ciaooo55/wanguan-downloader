@@ -2119,8 +2119,8 @@ fn live_subtitle_webvtt_url_is_captured_once() {
             map_cache: HashMap::new(),
         }],
     };
-    session.capture(&HashMap::new(), "", &dir, &control);
-    session.capture(&HashMap::new(), "", &dir, &control);
+    let _ = session.capture(&HashMap::new(), "", &dir, &control);
+    let _ = session.capture(&HashMap::new(), "", &dir, &control);
     assert_eq!(session.tracks[0].count, 1);
     let published = session.publish(&dir, Some(0));
     assert_eq!(published.len(), 1);
@@ -2396,7 +2396,7 @@ fn live_subtitle_key_disambiguates_same_language_tracks_and_capture_skips_gap_wi
             autoselect: true,
         }],
     );
-    session.capture(&HashMap::new(), "", &root, &control);
+    let _ = session.capture(&HashMap::new(), "", &root, &control);
     let _ = handle.join();
     assert_eq!(
         session.tracks[0].count, 2,
@@ -4110,8 +4110,8 @@ fn hls_vod_and_live_subtitles_apply_ext_x_map_headers_switches_and_33bit_wraparo
         autoselect: true,
     };
     let mut live_session = LiveSubSession::load(&live_root, std::slice::from_ref(&track));
-    live_session.capture(&HashMap::new(), "", &live_root, &control);
-    live_session.capture(&HashMap::new(), "", &live_root, &control);
+    let _ = live_session.capture(&HashMap::new(), "", &live_root, &control);
+    let _ = live_session.capture(&HashMap::new(), "", &live_root, &control);
     server.join().unwrap();
 
     // Reload persisted live_subtitles.json to verify init_map_file and discontinuity survive restart.
@@ -4194,12 +4194,12 @@ fn live_subtitle_clock_survives_a_sliding_window_and_session_reload() {
             autoselect: true,
         }];
         let mut session = LiveSubSession::load(&root, &track);
-        session.capture(&HashMap::new(), "", &root, &control);
+        let _ = session.capture(&HashMap::new(), "", &root, &control);
         assert_eq!(session.tracks[0].count, 1);
         if reload {
             session = LiveSubSession::load(&root, &track);
         }
-        session.capture(&HashMap::new(), "", &root, &control);
+        let _ = session.capture(&HashMap::new(), "", &root, &control);
         assert_eq!(session.tracks[0].count, 3);
         assert_eq!(session.tracks[0].segments[1].discontinuity, reset);
         assert!(!session.tracks[0].segments[2].discontinuity);
@@ -4265,10 +4265,10 @@ fn live_subtitle_old_gaps_do_not_rearm_consumed_discontinuities() {
         autoselect: true,
     }];
     let mut session = LiveSubSession::load(&root, &tracks);
-    session.capture(&HashMap::new(), "", &root, &control);
+    let _ = session.capture(&HashMap::new(), "", &root, &control);
     assert_eq!(session.tracks[0].discontinuity_sequence, Some(2));
     let mut session = LiveSubSession::load(&root, &tracks);
-    session.capture(&HashMap::new(), "", &root, &control);
+    let _ = session.capture(&HashMap::new(), "", &root, &control);
     assert_eq!(session.tracks[0].count, 2);
     assert!(!session.tracks[0].segments[1].discontinuity);
     let published = session.publish(&root, Some(0));
@@ -4384,7 +4384,7 @@ fn live_subtitle_preserves_pending_discontinuity_when_first_segment_after_bounda
         autoselect: true,
     };
     let mut session = LiveSubSession::load(&root, std::slice::from_ref(&track));
-    session.capture(&HashMap::new(), "", &root, &control);
+    let _ = session.capture(&HashMap::new(), "", &root, &control);
     stop.store(true, std::sync::atomic::Ordering::Release);
     let _ = server.join();
 
@@ -4764,5 +4764,101 @@ fn ensure_init_map_retries_transient_503_and_live_timeline_persists_identity() {
         Some(id.as_str())
     );
     assert_eq!(reloaded.entries[0].init_map_path.as_ref(), Some(&saved));
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn live_hls_subtitle_capture_honors_finish_and_cancel_controls_immediately() {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let hits = Arc::new(AtomicUsize::new(0));
+    let hits_srv = Arc::clone(&hits);
+    let root = std::env::temp_dir().join(format!(
+        "wanguan-hls-live-sub-ctl-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&root).unwrap();
+    let control = root.join("control");
+    fs::write(&control, "run").unwrap();
+    let control_srv = control.clone();
+
+    let server = std::thread::spawn(move || {
+        // Expect 1 manifest fetch + 1 segment fetch, after which server flips control -> "finish".
+        for _ in 0..2 {
+            let (mut stream, _) = listener.accept().unwrap();
+            let mut req_buf = [0u8; 1024];
+            let n = std::io::Read::read(&mut stream, &mut req_buf).unwrap_or(0);
+            let req = String::from_utf8_lossy(&req_buf[..n]);
+            let line = req.lines().next().unwrap_or("");
+            hits_srv.fetch_add(1, Ordering::SeqCst);
+            if line.contains("/sub.m3u8") {
+                let body = "#EXTM3U\n#EXT-X-TARGETDURATION:4\n#EXTINF:4,\nseg0.vtt\n#EXTINF:4,\nseg1.vtt\n#EXTINF:4,\nseg2.vtt\n";
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+            } else {
+                let body = "WEBVTT\n\n00:00:00.000 --> 00:00:04.000\nLine 1\n";
+                let _ = stream.write_all(
+                    format!(
+                        "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    )
+                    .as_bytes(),
+                );
+                fs::write(&control_srv, "finish").unwrap();
+            }
+        }
+    });
+
+    let mut session = LiveSubSession {
+        tracks: vec![
+            LiveSubTrack {
+                key: "en-1".into(),
+                language: "en".into(),
+                name: "English".into(),
+                uri: format!("http://{addr}/sub.m3u8"),
+                count: 0,
+                discontinuity_sequence: None,
+                pending_discontinuity: None,
+                seen: BTreeSet::new(),
+                segments: Vec::new(),
+                map_cache: HashMap::new(),
+            },
+            LiveSubTrack {
+                key: "zh-2".into(),
+                language: "zh".into(),
+                name: "Chinese".into(),
+                uri: format!("http://{addr}/sub2.m3u8"),
+                count: 0,
+                discontinuity_sequence: None,
+                pending_discontinuity: None,
+                seen: BTreeSet::new(),
+                segments: Vec::new(),
+                map_cache: HashMap::new(),
+            },
+        ],
+    };
+
+    let err = session
+        .capture(&HashMap::new(), "", &root, &control)
+        .unwrap_err();
+    assert_eq!(err, "finish");
+    assert_eq!(
+        hits.load(Ordering::SeqCst),
+        2,
+        "capture must stop immediately after finish without fetching seg1/seg2 or track 2"
+    );
+    assert_eq!(session.tracks[0].count, 1);
+
+    let _ = server.join();
     let _ = fs::remove_dir_all(root);
 }

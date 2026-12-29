@@ -2,31 +2,68 @@
 
 use super::*;
 
-pub(super) fn save_dash_subtitles(
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum DashSubtitleMode {
+    Vod,
+    LiveCapture,
+    LiveFinish,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn save_dash_subtitles_with_mode(
     task_dir: &Path,
     tracks: &[Representation],
     headers: &HashMap<String, String>,
     proxy: &str,
     control: &Path,
     vod: &mut DashCheckpoint,
-) {
+    mode: DashSubtitleMode,
+    failed_segments: &mut std::collections::HashSet<String>,
+) -> Result<(), String> {
     if tracks.is_empty() {
-        return;
+        return Ok(());
     }
     let subs_dir = task_dir.join("subs");
     let Ok(()) = fs::create_dir_all(&subs_dir) else {
-        return;
+        return Ok(());
     };
     let mut used = std::collections::BTreeSet::new();
     for track in tracks {
+        match read_control(control).as_str() {
+            "cancel" => return Err("canceled".into()),
+            "pause" => return Err("paused".into()),
+            "finish" if mode == DashSubtitleMode::LiveCapture => return Err("finish".into()),
+            _ => {}
+        }
         let label = unique_subtitle_label(&[&track.lang, &track.label, &track.id], &mut used);
-        let _ = download_dash_subtitle_track(
-            track, &subs_dir, &label, headers, proxy, control, task_dir, vod,
-        );
+        match download_dash_subtitle_track_with_mode(
+            track,
+            &subs_dir,
+            &label,
+            headers,
+            proxy,
+            control,
+            task_dir,
+            vod,
+            mode,
+            failed_segments,
+        ) {
+            Ok(_) => {}
+            Err(error)
+                if error == "paused"
+                    || error == "canceled"
+                    || (mode == DashSubtitleMode::LiveCapture && error == "finish") =>
+            {
+                return Err(error);
+            }
+            Err(_) => {}
+        }
     }
+    Ok(())
 }
 
 #[allow(clippy::too_many_arguments)]
+#[cfg(test)]
 pub(super) fn download_dash_subtitle_track(
     track: &Representation,
     subs_dir: &Path,
@@ -37,49 +74,154 @@ pub(super) fn download_dash_subtitle_track(
     task_dir: &Path,
     vod: &mut DashCheckpoint,
 ) -> Result<PathBuf, String> {
+    download_dash_subtitle_track_with_mode(
+        track,
+        subs_dir,
+        label,
+        headers,
+        proxy,
+        control,
+        task_dir,
+        vod,
+        DashSubtitleMode::Vod,
+        &mut std::collections::HashSet::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn download_dash_subtitle_track_with_mode(
+    track: &Representation,
+    subs_dir: &Path,
+    label: &str,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    control: &Path,
+    task_dir: &Path,
+    vod: &mut DashCheckpoint,
+    mode: DashSubtitleMode,
+    failed_segments: &mut std::collections::HashSet<String>,
+) -> Result<PathBuf, String> {
     let work = subs_dir.join(label);
     fs::create_dir_all(&work).map_err(|error| error.to_string())?;
+    let cached_only = mode == DashSubtitleMode::LiveFinish && read_control(control) == "finish";
+    let retry = match mode {
+        DashSubtitleMode::Vod => RetryPolicy::vod(),
+        DashSubtitleMode::LiveCapture | DashSubtitleMode::LiveFinish => RetryPolicy::live_segment(
+            track
+                .media_durations
+                .first()
+                .copied()
+                .unwrap_or(2.0)
+                .max(2.0),
+        ),
+    };
     let mut files = Vec::new();
     if let Some(init) = &track.init {
-        files.push(resume_or_fetch(
-            init,
-            track.init_range,
-            headers,
-            proxy,
-            &work.join("init.bin"),
-            control,
-            task_dir,
-            "init",
-            &format!("sub-{label}-init"),
-            &track.id,
-            &track.mime,
-            true,
-            vod,
-            RetryPolicy::vod(),
-        )?);
+        let dest = work.join("init.bin");
+        let slot = format!("sub-{label}-init");
+        if cached_only {
+            let rel = relative_posix(task_dir, &dest);
+            let identity = dash_file_identity(
+                "init",
+                &slot,
+                &track.id,
+                init,
+                track.init_range,
+                &track.mime,
+            );
+            let size = dest.metadata().map(|meta| meta.len()).unwrap_or(0);
+            if dest.is_file() && vod.can_reuse(&rel, &identity, size) {
+                files.push(dest);
+            } else {
+                return Err("missing cached subtitle init segment".into());
+            }
+        } else {
+            files.push(resume_or_fetch(
+                init,
+                track.init_range,
+                headers,
+                proxy,
+                &dest,
+                control,
+                task_dir,
+                "init",
+                &slot,
+                &track.id,
+                &track.mime,
+                true,
+                vod,
+                retry,
+            )?);
+        }
     }
     let mut media_count = 0usize;
     for (index, media) in track.media.iter().enumerate() {
-        if matches!(read_control(control).as_str(), "pause" | "cancel") {
-            return Err(control_stop_error(control));
+        match read_control(control).as_str() {
+            "cancel" => return Err("canceled".into()),
+            "pause" => return Err("paused".into()),
+            "finish" if mode == DashSubtitleMode::LiveCapture => return Err("finish".into()),
+            _ => {}
         }
-        files.push(resume_or_fetch(
+        let dest = work.join(format!("{index:06}.bin"));
+        let slot = format!("sub-{label}-{index}");
+        let range = track.media_ranges[index];
+        let rel = relative_posix(task_dir, &dest);
+        let identity = dash_file_identity("subtitle", &slot, &track.id, media, range, &track.mime);
+        if cached_only {
+            let size = dest.metadata().map(|meta| meta.len()).unwrap_or(0);
+            if dest.is_file() && vod.can_reuse(&rel, &identity, size) {
+                files.push(dest);
+                media_count += 1;
+            }
+            continue;
+        }
+        if mode != DashSubtitleMode::Vod && failed_segments.contains(&identity) {
+            continue;
+        }
+        match resume_or_fetch(
             media,
-            track.media_ranges[index],
+            range,
             headers,
             proxy,
-            &work.join(format!("{index:06}.bin")),
+            &dest,
             control,
             task_dir,
             "subtitle",
-            &format!("sub-{label}-{index}"),
+            &slot,
             &track.id,
             &track.mime,
             true,
             vod,
-            RetryPolicy::vod(),
-        )?);
-        media_count += 1;
+            retry,
+        ) {
+            Ok(path) => {
+                files.push(path);
+                media_count += 1;
+            }
+            Err(error) => {
+                let message = error.to_string();
+                if message == "paused"
+                    || message == "canceled"
+                    || (mode == DashSubtitleMode::LiveCapture && message == "finish")
+                {
+                    return Err(message);
+                }
+                if mode == DashSubtitleMode::Vod {
+                    return Err(message);
+                }
+                if matches!(error, SegmentError::Skippable(_))
+                    || matches!(
+                        crate::http_engine::extract_http_status(&message),
+                        Some(404 | 410)
+                    )
+                {
+                    failed_segments.insert(identity);
+                }
+            }
+        }
+    }
+    if mode == DashSubtitleMode::LiveCapture {
+        return Ok(work);
     }
     if files.is_empty() || media_count == 0 {
         return Err("empty subtitle track".into());

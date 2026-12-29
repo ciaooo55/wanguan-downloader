@@ -110,13 +110,26 @@ export async function cookiesFor(authorizedCookieHosts: string[], url: string, p
   return cookieHeaderForUrl(await cookieRecordsFor(authorizedCookieHosts, url, pageUrl, tabId, frameId), url)
 }
 
-export async function tabHasCookiesForUrl(url: string, pageUrl = '', tabId = -1, frameId = 0): Promise<boolean> {
+export async function tabHasCookiesForUrl(
+  url: string,
+  pageUrl = '',
+  tabId = -1,
+  frameId = 0,
+  failClosed = true,
+): Promise<boolean> {
   const cookieUrl = cookieLookupUrl(url)
   if (!cookieUrl) return false
   try {
-    const stores = tabId >= 0 ? await browser.cookies.getAllCookieStores() : []
-    const storeId = stores.find(store => store.tabIds.includes(tabId))?.id
-    if (tabId >= 0 && !storeId) return true
+    let storeId: string | undefined
+    if (tabId >= 0) {
+      if (typeof browser.cookies?.getAllCookieStores === 'function') {
+        const stores = await browser.cookies.getAllCookieStores()
+        storeId = stores.find(store => store.tabIds.includes(tabId))?.id
+        if (!storeId) return failClosed
+      } else if (failClosed) {
+        return true
+      }
+    }
     const base = { url: cookieUrl, ...(storeId ? { storeId } : {}) }
     const unpartitioned = await browser.cookies.getAll(base)
     if (unpartitioned.some(cookie => !cookie.partitionKey?.topLevelSite && cookieMatchesUrl(cookie, cookieUrl))) {
@@ -127,6 +140,6 @@ export async function tabHasCookiesForUrl(url: string, pageUrl = '', tabId = -1,
     const partitioned = await browser.cookies.getAll({ ...base, partitionKey })
     return partitioned.some(cookie => cookieMatchesUrl(cookie, cookieUrl))
   } catch {
-    return true
+    return failClosed
   }
 }

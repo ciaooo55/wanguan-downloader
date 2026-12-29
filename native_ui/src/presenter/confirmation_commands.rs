@@ -486,6 +486,12 @@ pub(crate) fn bind_confirm_commands(
                     }
                     return;
                 }
+                "sync_height" => {
+                    if let Some(item) = window.upgrade() {
+                        sync_confirm_window_height(&item);
+                    }
+                    return;
+                }
                 _ if command.starts_with("category:") => {
                     let category = command.trim_start_matches("category:");
                     if let (Some(item), Ok(settings)) =

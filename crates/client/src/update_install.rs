@@ -162,14 +162,23 @@ fn locate_updater_executable() -> Result<PathBuf, String> {
     if let Some(parent) = roots[0].parent() {
         roots.push(parent.to_path_buf());
     }
-    if let Ok(configured) = std::env::var("WANGUAN_UPDATER") {
-        let value = PathBuf::from(configured);
-        if value.is_file() {
-            return Ok(value);
+    locate_updater_executable_in(&roots, cfg!(test))
+}
+
+fn locate_updater_executable_in(
+    roots: &[PathBuf],
+    allow_env_override: bool,
+) -> Result<PathBuf, String> {
+    if allow_env_override {
+        if let Ok(configured) = std::env::var("WANGUAN_UPDATER") {
+            let value = PathBuf::from(configured);
+            if value.is_file() {
+                return Ok(value);
+            }
         }
     }
     roots
-        .into_iter()
+        .iter()
         .map(|root| root.join("WanguanUpdater.exe"))
         .find(|candidate| candidate.is_file())
         .ok_or_else(|| "安装目录缺少 WanguanUpdater.exe".into())
@@ -677,7 +686,22 @@ where
             message: message.into(),
             install_log: args.log.display().to_string(),
         };
-        write_install_result(&args.result, &result)?;
+        if let Err(error) = write_install_result(&args.result, &result) {
+            let _ = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(&args.log)
+                .and_then(|mut file| {
+                    use std::io::Write;
+                    writeln!(
+                        file,
+                        "write_install_result failed after installer exit {exit_code}: {error}"
+                    )
+                });
+            // Never clobber a completed installer exit with a synthetic failed record.
+            restart(args);
+            return Ok(if status == "success" { 0 } else { 1 });
+        }
         restart(args);
         Ok(if status == "success" { 0 } else { 1 })
     })();
@@ -794,13 +818,45 @@ fn write_install_result(path: &Path, result: &InstallResult) -> Result<(), Strin
     let temporary = path.with_extension("json.part");
     let data =
         serde_json::to_vec_pretty(result).map_err(|error| format!("编码升级结果失败: {error}"))?;
-    std::fs::write(&temporary, data).map_err(|error| format!("写入升级结果失败: {error}"))?;
+    let write_result = (|| -> Result<(), String> {
+        use std::io::Write;
+        let mut file = std::fs::File::create(&temporary)
+            .map_err(|error| format!("写入升级结果失败: {error}"))?;
+        file.write_all(&data)
+            .map_err(|error| format!("写入升级结果失败: {error}"))?;
+        file.sync_all()
+            .map_err(|error| format!("落盘升级结果失败: {error}"))?;
+        Ok(())
+    })();
+    if let Err(error) = write_result {
+        let _ = std::fs::remove_file(&temporary);
+        return Err(error);
+    }
     // `rename` on Windows already replaces the destination. Removing the old file
     // first opens a window in which neither the old result nor the new one exists,
     // so a helper killed in that window loses the only record of how the upgrade
     // ended: take_install_result then reports nothing and the workbench is never
-    // told the upgrade failed. Publish in one step.
-    std::fs::rename(&temporary, path).map_err(|error| format!("发布升级结果失败: {error}"))
+    // told the upgrade failed. Retry transient AV/indexer sharing locks.
+    let mut last_error = None;
+    for attempt in 0..12u32 {
+        match std::fs::rename(&temporary, path) {
+            Ok(()) => return Ok(()),
+            Err(error) => {
+                let retryable = error.kind() == std::io::ErrorKind::PermissionDenied
+                    || matches!(error.raw_os_error(), Some(5 | 32));
+                last_error = Some(error);
+                if !retryable || attempt == 11 {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(25 * u64::from(attempt + 1)));
+            }
+        }
+    }
+    let _ = std::fs::remove_file(&temporary);
+    Err(format!(
+        "发布升级结果失败: {}",
+        last_error.map_or_else(|| "unknown error".into(), |error| error.to_string())
+    ))
 }
 
 pub fn has_pending_install_result() -> bool {

@@ -1,6 +1,7 @@
 import { browser } from 'wxt/browser'
 import { SUBTITLE_OFFSETS_KEY, SUBTITLE_PAGES_KEY, SUBTITLE_SESSIONS_KEY, SUBTITLE_SETTINGS_KEY, subtitleAllowed, subtitleOffset, subtitlePage, subtitleReadyEnd, subtitleSettings, subtitleSite } from './subtitleSettings'
 import { prefetchSubtitleAudio, type PrefetchAudio } from './subtitlePrefetch'
+import { sameSiteVideoIdentity } from './siteManifest'
 
 interface Player { mediaId: string; label: string; playing: boolean; area: number; frameId: number; tracks: string[]; seenAt: number }
 interface Clock { position: number; rate: number; playing: boolean; epoch: number; at: number }
@@ -131,6 +132,9 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     const candidates = currentPlayers(tabId)
     const chosen = candidates.filter(p => frameId == null || p.frameId === frameId).filter(p => !mediaId || p.mediaId === mediaId)
       .sort((a, b) => Number(b.playing) - Number(a.playing) || b.area - a.area)[0]
+      || (frameId != null && mediaId
+        ? { mediaId, frameId, label: '', playing: true, area: 0, tracks: [], seenAt: Date.now() }
+        : undefined)
     if (!chosen) throw new Error('未找到网页播放器，请播放视频后重新打开插件')
     for (const session of Object.values(sessions)) {
       if (!['stopped', 'failed'].includes(session.status) && (chromeAudio() || session.tabId === tabId)) await stop(session)
@@ -413,12 +417,22 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     })).catch(() => undefined)
   })
   browser.tabs.onUpdated.addListener((tabId, change) => {
-    if (change.status === 'loading' || change.url && subtitlePage(change.url) !== subtitlePage(sessions[String(tabId)]?.pageUrl || '')) {
-      players.delete(tabId)
-      void ready.then(() => serialize(async () => {
-        if (sessions[String(tabId)] && !['stopped', 'failed'].includes(sessions[String(tabId)].status)) await stop(sessions[String(tabId)])
-      })).catch(() => undefined)
-    }
+    if (change.status !== 'loading' && !change.url) return
+    if (change.status === 'loading') players.delete(tabId)
+    void ready.then(() => serialize(async () => {
+      const current = sessions[String(tabId)]
+      const isLoading = change.status === 'loading'
+      const nextUrl = change.url || ''
+      const samePage = Boolean(nextUrl && current?.pageUrl && subtitlePage(nextUrl) === subtitlePage(current.pageUrl))
+      const sameVideo = Boolean(nextUrl && current?.pageUrl && sameSiteVideoIdentity(current.pageUrl, nextUrl))
+      if (isLoading || (nextUrl && !samePage && !sameVideo)) {
+        players.delete(tabId)
+        if (current && !['stopped', 'failed'].includes(current.status)) await stop(current)
+      } else if (nextUrl && current && sameVideo && current.pageUrl !== nextUrl) {
+        current.pageUrl = nextUrl
+        await persist().catch(() => undefined)
+      }
+    })).catch(() => undefined)
   })
   void ready.then(async () => {
     for (const session of Object.values(sessions)) {

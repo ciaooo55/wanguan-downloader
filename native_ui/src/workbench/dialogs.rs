@@ -145,13 +145,33 @@ impl Workbench {
                     && (editor.has_unsaved_changes() || editor.has_validation_errors())
             })
         {
-            let pending = self
-                .settings
-                .borrow()
-                .as_ref()
-                .map(|editor| editor.window.clone_strong());
-            if let Some(window) = pending {
-                window.set_busy(saving);
+            let existing_window = self.settings.borrow().as_ref().map(|editor| {
+                let current_group = editor.selected_group();
+                let both_tabbed =
+                    current_group != SettingsGroup::Web && group != SettingsGroup::Web;
+                if !saving && both_tabbed && current_group != group {
+                    editor.render(group);
+                } else if current_group != group {
+                    editor.window.set_status_tone("warning".into());
+                    editor.window.set_status(
+                        if saving {
+                            tr!(
+                                "正在保存当前页面设置，请稍后再切换",
+                                "Saving the current settings page. Wait a moment before switching."
+                            )
+                        } else {
+                            tr!(
+                                "当前页面有未保存的修改，请先保存或关闭后再切换",
+                                "Save or close your unsaved changes before switching pages."
+                            )
+                        }
+                        .into(),
+                    );
+                }
+                editor.window.set_busy(saving);
+                editor.window.clone_strong()
+            });
+            if let Some(window) = existing_window {
                 let _ = window.show();
                 native_window::prepare_dialog(
                     &window,

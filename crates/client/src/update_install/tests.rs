@@ -628,3 +628,67 @@ fn product_shutdown_allows_graceful_exit_before_force_terminating_auxiliary_proc
     .unwrap_err();
     assert!(err.contains("未能安全退出"), "{err}");
 }
+
+#[test]
+fn updater_ignores_env_override_when_disabled_and_never_clobbers_succeeded_install() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../target/audit-tests")
+        .join(format!(
+            "updater-r3-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+    std::fs::create_dir_all(&root).unwrap();
+    let fake_updater = root.join("hijack.exe");
+    let real_updater = root.join("WanguanUpdater.exe");
+    std::fs::write(&fake_updater, b"hijack").unwrap();
+    std::fs::write(&real_updater, b"real").unwrap();
+
+    // Even if WANGUAN_UPDATER were present, allow_env_override = false must pick install root binary.
+    let located = locate_updater_executable_in(std::slice::from_ref(&root), false).unwrap();
+    assert_eq!(located, real_updater);
+
+    // When run_installer succeeds (exit_code 0) but result path is an existing directory so
+    // write_install_result fails, run_helper_with must still return Ok(0) and restart without
+    // writing a synthetic "failed" record.
+    let result_dir = root.join("blocked-result.json");
+    std::fs::create_dir_all(&result_dir).unwrap();
+    let args = HelperArgs {
+        installer: root.join("setup.exe"),
+        version: "1.1.6".into(),
+        core_pid: 0,
+        workbench_pid: 0,
+        install_root: root.clone(),
+        workbench: root.join("absent.exe"),
+        log: root.join("install.log"),
+        result: result_dir.clone(),
+    };
+    let mut restarted = false;
+    let code = run_update_helper_with_hooks(
+        &args,
+        |_| Ok(()),
+        |_, _, _: &()| {
+            Ok(InstallerIdentity {
+                product_name: EXPECTED_PRODUCT_NAME.into(),
+                product_version: "1.1.6".into(),
+                upgrade_code: EXPECTED_UPGRADE_CODE.into(),
+                per_user: true,
+            })
+        },
+        |_| Ok(()),
+        |_, _| Ok(0),
+        |_| restarted = true,
+    )
+    .unwrap();
+    assert_eq!(code, 0);
+    assert!(restarted);
+    assert!(result_dir.is_dir());
+    assert!(
+        !result_dir.with_extension("json.part").exists(),
+        "failed write_install_result must remove partial temp file"
+    );
+    let _ = std::fs::remove_dir_all(root);
+}

@@ -547,6 +547,9 @@ impl<'a> DataChannel<'a> {
                 let started = Instant::now();
                 loop {
                     control.check()?;
+                    if started.elapsed() >= DATA_CONNECT_TIMEOUT {
+                        return Err("FTP active mode: server did not connect".into());
+                    }
                     match listener.accept() {
                         // 只接受控制连接对端发起的数据连接，防止端口被第三方抢占。
                         Ok((stream, from)) if from.ip() == server_ip => {
@@ -555,11 +558,10 @@ impl<'a> DataChannel<'a> {
                                 .map_err(|error| error.to_string())?;
                             return FtpSocket::new(stream, control);
                         }
-                        Ok(_) => {}
+                        Ok(_) => {
+                            std::thread::sleep(Duration::from_millis(5));
+                        }
                         Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
-                            if started.elapsed() >= DATA_CONNECT_TIMEOUT {
-                                return Err("FTP active mode: server did not connect".into());
-                            }
                             std::thread::sleep(Duration::from_millis(20));
                         }
                         Err(error) => return Err(error.to_string()),
@@ -1662,7 +1664,7 @@ fn read_reply(stream: &mut Conn<'_>) -> Result<String, String> {
         }
         buf.push(byte[0]);
         if buf.ends_with(b"\r\n") && reply_is_complete(&buf)? {
-            return String::from_utf8(buf).map_err(|error| error.to_string());
+            return Ok(String::from_utf8_lossy(&buf).into_owned());
         }
     }
     Err("FTP reply exceeds the 8192-byte safety limit".into())

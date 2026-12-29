@@ -18,6 +18,7 @@ import { patchKeyedChildren, setAttrIfChanged, setTextIfChanged, syncSelectOptio
 import { resourceQuality } from '../../lib/hlsManifest'
 import { HANDOFF_SUPPRESSION_STORAGE_KEY, hostForPage, normalizeHandoffSuppressions, type HandoffSuppression } from '../../lib/handoffSuppression'
 import { cookiePermissionHost, isCookieHostAuthorized, normalizeCookiePermissionHosts } from '../../lib/browserCookies'
+import { tabHasCookiesForUrl } from '../../lib/browserCookieAccess'
 import { toggleSiteRule } from '../../lib/siteRules'
 import { extensionNeedsUpgrade } from '../../lib/version'
 import {
@@ -914,25 +915,59 @@ async function main() {
           return pill
         },
         (pill, entry) => {
+          const isDefaultHighlighted = !chosenVariant[item.id] && entry === topVariants[0]
           const pillSendState = sending[actionKey(entry.variantResource)]
-          const isSelected = selectionKey === entry.key || (!chosenVariant[item.id] && entry === topVariants[0])
+            || (isDefaultHighlighted ? sending[actionKey(item)] : undefined)
+          const isSelected = selectionKey === entry.key || isDefaultHighlighted
           setTextIfChanged(pill, entry.label)
           setAttrIfChanged(pill, 'data-variant-key', entry.key)
           setAttrIfChanged(pill, 'data-selected', String(isSelected))
           setAttrIfChanged(pill, 'data-state', pillSendState || '')
           const pillPending = pillSendState ? SEND_PENDING.has(pillSendState) : false
+          const pillLocked = pillSendState ? SEND_LOCKED.has(pillSendState) : false
           pill.disabled = pillPending
-          setAttrIfChanged(pill, 'title', `${entry.detail} · 点击一键下载`)
-          setAttrIfChanged(pill, 'aria-label', `一键下载 ${entry.detail}`)
+          const pillLabel = pillSendState ? SEND_LABELS[pillSendState] : ''
+          setAttrIfChanged(
+            pill,
+            'title',
+            pillLocked && pillLabel ? `${entry.detail} · ${pillLabel}`
+              : pillSendState === 'checking' || pillSendState === 'recoverable' || pillSendState === 'retry'
+                ? `${entry.detail} · ${pillLabel}`
+                : `${entry.detail} · 点击一键下载`,
+          )
+          setAttrIfChanged(
+            pill,
+            'aria-label',
+            pillLocked && pillLabel ? `${entry.detail}，${pillLabel}`
+              : pillSendState === 'checking' || pillSendState === 'recoverable' || pillSendState === 'retry'
+                ? `${entry.detail}，${pillLabel}`
+                : `一键下载 ${entry.detail}`,
+          )
           pill.onclick = () => {
-            if (entry.key === downloadSelectionKey(item)) delete chosenVariant[item.id]
-            else chosenVariant[item.id] = entry.key
-            const currentPillState = sending[actionKey(entry.variantResource)]
-            if (SEND_PENDING.has(currentPillState as SendState)) {
-              renderList()
+            const wasDefaultHighlighted = !chosenVariant[item.id] && entry === topVariants[0]
+            const ownState = sending[actionKey(entry.variantResource)]
+            const inheritedDefaultState = !ownState && wasDefaultHighlighted ? sending[actionKey(item)] : undefined
+            const currentPillState = ownState || inheritedDefaultState
+            const clickAction = sendClickAction(currentPillState)
+            if (clickAction === 'none') {
+              if (!inheritedDefaultState) {
+                if (entry.key === downloadSelectionKey(item)) delete chosenVariant[item.id]
+                else chosenVariant[item.id] = entry.key
+                renderList()
+              }
               return
             }
-            void send(entry.variantResource, { forceResend: canForceResend(currentPillState) })
+            if (clickAction === 'open_desktop') {
+              void startLaunch()
+              return
+            }
+            if (clickAction === 'recheck' && inheritedDefaultState) {
+              void send(item)
+              return
+            }
+            if (entry.key === downloadSelectionKey(item)) delete chosenVariant[item.id]
+            else chosenVariant[item.id] = entry.key
+            void send(entry.variantResource)
           }
         },
       )
@@ -1694,9 +1729,8 @@ async function main() {
   host = /^https?:\/\//i.test(pageUrl) ? normalizeHost(pageUrl) : ''
   cookieHost = cookiePermissionHost(pageUrl)
   suppressionHost = hostForPage(pageUrl)
-  if (host && /^https?:\/\//i.test(pageUrl) && browser.cookies?.getAll) {
-    void browser.cookies.getAll({ url: pageUrl }).then(cookies => {
-      const nextHas = Array.isArray(cookies) && cookies.length > 0
+  if (host && /^https?:\/\//i.test(pageUrl) && typeof browser.cookies?.getAll === 'function') {
+    void tabHasCookiesForUrl(pageUrl, pageUrl, tab?.id ?? -1, 0, false).then(nextHas => {
       if (siteHasCookies !== nextHas) {
         siteHasCookies = nextHas
         renderList()

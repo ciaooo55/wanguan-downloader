@@ -702,6 +702,7 @@ pub(crate) fn update_task_windows(
                 item.set_action_busy(false);
             }
             item.set_action_text("".into());
+            sync_complete_window_size(&item);
         }
         if settings.sound_enabled {
             completion_sound();
@@ -772,6 +773,11 @@ pub(crate) fn render_progress_hud(
     item.set_can_refresh(failed && workbench::task_action_allowed(snapshot, "refresh_browser"));
     if failure_changed {
         item.set_refresh_url("".into());
+    }
+    let (_, target_height) = progress_window_logical_size(item.get_expanded(), failed);
+    let scale = item.window().scale_factor().max(0.1);
+    let current_height = item.window().size().to_logical(scale).height;
+    if failure_changed || (current_height - target_height).abs() >= 0.5 {
         resize_progress_window(&item, item.get_expanded());
     }
     let processing = is_processing_status(&snapshot.status);

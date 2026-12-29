@@ -925,6 +925,33 @@ fn finish_dash(
     control: &Path,
     vod: &mut DashCheckpoint,
 ) -> Result<PathBuf, String> {
+    finish_dash_with_subtitle_mode(
+        task_dir,
+        matroska,
+        audio_merged,
+        subtitles,
+        headers,
+        proxy,
+        control,
+        vod,
+        DashSubtitleMode::Vod,
+        &mut std::collections::HashSet::new(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn finish_dash_with_subtitle_mode(
+    task_dir: &Path,
+    matroska: bool,
+    audio_merged: Option<(PathBuf, f64)>,
+    subtitles: Vec<Representation>,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    control: &Path,
+    vod: &mut DashCheckpoint,
+    subtitle_mode: DashSubtitleMode,
+    failed_subtitle_segments: &mut std::collections::HashSet<String>,
+) -> Result<PathBuf, String> {
     crate::http_engine::write_media_merging(&task_dir.join("progress.json"));
     // MP4 装不下 WebM 的 VP9/Opus/Vorbis，改用 Matroska 原样封装。
     let extension = if matroska { "mkv" } else { "mp4" };
@@ -947,7 +974,16 @@ fn finish_dash(
     } else {
         output
     };
-    save_dash_subtitles(task_dir, &subtitles, headers, proxy, control, vod);
+    save_dash_subtitles_with_mode(
+        task_dir,
+        &subtitles,
+        headers,
+        proxy,
+        control,
+        vod,
+        subtitle_mode,
+        failed_subtitle_segments,
+    )?;
     Ok(published)
 }
 

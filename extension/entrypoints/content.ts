@@ -10,7 +10,7 @@ import { isMseMediaSliceUrl } from '../lib/manifestSniff'
 import { THEME_STORAGE_KEY, applyTheme, normalizeThemePreference } from '../lib/theme'
 import { withDeadline } from '../lib/asyncDeadline'
 import { waitForDownloadConfirmation } from '../lib/downloadConfirmation'
-import { SEND_LABELS, SEND_LOCKED, SEND_TITLES, canForceResend, sendClickAction, sendStateFromHandoff, type SendState } from '../lib/downloadSendState'
+import { SEND_LABELS, SEND_LOCKED, SEND_PENDING, SEND_TITLES, canForceResend, sendClickAction, sendStateFromHandoff, type SendState } from '../lib/downloadSendState'
 import { MEDIA_PUSH_COPY, waitForMediaPushResult, type MediaPushKind } from '../lib/mediaPush'
 import { pageDownloadUrls, selectedDownloadUrls } from '../lib/selectionLinks'
 import { HARVEST_CATEGORY_CHIPS, countHarvestCategories, filterHarvestResources, type HarvestLinkCategory } from '../lib/harvestLinks'
@@ -1689,8 +1689,30 @@ export default defineContentScript({
       const selectedItems = currentAllHarvestEntries
         .filter(item => harvestCheckedIds.has(resourceFingerprint(item)))
         .map(resolvePreferredVariant)
+        .filter(target => {
+          const existing = resourceSendStates.get(overlaySendKey(resourceFingerprint(target), 'download'))?.state
+          return !existing || (!SEND_PENDING.has(existing) && !SEND_LOCKED.has(existing))
+        })
       if (!selectedItems.length) return
+      const updateBatchEntryState = (target: MediaResource, key: string, nextState: SendState, error = '') => {
+        resourceSendStates.set(key, {
+          label: SEND_LABELS[nextState],
+          disabled: SEND_LOCKED.has(nextState) || SEND_PENDING.has(nextState),
+          error: error || (nextState === 'checking' || nextState === 'recoverable' ? SEND_TITLES[nextState] : ''),
+          state: nextState,
+          url: target.url,
+          updatedAt: Date.now(),
+        })
+        scheduleVideoButtons()
+        scheduleRender()
+      }
       harvestBatchBusy = true
+      const dispatchedGenerations = new Map<string, number>()
+      for (const target of selectedItems) {
+        const key = overlaySendKey(resourceFingerprint(target), 'download')
+        dispatchedGenerations.set(key, sendResetTracker.nextGeneration(key))
+        updateBatchEntryState(target, key, 'sending')
+      }
       const result = ui.shadow.querySelector<HTMLElement>('.result')
       if (result) {
         result.hidden = false
@@ -1705,23 +1727,15 @@ export default defineContentScript({
         const failed = Number(response?.failedCount || 0)
         const entries = Array.isArray(response?.results) ? response.results : []
         const bySelection = new Map<string, any>(entries.map((entry: any) => [`${entry.id}:${entry.selectionKey}`, entry]))
-        const updateBatchEntryState = (target: MediaResource, key: string, nextState: SendState, error = '') => {
-          resourceSendStates.set(key, {
-            label: SEND_LABELS[nextState],
-            disabled: SEND_LOCKED.has(nextState),
-            error: error || (nextState === 'checking' || nextState === 'recoverable' ? SEND_TITLES[nextState] : ''),
-            state: nextState,
-            url: target.url,
-            updatedAt: Date.now(),
-          })
-          scheduleVideoButtons()
-          scheduleRender()
-        }
         for (const target of selectedItems) {
-          const entry = bySelection.get(`${target.id}:${downloadSelectionKey(target)}`)
-          if (!entry) continue
           const key = overlaySendKey(resourceFingerprint(target), 'download')
-          const generation = sendResetTracker.nextGeneration(key)
+          const generation = dispatchedGenerations.get(key) ?? sendResetTracker.nextGeneration(key)
+          if (!sendResetTracker.isCurrent(key, generation)) continue
+          const entry = bySelection.get(`${target.id}:${downloadSelectionKey(target)}`)
+          if (!entry) {
+            updateBatchEntryState(target, key, 'checking', SEND_TITLES.checking)
+            continue
+          }
           const nextState: SendState = entry.ok
             ? sendStateFromHandoff({
               status: entry.handoff?.status,
@@ -1769,6 +1783,14 @@ export default defineContentScript({
         scheduleRender()
       }).catch(reason => {
         harvestBatchBusy = false
+        for (const target of selectedItems) {
+          const key = overlaySendKey(resourceFingerprint(target), 'download')
+          const generation = dispatchedGenerations.get(key)
+          if (generation !== undefined && sendResetTracker.isCurrent(key, generation)
+            && resourceSendStates.get(key)?.state === 'sending') {
+            updateBatchEntryState(target, key, 'checking', SEND_TITLES.checking)
+          }
+        }
         if (result) {
           result.hidden = false
           result.classList.remove('info')

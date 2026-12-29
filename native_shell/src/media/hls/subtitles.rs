@@ -195,14 +195,30 @@ impl LiveSubSession {
         proxy: &str,
         task_dir: &Path,
         control: &Path,
-    ) {
+    ) -> Result<(), String> {
         if self.tracks.is_empty() {
-            return;
+            return Ok(());
         }
+        let mut stop_error = None;
         for track in &mut self.tracks {
-            let _ = capture_live_subtitle_track(track, headers, proxy, task_dir, control);
+            if let Err(stop) = check_live_control(control) {
+                stop_error = Some(stop);
+                break;
+            }
+            match capture_live_subtitle_track(track, headers, proxy, task_dir, control) {
+                Ok(()) => {}
+                Err(error) if matches!(error.as_str(), "paused" | "canceled" | "finish") => {
+                    stop_error = Some(error);
+                    break;
+                }
+                Err(_) => {}
+            }
         }
         self.save(task_dir);
+        if let Some(error) = stop_error {
+            return Err(error);
+        }
+        Ok(())
     }
 
     pub(super) fn save(&self, task_dir: &Path) {
@@ -302,8 +318,31 @@ pub(super) fn ensure_subtitle_init_map(
     key_cache: &mut HashMap<String, Vec<u8>>,
     map_cache: &mut HashMap<String, PathBuf>,
 ) -> Result<PathBuf, String> {
-    let path = ensure_init_map(
-        init_map, headers, proxy, cache_dir, control, key_cache, map_cache,
+    ensure_subtitle_init_map_with_policy(
+        init_map,
+        headers,
+        proxy,
+        cache_dir,
+        control,
+        key_cache,
+        map_cache,
+        RetryPolicy::vod(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ensure_subtitle_init_map_with_policy(
+    init_map: &InitMap,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    cache_dir: &Path,
+    control: &Path,
+    key_cache: &mut HashMap<String, Vec<u8>>,
+    map_cache: &mut HashMap<String, PathBuf>,
+    policy: RetryPolicy,
+) -> Result<PathBuf, String> {
+    let path = ensure_init_map_with_policy(
+        init_map, headers, proxy, cache_dir, control, key_cache, map_cache, policy,
     )?;
     if file_len(&path) > crate::media::MAX_MANIFEST_BYTES {
         return Err("HLS subtitle EXT-X-MAP exceeds size limit".into());
@@ -346,6 +385,7 @@ pub(super) fn capture_live_subtitle_track(
     task_dir: &Path,
     control: &Path,
 ) -> Result<(), String> {
+    check_live_control(control)?;
     let (status, body, final_url) = fetch_manifest_bytes(
         &track.uri,
         headers,
@@ -354,6 +394,7 @@ pub(super) fn capture_live_subtitle_track(
         crate::media::MAX_MANIFEST_BYTES,
     )
     .map_err(|error| error.to_string())?;
+    check_live_control(control)?;
     if status != 200 && status != 206 {
         return Ok(());
     }
@@ -382,8 +423,10 @@ pub(super) fn capture_live_subtitle_track(
         Ok(parsed) if !parsed.is_master => parsed,
         _ => return Ok(()),
     };
+    let live_policy = RetryPolicy::live_segment(playlist.target_duration.max(2.0));
     let mut keys = HashMap::new();
     for segment in playlist.segments {
+        check_live_control(control)?;
         let identity = segment_identity(&segment);
         if track.seen.contains(&identity) {
             continue;
@@ -407,7 +450,7 @@ pub(super) fn capture_live_subtitle_track(
             .pending_discontinuity
             .is_some_and(|boundary| segment.media_sequence >= boundary);
         let init_map_file = match segment.init_map.as_ref() {
-            Some(init_map) => match ensure_subtitle_init_map(
+            Some(init_map) => match ensure_subtitle_init_map_with_policy(
                 init_map,
                 headers,
                 proxy,
@@ -415,23 +458,36 @@ pub(super) fn capture_live_subtitle_track(
                 control,
                 &mut keys,
                 &mut track.map_cache,
+                live_policy,
             ) {
                 Ok(path) => Some(playlist_leaf(&path)),
-                Err(_) => continue,
+                Err(error) if matches!(error.as_str(), "paused" | "canceled" | "finish") => {
+                    return Err(error);
+                }
+                Err(_) => {
+                    check_live_control(control)?;
+                    continue;
+                }
             },
             None => None,
         };
         let key = match segment
             .key
             .as_ref()
-            .map(|key| load_key(key, headers, proxy, control, &mut keys))
+            .map(|key| load_key_with_policy(key, headers, proxy, control, &mut keys, live_policy))
             .transpose()
         {
             Ok(key) => key,
-            Err(_) => continue,
+            Err(error) if matches!(error.as_str(), "paused" | "canceled" | "finish") => {
+                return Err(error);
+            }
+            Err(_) => {
+                check_live_control(control)?;
+                continue;
+            }
         };
         let path = cache.join(format!("{:08}.vtt", track.count));
-        if download_segment(
+        match download_segment(
             &segment,
             headers,
             proxy,
@@ -441,29 +497,45 @@ pub(super) fn capture_live_subtitle_track(
             segment.key.as_ref(),
             segment.media_sequence,
             true,
-            RetryPolicy::vod(),
-        )
-        .is_ok()
-            && file_len(&path) > 0
-        {
-            if track.segments.len() < track.count {
-                track
-                    .segments
-                    .resize_with(track.count, LiveSubSegmentMeta::default);
+            live_policy,
+        ) {
+            Ok(_) if file_len(&path) > 0 => {
+                if track.segments.len() < track.count {
+                    track
+                        .segments
+                        .resize_with(track.count, LiveSubSegmentMeta::default);
+                }
+                track.segments.truncate(track.count);
+                track.segments.push(LiveSubSegmentMeta {
+                    init_map_file,
+                    discontinuity: at_pending_boundary || new_epoch,
+                });
+                track.seen.insert(identity);
+                track.count += 1;
+                track.discontinuity_sequence = Some(segment.discontinuity_sequence);
+                if at_pending_boundary {
+                    track.pending_discontinuity = None;
+                }
             }
-            track.segments.truncate(track.count);
-            track.segments.push(LiveSubSegmentMeta {
-                init_map_file,
-                discontinuity: at_pending_boundary || new_epoch,
-            });
-            track.seen.insert(identity);
-            track.count += 1;
-            track.discontinuity_sequence = Some(segment.discontinuity_sequence);
-            if at_pending_boundary {
-                track.pending_discontinuity = None;
+            Ok(_) => {
+                let _ = fs::remove_file(path);
             }
-        } else {
-            let _ = fs::remove_file(path);
+            Err(error) => {
+                let _ = fs::remove_file(path);
+                let message = error.to_string();
+                if matches!(message.as_str(), "paused" | "canceled" | "finish") {
+                    return Err(message);
+                }
+                check_live_control(control)?;
+                if matches!(error, SegmentError::Skippable(_))
+                    || matches!(
+                        crate::http_engine::extract_http_status(&message),
+                        Some(404 | 410)
+                    )
+                {
+                    track.seen.insert(identity);
+                }
+            }
         }
     }
     Ok(())

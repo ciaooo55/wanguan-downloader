@@ -27,6 +27,8 @@ export interface RequestDetailsLike {
   responseHeaders?: HeaderLike[]
   statusCode?: number
   redirectUrl?: string
+  /** True when requestHeaders were intentionally stripped due to disabled/excluded capture. */
+  headersSuppressed?: boolean
 }
 
 export interface RequestChain {
@@ -40,6 +42,8 @@ export interface RequestChain {
   urls: string[]
   pageUrl: string
   requestHeaders: Record<string, string>
+  /** True only when onSendHeaders/onBeforeSendHeaders was observed without suppression. */
+  sendHeadersObserved?: boolean
   /** Base64 body held in memory only; it is never written to extension storage. */
   requestBody: string
   responseHeaders: Record<string, string>
@@ -310,6 +314,9 @@ export class RequestChainStore {
       requestHeaders: details.requestHeaders !== undefined
         ? capturedHeaders
         : previous?.requestHeaders || {},
+      sendHeadersObserved: details.requestHeaders !== undefined
+        ? !details.headersSuppressed
+        : Boolean(previous?.sendHeadersObserved),
       requestBody: details.requestBody !== undefined
         ? capturedBody
         : previous?.requestBody || '',
@@ -329,6 +336,7 @@ export class RequestChainStore {
     for (const chain of this.chains.values()) {
       if (keep(chain)) continue
       chain.requestHeaders = {}
+      chain.sendHeadersObserved = false
       chain.requestBody = ''
     }
   }
@@ -355,6 +363,7 @@ export class RequestChainStore {
       chain.requestBody = ''
       chain.responseHeaders = {}
       chain.statusCode = 0
+      chain.sendHeadersObserved = false
     } else {
       if (details.responseHeaders) chain.responseHeaders = headers(details.responseHeaders)
       chain.statusCode = details.statusCode || chain.statusCode
@@ -550,8 +559,21 @@ export class RequestChainStore {
         // 导航事件可能先于 downloads.onCreated。只保留 POST 身份供已下载文件导入，
         // 清掉旧页面重放上下文，不能把认证头或请求体带到下一页面。
         chain.requestHeaders = {}
+        chain.sendHeadersObserved = false
         chain.requestBody = ''
         chain.responseHeaders = {}
+      } else if (
+        preservePostDownloads
+        && ['main_frame', 'sub_frame'].includes(chain.type)
+        && chain.statusCode === 0
+        && !this.finished.has(chain)
+        && !chain.failedAt
+      ) {
+        // tabs.onUpdated({ status: 'loading' }) fires mid-navigation after
+        // onSendHeaders and before onHeadersReceived. Keep the in-flight
+        // navigation request so authenticated GET downloads retain their Cookie
+        // and redirect identity when headers arrive.
+        continue
       } else {
         this.chains.delete(requestId)
       }

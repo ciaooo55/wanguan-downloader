@@ -554,6 +554,17 @@ pub(super) fn load_key(
     control: &Path,
     cache: &mut HashMap<String, Vec<u8>>,
 ) -> Result<Vec<u8>, String> {
+    load_key_with_policy(key, headers, proxy, control, cache, RetryPolicy::vod())
+}
+
+pub(super) fn load_key_with_policy(
+    key: &MediaKey,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    control: &Path,
+    cache: &mut HashMap<String, Vec<u8>>,
+    policy: RetryPolicy,
+) -> Result<Vec<u8>, String> {
     let cache_key = key.uri.clone();
     if let Some(bytes) = cache.get(&cache_key) {
         return Ok(bytes.clone());
@@ -565,7 +576,7 @@ pub(super) fn load_key(
             check_live_control(control)
         }
     };
-    let mut retry = RetryPolicy::vod().start();
+    let mut retry = policy.start();
     loop {
         check()?;
         let message = match fetch_hls_bytes_limited(&key.uri, headers, proxy, 16) {
@@ -610,6 +621,29 @@ pub(super) fn ensure_init_map(
     key_cache: &mut HashMap<String, Vec<u8>>,
     map_cache: &mut HashMap<String, PathBuf>,
 ) -> Result<PathBuf, String> {
+    ensure_init_map_with_policy(
+        init_map,
+        headers,
+        proxy,
+        seg_dir,
+        control,
+        key_cache,
+        map_cache,
+        RetryPolicy::vod(),
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(super) fn ensure_init_map_with_policy(
+    init_map: &InitMap,
+    headers: &HashMap<String, String>,
+    proxy: &str,
+    seg_dir: &Path,
+    control: &Path,
+    key_cache: &mut HashMap<String, Vec<u8>>,
+    map_cache: &mut HashMap<String, PathBuf>,
+    policy: RetryPolicy,
+) -> Result<PathBuf, String> {
     let identity = init_map_identity(init_map);
     if let Some(path) = map_cache.get(&identity).filter(|path| file_len(path) > 0) {
         return Ok(path.clone());
@@ -619,7 +653,7 @@ pub(super) fn ensure_init_map(
     // 磁盘上的旧文件没有完成凭据，可能是上次写盘/解密失败留下的残片。
     // 仅 map_cache 中本次运行成功落盘的条目可以复用。
     let encryption = if let Some(key) = &init_map.key {
-        let key_bytes = load_key(key, headers, proxy, control, key_cache)?;
+        let key_bytes = load_key_with_policy(key, headers, proxy, control, key_cache, policy)?;
         let iv = key.iv.ok_or("AES-128 HLS MAP 缺少显式 IV")?;
         Some((key_bytes, iv))
     } else {
@@ -632,7 +666,7 @@ pub(super) fn ensure_init_map(
             check_live_control(control)
         }
     };
-    let mut retry = RetryPolicy::vod().start();
+    let mut retry = policy.start();
     loop {
         check()?;
         match save_segment(

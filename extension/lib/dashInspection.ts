@@ -44,12 +44,17 @@ function positiveFiniteNumber(value = ''): number {
 }
 
 function isoDuration(value = ''): number | null {
-  const match = value.match(/^P(?:(\d+(?:\.\d+)?)D)?(?:T(?:(\d+(?:\.\d+)?)H)?(?:(\d+(?:\.\d+)?)M)?(?:(\d+(?:\.\d+)?)S)?)?$/i)
+  const match = value.trim().match(
+    /^P(?:(\d+(?:[.,]\d+)?)Y)?(?:(\d+(?:[.,]\d+)?)M)?(?:(\d+(?:[.,]\d+)?)D)?(?:T(?:(\d+(?:[.,]\d+)?)H)?(?:(\d+(?:[.,]\d+)?)M)?(?:(\d+(?:[.,]\d+)?)S)?)?$/i,
+  )
   if (!match || match.slice(1).every(part => part === undefined)) return null
-  const seconds = (Number(match[1]) || 0) * 86_400
-    + (Number(match[2]) || 0) * 3_600
-    + (Number(match[3]) || 0) * 60
-    + (Number(match[4]) || 0)
+  const part = (raw?: string) => (raw ? Number(raw.replace(',', '.')) : 0)
+  const seconds = part(match[1]) * 31_536_000
+    + part(match[2]) * 2_592_000
+    + part(match[3]) * 86_400
+    + part(match[4]) * 3_600
+    + part(match[5]) * 60
+    + part(match[6])
   return Number.isFinite(seconds) ? seconds : null
 }
 
@@ -213,6 +218,7 @@ export function parseDashManifest(text: string, baseUrl: string): DashInspection
   const duration = isLive ? undefined : (rootDuration ?? explicitPeriodDuration ?? 0)
 
   const video: DashCandidate[] = []
+  const audioCandidates: DashCandidate[] = []
   const audioBandwidth: number[] = []
   const audioTracks: MediaAudioTrack[] = []
   const seenAudioKeys = new Set<string>()
@@ -270,6 +276,15 @@ export function parseDashManifest(text: string, baseUrl: string): DashInspection
           rememberAudioTrack(candidate.repAttributes, candidate.body)
           adaptationAddedAudio = true
           if (bandwidth > 0) audioBandwidth.push(bandwidth)
+          audioCandidates.push({
+            id: candidate.attributes.id || '',
+            width: 0,
+            height: 0,
+            bandwidth,
+            periodBody: period.body,
+            adaptationBody: adaptationBlock.body,
+            representationBody: candidate.body,
+          })
         }
       }
       if (!adaptationAddedAudio && kind.includes('audio') && !kind.includes('video')) {
@@ -285,8 +300,8 @@ export function parseDashManifest(text: string, baseUrl: string): DashInspection
   const hints: string[] = []
   const patterns: string[] = []
   const rootDirect = withoutBlocks(rootBody, 'Period')
-  // 播放器会自适应切换到任意画质；归属证据必须覆盖所有 Representation。
-  for (const candidate of video) {
+  // 播放器会自适应切换到任意画质；归属证据必须覆盖所有 Representation（纯音频流覆盖音频轨）。
+  for (const candidate of (video.length ? video : audioCandidates)) {
     const periodDirect = withoutBlocks(candidate.periodBody, 'AdaptationSet')
     const adaptationDirect = withoutBlocks(candidate.adaptationBody, 'Representation')
     const scopes = [rootDirect, periodDirect, adaptationDirect, candidate.representationBody]
@@ -336,7 +351,7 @@ export function parseDashManifest(text: string, baseUrl: string): DashInspection
     duration: duration || undefined,
     width: best?.width || undefined,
     height: best?.height || undefined,
-    bandwidth: best?.bandwidth || undefined,
+    bandwidth: best?.bandwidth || maxAudioBandwidth || undefined,
     estimatedSize: estimatedManifestBytes(duration, totalBandwidth),
     quality: best?.height ? `最高 ${best.height}p` : undefined,
     variants: dedupedVariants,

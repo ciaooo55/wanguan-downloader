@@ -7499,3 +7499,89 @@ fn regular_fetch_does_not_fallback_to_curl_or_poison_cache_on_503_or_429() {
     let _ = fs::remove_dir_all(&dir);
     let _ = fs::remove_dir_all(&case_dir);
 }
+
+#[test]
+fn dns_imds_and_ambiguous_numeric_hosts_are_blocked_across_all_network_scopes() {
+    for forbidden in [
+        "169.254.169.254",
+        "0.0.0.0",
+        "224.0.0.1",
+        "255.255.255.255",
+        "fe80::1",
+        "::",
+        "ff02::1",
+        "::ffff:169.254.169.254",
+        "::169.254.169.254",
+        "64:ff9b::169.254.169.254",
+        "64:ff9b:1::1",
+    ] {
+        let ip: IpAddr = forbidden.parse().unwrap();
+        assert!(
+            is_always_forbidden_ip(ip),
+            "expected always-forbidden IP: {forbidden}"
+        );
+    }
+    for allowed in ["127.0.0.1", "::1", "192.168.1.5", "93.184.216.34"] {
+        let ip: IpAddr = allowed.parse().unwrap();
+        assert!(
+            !is_always_forbidden_ip(ip),
+            "expected allowed IP: {allowed}"
+        );
+    }
+
+    let (job, dir) = temp_job("http://127.0.0.1:80/a.bin", true, 0, 1);
+    for blocked_url in [
+        "http://2852039166/latest/meta-data/",
+        "http://0xa9fea9fe/latest/meta-data/",
+        "http://169.254.43518/latest/meta-data/",
+        "http://[::169.254.169.254]/latest/meta-data/",
+        "http://[64:ff9b:1::1]/latest/meta-data/",
+    ] {
+        assert!(
+            validate_download_destination(&job, blocked_url).is_err(),
+            "validate_download_destination must reject {blocked_url}"
+        );
+        let parsed = parse_http_url(blocked_url).unwrap();
+        assert!(
+            NetworkScope::Local.destination(&parsed, "").is_err(),
+            "NetworkScope::Local must reject {blocked_url}"
+        );
+    }
+    let _ = fs::remove_dir_all(&dir);
+
+    let store = TEST_DNS_OVERRIDES.get_or_init(|| Mutex::new(HashMap::new()));
+    {
+        let mut overrides = store.lock().unwrap_or_else(|e| e.into_inner());
+        overrides.insert(
+            "imds-r3.evil.test".into(),
+            vec!["169.254.169.254".parse().unwrap()],
+        );
+        overrides.insert(
+            "dual-r3.local".into(),
+            vec!["192.168.1.5".parse().unwrap(), "fe80::1".parse().unwrap()],
+        );
+    }
+    let imds_url = "http://imds-r3.evil.test/latest/meta-data/";
+    let scope = entry_network_scope(imds_url, "");
+    assert!(
+        matches!(scope, NetworkScope::Public),
+        "DNS resolving to IMDS must never be promoted to LocalDns"
+    );
+    let imds_parsed = parse_http_url(imds_url).unwrap();
+    assert!(NetworkScope::Public.destination(&imds_parsed, "").is_err());
+    assert!(NetworkScope::LocalDns("imds-r3.evil.test".into())
+        .destination(&imds_parsed, "")
+        .is_err());
+    assert!(NetworkScope::Local.destination(&imds_parsed, "").is_err());
+
+    let dual_parsed = parse_http_url("http://dual-r3.local/video.mp4").unwrap();
+    let pinned = NetworkScope::Local.destination(&dual_parsed, "").unwrap();
+    assert_eq!(
+        pinned,
+        vec![SocketAddr::new("192.168.1.5".parse().unwrap(), 80)]
+    );
+
+    let mut overrides = store.lock().unwrap_or_else(|e| e.into_inner());
+    overrides.remove("imds-r3.evil.test");
+    overrides.remove("dual-r3.local");
+}

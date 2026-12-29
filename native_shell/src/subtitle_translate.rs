@@ -8,7 +8,7 @@ use std::collections::{BTreeMap, VecDeque};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tokio::sync::{mpsc, Notify};
+use tokio::sync::{mpsc, watch, Notify};
 use tokio_tungstenite::tungstenite::{
     client::IntoClientRequest, protocol::WebSocketConfig, Message,
 };
@@ -55,6 +55,7 @@ pub(crate) struct SubtitleService {
 struct Session {
     owner: String,
     input: mpsc::Sender<Input>,
+    reset_tx: watch::Sender<u64>,
     stop: Arc<Notify>,
     state: Arc<Mutex<State>>,
     audio_source: Option<Value>,
@@ -76,7 +77,6 @@ enum Input {
         rate: f64,
         epoch: u64,
     },
-    Reset(u64),
     Commit {
         start: f64,
         end: f64,
@@ -174,7 +174,7 @@ impl SubtitleService {
                 let mut settings = json!({"provider": provider});
                 let previous: Value =
                     serde_json::from_str(&locked.store().setting_string(PROVIDER_SETTING, "{}")?)
-                        .map_err(|_| "字幕配置损坏")?;
+                        .unwrap_or(Value::Null);
                 if let Some(preferences) =
                     preferences.or_else(|| previous.get("preferences").cloned())
                 {
@@ -280,12 +280,14 @@ impl SubtitleService {
                 last_seen: Instant::now(),
             }));
             let (input, receiver) = mpsc::channel(16);
+            let (reset_tx, reset_rx) = watch::channel(epoch);
             let stop = Arc::new(Notify::new());
             sessions.insert(
                 id.into(),
                 Session {
                     owner: owner.into(),
                     input,
+                    reset_tx,
                     stop: stop.clone(),
                     state: state.clone(),
                     audio_source,
@@ -308,6 +310,7 @@ impl SubtitleService {
                             &source,
                             &target,
                             receiver,
+                            reset_rx,
                             stop,
                             state.clone(),
                             manual,
@@ -389,14 +392,16 @@ impl SubtitleService {
                     )?;
                     let target_url = source["url"].as_str().unwrap_or("");
                     let (audio_proxy, proxy_bypass) = core.resolved_url_proxy(target_url)?;
-                    crate::subtitle_audio_source::decode_with_proxy(
-                        source,
-                        position,
-                        seconds,
-                        &audio_proxy,
-                        &proxy_bypass,
-                        cancelled,
-                    )
+                    core.with_explicit_network_policy("", || {
+                        crate::subtitle_audio_source::decode_with_proxy(
+                            source,
+                            position,
+                            seconds,
+                            &audio_proxy,
+                            &proxy_bypass,
+                            cancelled,
+                        )
+                    })
                 } else {
                     Err("当前会话使用播放器实时采集".into())
                 }
@@ -465,8 +470,8 @@ impl SubtitleService {
                     return Err("字幕重置请求已过期".into());
                 }
                 session
-                    .input
-                    .try_send(Input::Reset(epoch))
+                    .reset_tx
+                    .send(epoch)
                     .map_err(|_| "无法重置字幕连接")?;
                 state.events.clear();
                 state.epoch = epoch;
@@ -809,7 +814,24 @@ async fn connect_subtitle_websocket(
             Ok(())
         }
     };
-    let tunnel = crate::proxy_tunnel::Proxy::resolve(proxy, endpoint, check_cancelled)?;
+    let resolve_proxy = proxy.to_string();
+    let resolve_endpoint = endpoint.to_string();
+    let resolve_state = Arc::clone(state);
+    let resolve_deadline = Instant::now() + Duration::from_secs(15);
+    let tunnel = tokio::task::spawn_blocking(move || {
+        crate::proxy_tunnel::Proxy::resolve(&resolve_proxy, &resolve_endpoint, || {
+            let locked = resolve_state.lock().unwrap_or_else(|e| e.into_inner());
+            if matches!(locked.status, "stopped" | "stopping") {
+                Err("字幕会话已停止".into())
+            } else if Instant::now() >= resolve_deadline {
+                Err("字幕代理探测超时，请检查系统代理设置".into())
+            } else {
+                Ok(())
+            }
+        })
+    })
+    .await
+    .map_err(|_| "字幕代理探测线程异常".to_string())??;
     if let Some(proxy_cfg) = tunnel {
         let uri = request.uri();
         let raw_host = uri.host().ok_or("字幕服务地址缺少主机名")?;
@@ -851,12 +873,40 @@ async fn run(
     source: &str,
     target: &str,
     mut input: mpsc::Receiver<Input>,
+    mut reset_rx: watch::Receiver<u64>,
     stop: Arc<Notify>,
     state: Arc<Mutex<State>>,
     manual: bool,
 ) -> Result<(), String> {
     let mut epoch = state.lock().unwrap_or_else(|e| e.into_inner()).epoch;
+    let mut pending_input: Option<Input> = None;
+    let drain_stale_input =
+        |input: &mut mpsc::Receiver<Input>, pending: &mut Option<Input>, target_epoch: u64| {
+            if let Some(item) = pending.take() {
+                let item_epoch = match &item {
+                    Input::Audio { epoch, .. } | Input::Commit { epoch, .. } => *epoch,
+                };
+                if item_epoch >= target_epoch {
+                    *pending = Some(item);
+                    return;
+                }
+            }
+            while let Ok(item) = input.try_recv() {
+                let item_epoch = match &item {
+                    Input::Audio { epoch, .. } | Input::Commit { epoch, .. } => *epoch,
+                };
+                if item_epoch >= target_epoch {
+                    *pending = Some(item);
+                    break;
+                }
+            }
+        };
     'connection: loop {
+        let latest_reset = *reset_rx.borrow_and_update();
+        if latest_reset > epoch {
+            epoch = latest_reset;
+            drain_stale_input(&mut input, &mut pending_input, epoch);
+        }
         {
             let mut state = state.lock().unwrap_or_else(|e| e.into_inner());
             if matches!(state.status, "stopped" | "stopping") {
@@ -867,6 +917,15 @@ async fn run(
         let connect = connect_subtitle_websocket(endpoint, key, proxy, &state);
         let connected = tokio::select! {
             result = tokio::time::timeout(Duration::from_secs(15), connect) => result,
+            changed = reset_rx.changed() => {
+                if changed.is_err() { return Ok(()); }
+                let next = *reset_rx.borrow_and_update();
+                if next > epoch {
+                    epoch = next;
+                    drain_stale_input(&mut input, &mut pending_input, epoch);
+                }
+                continue 'connection;
+            }
             _ = stop.notified() => return Ok(()),
         };
         let mut socket = connected.map_err(|_| "字幕连接超时，请检查网络")??;
@@ -897,6 +956,16 @@ async fn run(
             }
             Err("字幕服务在初始化时断开".into())
             }) => result,
+            changed = reset_rx.changed() => {
+                let _ = socket.close(None).await;
+                if changed.is_err() { return Ok(()); }
+                let next = *reset_rx.borrow_and_update();
+                if next > epoch {
+                    epoch = next;
+                    drain_stale_input(&mut input, &mut pending_input, epoch);
+                }
+                continue 'connection;
+            }
             _ = stop.notified() => { let _ = socket.close(None).await; return Ok(()) },
         };
         let ready = ready_result.map_err(|_| "字幕服务初始化超时")?;
@@ -918,7 +987,15 @@ async fn run(
         let mut heartbeat = tokio::time::interval(Duration::from_secs(10));
         let mut last_received = Instant::now();
         loop {
+            let next_reset = *reset_rx.borrow_and_update();
+            if next_reset > epoch {
+                epoch = next_reset;
+                drain_stale_input(&mut input, &mut pending_input, epoch);
+                let _ = socket.close(None).await;
+                continue 'connection;
+            }
             if state.lock().unwrap_or_else(|e| e.into_inner()).status == "stopping"
+                && pending_input.is_none()
                 && input.is_empty()
             {
                 // 预取尾部是尚未提交的未来音频；停止时丢弃，避免结束会话又生成一个无时间范围的响应。
@@ -947,7 +1024,58 @@ async fn run(
                 let _ = socket.close(None).await;
                 return Ok(());
             }
+            if let Some(message) = pending_input.take() {
+                match message {
+                    Input::Audio {
+                        pcm,
+                        position,
+                        rate,
+                        epoch: audio_epoch,
+                    } => {
+                        if state.lock().unwrap_or_else(|e| e.into_inner()).status == "stopped" {
+                            let _ = socket.close(None).await;
+                            return Ok(());
+                        }
+                        if audio_epoch != epoch {
+                            continue;
+                        }
+                        if manual {
+                            decoder.manual_audio(pcm.len(), position, rate)?;
+                        } else {
+                            decoder.audio(pcm.len(), position, rate);
+                        }
+                        send(
+                            &mut socket,
+                            json!({"type": "input_audio_buffer.append", "audio": STANDARD.encode(pcm)}),
+                        )
+                        .await?;
+                    }
+                    Input::Commit {
+                        start,
+                        end,
+                        epoch: commit_epoch,
+                    } => {
+                        if commit_epoch != epoch {
+                            continue;
+                        }
+                        decoder.commit_window(start, end)?;
+                        send(&mut socket, json!({"type": "input_audio_buffer.commit"})).await?;
+                    }
+                }
+                continue;
+            }
             tokio::select! {
+                biased;
+                changed = reset_rx.changed() => {
+                    if changed.is_err() { return Ok(()); }
+                    let next = *reset_rx.borrow_and_update();
+                    if next > epoch {
+                        epoch = next;
+                        drain_stale_input(&mut input, &mut pending_input, epoch);
+                        let _ = socket.close(None).await;
+                        continue 'connection;
+                    }
+                }
                 message = input.recv() => match message {
                     Some(Input::Audio { pcm, position, rate, epoch: audio_epoch }) => {
                         if state.lock().unwrap_or_else(|e| e.into_inner()).status == "stopped" { let _ = socket.close(None).await; return Ok(()); }
@@ -955,11 +1083,6 @@ async fn run(
                         if manual { decoder.manual_audio(pcm.len(), position, rate)?; }
                         else { decoder.audio(pcm.len(), position, rate); }
                         send(&mut socket, json!({"type": "input_audio_buffer.append", "audio": STANDARD.encode(pcm)})).await?;
-                    }
-                    Some(Input::Reset(next)) => {
-                        epoch = next;
-                        let _ = socket.close(None).await;
-                        continue 'connection;
                     }
                     Some(Input::Commit { start, end, epoch: commit_epoch }) => {
                         if commit_epoch != epoch { continue; }

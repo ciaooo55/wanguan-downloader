@@ -2003,3 +2003,29 @@ fn segmented_resume_preserves_recorded_payload_and_checkpoint_when_rest_or_tls_f
     );
     std::fs::remove_dir_all(root).unwrap();
 }
+
+#[test]
+fn ftp_control_channel_accepts_non_utf8_gbk_banner_replies() {
+    use std::net::TcpListener;
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let server = std::thread::spawn(move || {
+        let (mut stream, _) = listener.accept().unwrap();
+        // Raw GBK-encoded 220 banner ("220 欢迎\r\n") containing non-UTF-8 bytes.
+        stream.write_all(b"220 \xbb\xb6\xd3\xad\r\n").unwrap();
+    });
+    let client = TcpStream::connect(addr).unwrap();
+    let control = FtpControl {
+        proxy: None,
+        path: Path::new(""),
+        reason: Cell::new(crate::http_engine::Control::Run),
+        checked: Cell::new(Instant::now()),
+    };
+    let socket = FtpSocket::new(client.try_clone().unwrap(), &control).unwrap();
+    let mut conn = Conn::Plain(socket);
+    let reply = read_reply(&mut conn).expect("non-UTF-8 FTP banner must decode lossily");
+    assert!(reply.starts_with("220 "), "{reply}");
+    drop(conn);
+    drop(client);
+    server.join().unwrap();
+}

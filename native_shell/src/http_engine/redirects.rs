@@ -31,7 +31,7 @@ pub(super) fn fetch_curl_follow_restricted(
         hop.url = url.clone();
         hop.proxy = resolve_job_proxy(job, &url);
         hop.headers = headers.clone();
-        if let Err(error) = validate_download_destination(&hop, &url) {
+        if let Err(error) = validate_download_destination(job, &url) {
             return Some(Err(error));
         }
         if !job.origin_boundary.is_empty()
@@ -110,7 +110,7 @@ pub(super) fn fetch_follow_restricted(
     for _ in 0..16 {
         hop.url = url.clone();
         hop.proxy = resolve_job_proxy(job, &url);
-        validate_download_destination(&hop, &url)?;
+        validate_download_destination(job, &url)?;
         if !job.origin_boundary.is_empty()
             && http_origin(&url).as_deref() != Some(job.origin_boundary.as_str())
         {

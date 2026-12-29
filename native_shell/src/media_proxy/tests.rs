@@ -443,7 +443,7 @@ fn dash_proxy_flattens_inherited_templates_and_preserves_timeline_and_ranges() {
         if is_template {
             proxy.route_template("/media/test", url)
         } else {
-            proxy.route_literal("/media/test", url)
+            proxy.route_literal("/media/test", url, None)
         }
     })
     .unwrap();
@@ -470,7 +470,8 @@ fn dash_proxy_flattens_inherited_templates_and_preserves_timeline_and_ranges() {
         assert_eq!(
             proxy
                 .source(local.strip_prefix("/media/test/").unwrap())
-                .unwrap(),
+                .unwrap()
+                .0,
             format!("https://cdn.test/root/period/{directory}/{id}/00007-30.m4s")
         );
     }
@@ -499,7 +500,7 @@ fn literal_hls_and_dash_urls_preserve_dollar_and_double_dollar_verbatim() {
     .unwrap();
     let hls = "#EXTM3U\n#EXTINF:4,\nhttps://cdn.test/seg$1$$token=a$b.ts\n";
     let rewritten_hls = rewrite_hls(hls, "https://cdn.test/live.m3u8", |url| {
-        proxy.route_literal("/media/p", url)
+        proxy.route_literal("/media/p", url, None)
     })
     .unwrap();
     let local_line = rewritten_hls
@@ -509,7 +510,8 @@ fn literal_hls_and_dash_urls_preserve_dollar_and_double_dollar_verbatim() {
     assert_eq!(
         proxy
             .source(local_line.strip_prefix("/media/p/").unwrap())
-            .unwrap(),
+            .unwrap()
+            .0,
         "https://cdn.test/seg$1$$token=a$b.ts"
     );
 
@@ -518,7 +520,7 @@ fn literal_hls_and_dash_urls_preserve_dollar_and_double_dollar_verbatim() {
         if is_template {
             proxy.route_template("/media/p", url)
         } else {
-            proxy.route_literal("/media/p", url)
+            proxy.route_literal("/media/p", url, None)
         }
     })
     .unwrap();
@@ -532,7 +534,8 @@ fn literal_hls_and_dash_urls_preserve_dollar_and_double_dollar_verbatim() {
     assert_eq!(
         proxy
             .source(seg_url.strip_prefix("/media/p/").unwrap())
-            .unwrap(),
+            .unwrap()
+            .0,
         "https://cdn.test/lit$$part$x.m4s"
     );
 }
@@ -759,7 +762,7 @@ fn public_cast_manifest_blocks_ssrf_subroutes_and_redirects_while_preserving_lan
         let hls = format!("#EXTM3U\n#EXTINF:4,\n{forbidden}\n");
         assert!(
             rewrite_hls(&hls, "https://public-cast.example/master.m3u8", |url| {
-                public_proxy.route_literal("/media/pub", url)
+                public_proxy.route_literal("/media/pub", url, None)
             })
             .is_err(),
             "expected public rewrite to reject {forbidden}"
@@ -774,7 +777,7 @@ fn public_cast_manifest_blocks_ssrf_subroutes_and_redirects_while_preserving_lan
         .routes
         .lock()
         .unwrap()
-        .register(secret_url.clone(), false);
+        .register(secret_url.clone(), false, None);
     let probe_listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let probe_addr = probe_listener.local_addr().unwrap();
     let client_thread = thread::spawn(move || {
@@ -882,15 +885,93 @@ fn public_cast_manifest_blocks_ssrf_subroutes_and_redirects_while_preserving_lan
     )
     .unwrap();
     assert!(lan_proxy
-        .route_literal("/media/lan", "http://192.168.10.21:8080/seg1.ts".into())
+        .route_literal(
+            "/media/lan",
+            "http://192.168.10.21:8080/seg1.ts".into(),
+            None
+        )
         .is_ok());
     assert!(lan_proxy
         .route_literal(
             "/media/lan",
-            "http://169.254.169.254/latest/meta-data/".into()
+            "http://169.254.169.254/latest/meta-data/".into(),
+            None,
         )
         .is_err());
     assert!(lan_proxy
-        .route_literal("/media/lan", "http://127.0.0.1:8080/local-admin".into())
+        .route_literal(
+            "/media/lan",
+            "http://127.0.0.1:8080/local-admin".into(),
+            None
+        )
         .is_err());
+}
+
+#[test]
+fn extensionless_hls_and_child_playlists_handle_range_206_without_502() {
+    let manifest_body =
+        "#EXTM3U\n#EXT-X-VERSION:3\n#EXT-X-STREAM-INF:BANDWIDTH=1200000\n/api/variant?id=1\n";
+    let child_body = "#EXTM3U\n#EXT-X-TARGETDURATION:6\n#EXTINF:6,\n/api/seg1.ts\n#EXT-X-ENDLIST\n";
+    let upstream = Upstream::start(move |req| {
+        let first_line = req.lines().next().unwrap_or("");
+        let has_range = req
+            .lines()
+            .any(|line| line.to_ascii_lowercase().starts_with("range:"));
+        if first_line.starts_with("GET /live ") {
+            if has_range {
+                format!(
+                    "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\nContent-Range: bytes 0-{}/{}\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    manifest_body.len() - 1,
+                    manifest_body.len(),
+                    manifest_body.len(),
+                    manifest_body
+                )
+            } else {
+                format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    manifest_body.len(),
+                    manifest_body
+                )
+            }
+        } else if first_line.starts_with("GET /api/variant?id=1 ") {
+            // Child playlist must already have Range stripped thanks to route hint.
+            assert!(
+                !has_range,
+                "child HLS variant playlist must strip client Range pre-fetch: {req}"
+            );
+            format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{}",
+                child_body.len(),
+                child_body
+            )
+        } else {
+            "HTTP/1.1 200 OK\r\nContent-Type: video/mp2t\r\nContent-Length: 4\r\nConnection: close\r\n\r\nDATA".into()
+        }
+    });
+    let server = MediaServer::start_local().unwrap();
+    server
+        .mount_proxy(
+            "extless",
+            TaskSpec {
+                url: upstream.url("/live"),
+                ..Default::default()
+            },
+            String::new(),
+        )
+        .unwrap();
+    let (head, body) = request(
+        &server,
+        "GET",
+        "/media/extless/media.mp4",
+        "Range: bytes=0-\r\n",
+    );
+    assert!(head.starts_with("HTTP/1.1 200"), "{head}");
+    assert!(body.contains("/media/extless/r/"), "{body}");
+    let variant_path = body
+        .lines()
+        .find(|line| line.starts_with("/media/extless/r/"))
+        .unwrap();
+    let (v_head, v_body) = request(&server, "GET", variant_path, "Range: bytes=0-\r\n");
+    assert!(v_head.starts_with("HTTP/1.1 200"), "{v_head}");
+    assert!(v_body.contains("/media/extless/r/"), "{v_body}");
 }

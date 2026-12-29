@@ -46,6 +46,7 @@ pub(crate) fn bind_progress_commands(
                         None => {
                             if let Some(item) = hud.window.upgrade() {
                                 item.set_failed(false);
+                                resize_progress_window(&item, item.get_expanded());
                             }
                             hud.hide();
                         }

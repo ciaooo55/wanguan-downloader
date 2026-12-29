@@ -9,10 +9,11 @@ pub fn ordered_profiles(profiles: &[QueueProfile]) -> Vec<QueueProfile> {
     } else {
         profiles.to_vec()
     };
-    items.sort_by_key(|profile| profile.priority);
     if !items.iter().any(|profile| profile.id == DEFAULT_QUEUE_ID) {
         items.insert(0, QueueProfile::default());
     }
+    // 与 Core 调度器（scheduling.rs:72）一致：数值越大优先级越高。
+    items.sort_by_key(|profile| std::cmp::Reverse(profile.priority));
     items
 }
 
@@ -95,13 +96,11 @@ pub struct QueueEditor {
 
 impl QueueEditor {
     pub fn new(
-        mut profiles: Vec<QueueProfile>,
+        profiles: Vec<QueueProfile>,
         parent: &WorkbenchWindow,
         assign: bool,
     ) -> Result<Self, slint::PlatformError> {
-        if profiles.is_empty() {
-            profiles.push(QueueProfile::default());
-        }
+        let profiles = ordered_profiles(&profiles);
         let window = QueueWindow::new()?;
         crate::native_window::inherit_appearance(&window, parent);
         window.set_can_assign(assign);
@@ -147,12 +146,20 @@ impl QueueEditor {
                         })
                     })
                     .unwrap_or(next_slot);
-                self.profiles.push(QueueProfile {
-                    id: format!("queue-{nonce:x}"),
-                    name: tr_format!("新队列 {number}", "New queue {number}"),
-                    ..Default::default()
-                });
-                self.selected = self.profiles.len() - 1;
+                let pos = self
+                    .profiles
+                    .iter()
+                    .rposition(|profile| profile.priority >= 0)
+                    .map_or(0, |index| index + 1);
+                self.profiles.insert(
+                    pos,
+                    QueueProfile {
+                        id: format!("queue-{nonce:x}"),
+                        name: tr_format!("新队列 {number}", "New queue {number}"),
+                        ..Default::default()
+                    },
+                );
+                self.selected = pos;
             }
             "remove" if self.profiles.len() > 1 && self.profiles[self.selected].id != "default" => {
                 self.profiles.remove(self.selected);
@@ -164,8 +171,22 @@ impl QueueEditor {
                 } else {
                     (self.selected + 1).min(self.profiles.len() - 1)
                 };
-                self.profiles.swap(self.selected, next);
-                self.selected = next;
+                if next != self.selected {
+                    let current_priority = self.profiles[self.selected].priority;
+                    let neighbor_priority = self.profiles[next].priority;
+                    let violates_order = if action == "up" {
+                        current_priority < neighbor_priority
+                    } else {
+                        current_priority > neighbor_priority
+                    };
+                    self.profiles.swap(self.selected, next);
+                    if violates_order {
+                        // 仅当换位会违背内核降序优先级规则时同步交换优先级，保留用户手改的更高或更低优先级。
+                        self.profiles[next].priority = neighbor_priority;
+                        self.profiles[self.selected].priority = current_priority;
+                    }
+                    self.selected = next;
+                }
             }
             _ => {}
         }
@@ -207,12 +228,9 @@ impl QueueEditor {
         ))
     }
 
-    pub fn receive_saved_profiles(&mut self, mut profiles: Vec<QueueProfile>) {
+    pub fn receive_saved_profiles(&mut self, profiles: Vec<QueueProfile>) {
         let previous_id = self.profiles.get(self.selected).map(|p| p.id.clone());
-        if profiles.is_empty() {
-            profiles.push(QueueProfile::default());
-        }
-        self.profiles = profiles;
+        self.profiles = ordered_profiles(&profiles);
         if let Some(id) = previous_id {
             if let Some(pos) = self.profiles.iter().position(|p| p.id == id) {
                 self.selected = pos;
@@ -438,13 +456,13 @@ mod tests {
             QueueProfile {
                 id: "night".into(),
                 name: "夜间限速".into(),
-                priority: 10,
+                priority: -5,
                 ..Default::default()
             },
             QueueProfile {
                 id: "high".into(),
                 name: "高速优先".into(),
-                priority: -5,
+                priority: 10,
                 ..Default::default()
             },
             QueueProfile::default(),
@@ -475,7 +493,7 @@ mod tests {
                 QueueProfile {
                     id: "vip".into(),
                     name: "高速优先".into(),
-                    priority: -5,
+                    priority: 5,
                     ..Default::default()
                 },
             ],
@@ -483,15 +501,24 @@ mod tests {
             false,
         )
         .unwrap();
-        editor.select(1).unwrap();
+        // Descending priority places "高速优先" (5) before "默认队列" (0).
         assert_eq!(editor.window.get_queue_name().as_str(), "高速优先");
+
+        // Moving "高速优先" down swaps priority with "默认队列" so the new order survives ordered_profiles.
+        editor.edit("down").unwrap();
+        let (reordered, selected_id) = editor.values().unwrap();
+        assert_eq!(selected_id, "vip");
+        let sorted = ordered_profiles(&reordered);
+        assert_eq!(sorted[0].id, "default");
+        assert_eq!(sorted[1].id, "vip");
+        assert!(sorted[0].priority > sorted[1].priority);
 
         // Reordered / canonicalized profiles from Core preserve selection by queue ID.
         editor.receive_saved_profiles(vec![
             QueueProfile {
                 id: "vip".into(),
                 name: "极速通道".into(),
-                priority: -10,
+                priority: 10,
                 max_active: 8,
                 ..Default::default()
             },
@@ -506,5 +533,62 @@ mod tests {
         editor.receive_saved_profiles(Vec::new());
         assert_eq!(editor.window.get_selected(), 0);
         assert_eq!(editor.window.get_queue_name().as_str(), "默认队列");
+    }
+
+    #[test]
+    fn queue_editor_add_and_move_preserve_descending_order_without_demoting_priorities() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let parent = WorkbenchWindow::new().unwrap();
+        let mut editor = QueueEditor::new(
+            vec![
+                QueueProfile {
+                    id: "vip".into(),
+                    name: "高速优先".into(),
+                    priority: 5,
+                    ..Default::default()
+                },
+                QueueProfile::default(),
+                QueueProfile {
+                    id: "night".into(),
+                    name: "夜间队列".into(),
+                    priority: -5,
+                    ..Default::default()
+                },
+            ],
+            &parent,
+            false,
+        )
+        .unwrap();
+
+        // Adding a new priority-0 queue inserts before negative-priority queues.
+        editor.edit("add").unwrap();
+        assert_eq!(editor.selected, 2);
+        assert_eq!(editor.profiles[2].priority, 0);
+        assert_eq!(editor.profiles[3].id, "night");
+
+        // Moving the new queue up past default (priority 0) keeps priority 0;
+        // moving past vip (priority 5) swaps priorities so descending order survives save.
+        editor.edit("up").unwrap();
+        assert_eq!(editor.selected, 1);
+        assert_eq!(editor.profiles[1].priority, 0);
+        editor.edit("up").unwrap();
+        assert_eq!(editor.selected, 0);
+        assert_eq!(editor.profiles[0].priority, 5);
+        assert_eq!(editor.profiles[1].id, "vip");
+        assert_eq!(editor.profiles[1].priority, 0);
+
+        // Manually raising "night" priority to 10 and moving up must NOT demote it back to 0.
+        editor.select(3).unwrap();
+        editor.window.set_priority("10".into());
+        editor.edit("up").unwrap();
+        assert_eq!(editor.selected, 2);
+        assert_eq!(editor.profiles[2].id, "night");
+        assert_eq!(editor.profiles[2].priority, 10);
+        editor.edit("up").unwrap();
+        assert_eq!(editor.selected, 1);
+        assert_eq!(editor.profiles[1].priority, 10);
+        editor.edit("up").unwrap();
+        assert_eq!(editor.selected, 0);
+        assert_eq!(editor.profiles[0].priority, 10);
     }
 }

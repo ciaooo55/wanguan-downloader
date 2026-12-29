@@ -273,7 +273,11 @@ export function suggestedResourceFilename(
   const sanitizedTitle = cleanName(resource.title || '')
   const genericLeaf = isGenericMediaName(explicitFilename || urlBasename)
 
-  if (hasSplitAudio || resource.kind === 'media' || (genericLeaf && Boolean(sanitizedTitle))) {
+  if (
+    hasSplitAudio
+    || resource.kind === 'media'
+    || (genericLeaf && Boolean(sanitizedTitle) && isPlayableMediaResource(resource))
+  ) {
     const ext = cleanMediaExtension(resource)
     if (sanitizedTitle && !isGenericMediaName(sanitizedTitle)) {
       return buildStemWithExtension(sanitizedTitle, ext)
@@ -304,7 +308,7 @@ export function suggestedResourceFilename(
     return ext ? `download${ext}` : 'download'
   }
 
-  return cleanName(resource.filename || resource.title || '', true)
+  return explicitFilename
 }
 
 export function isPlayableMediaName(name: string): boolean {
