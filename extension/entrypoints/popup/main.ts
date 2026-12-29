@@ -29,7 +29,7 @@ import {
   type EngineConnectionState,
 } from '../../lib/productCopy'
 import { withDeadline } from '../../lib/asyncDeadline'
-import { waitForDownloadConfirmation } from '../../lib/downloadConfirmation'
+import { createDownloadConfirmationPoller } from '../../lib/downloadConfirmation'
 import { safeResourceLocation } from '../../lib/mediaOverlay'
 import { MEDIA_PUSH_COPY, waitForMediaPushResult, type MediaPushKind } from '../../lib/mediaPush'
 import { formatBitrate, formatBytes, formatDuration } from '../../lib/format'
@@ -1432,13 +1432,14 @@ async function main() {
     }
   }
 
+  const confirmationPoller = createDownloadConfirmationPoller(message => browser.runtime.sendMessage(message))
   const confirmDownload = async (item: MediaResource, handoffId: string, options?: { preserveError?: boolean }): Promise<string | null> => {
     const key = actionKey(item)
     sending[key] = 'confirming'
     renderList()
     let accepted: boolean
     try {
-      accepted = await waitForDownloadConfirmation(message => browser.runtime.sendMessage(message), handoffId)
+      accepted = await confirmationPoller.wait(handoffId)
     } catch (reason) {
       sending[key] = 'checking'
       const message = reason instanceof Error ? reason.message : '无法读取下载确认状态'

@@ -220,14 +220,33 @@ impl TaskList {
                 "size" => a.total_bytes.cmp(&b.total_bytes),
                 "speed" => a.speed_bytes_per_sec.cmp(&b.speed_bytes_per_sec),
                 "progress" => {
-                    let ratio =
-                        |task: &TaskSnapshot| match task.total_bytes.filter(|total| *total > 0) {
-                            Some(total) => (
+                    let ratio = |task: &TaskSnapshot| {
+                        if crate::presenter::status_eq(
+                            &task.status,
+                            wanguan_client::TaskStatus::Completed,
+                        ) {
+                            (1u128, 1u128)
+                        } else if !task.is_live
+                            && matches!(
+                                task.resource_kind,
+                                wanguan_client::ResourceKind::Hls
+                                    | wanguan_client::ResourceKind::Dash
+                            )
+                            && task.total_ranges > 0
+                        {
+                            (
+                                u128::from(task.completed_ranges.min(task.total_ranges)),
+                                u128::from(task.total_ranges),
+                            )
+                        } else if let Some(total) = task.total_bytes.filter(|total| *total > 0) {
+                            (
                                 u128::from(task.downloaded_bytes.min(total)),
                                 u128::from(total),
-                            ),
-                            None => (0, 1),
-                        };
+                            )
+                        } else {
+                            (0u128, 1u128)
+                        }
+                    };
                     let (done_a, total_a) = ratio(a);
                     let (done_b, total_b) = ratio(b);
                     (done_a * total_b).cmp(&(done_b * total_a))
@@ -662,5 +681,60 @@ mod tests {
         list.replace(vec![downloading, recording, checking, parsing, paused], 5);
         assert_eq!(list.visible, vec!["a-dl", "b-rec", "c-chk", "d-prs"]);
         assert_eq!(list.nav_counts().get("running").copied(), Some(4));
+    }
+
+    #[test]
+    fn progress_sort_honors_completed_unknown_size_and_hls_range_ratios() {
+        let mut http_low = task("http-low", 0);
+        http_low.status = "downloading".into();
+        http_low.total_bytes = Some(1000);
+        http_low.downloaded_bytes = 100; // 10%
+
+        let mut hls_mid = task("hls-mid", 1);
+        hls_mid.status = "downloading".into();
+        hls_mid.resource_kind = wanguan_client::ResourceKind::Hls;
+        hls_mid.total_bytes = Some(4096);
+        hls_mid.downloaded_bytes = 2_000_000;
+        hls_mid.total_ranges = 4;
+        hls_mid.completed_ranges = 3; // 75% by range even when manifest total_bytes is set
+
+        let mut hls_low = task("hls-low", 4);
+        hls_low.status = "downloading".into();
+        hls_low.resource_kind = wanguan_client::ResourceKind::Dash;
+        hls_low.total_bytes = Some(4096);
+        hls_low.downloaded_bytes = 2_000_000;
+        hls_low.total_ranges = 4;
+        hls_low.completed_ranges = 1; // 25% by range, must sort below 75% and above 10%
+
+        let mut done_unknown = task("done-unknown", 2);
+        done_unknown.status = "completed".into();
+        done_unknown.total_bytes = None; // 100%
+
+        let mut live_unknown = task("live-unknown", 3);
+        live_unknown.status = "recording".into();
+        live_unknown.resource_kind = wanguan_client::ResourceKind::Hls;
+        live_unknown.is_live = true;
+        live_unknown.total_bytes = None;
+        live_unknown.total_ranges = 10;
+        live_unknown.completed_ranges = 5; // live -> 0%
+
+        let mut list = TaskList {
+            sort: "progress:desc".into(),
+            ..TaskList::default()
+        };
+        list.replace(
+            vec![http_low, hls_mid, hls_low, done_unknown, live_unknown],
+            1,
+        );
+        assert_eq!(
+            list.visible,
+            vec![
+                "done-unknown",
+                "hls-mid",
+                "hls-low",
+                "http-low",
+                "live-unknown"
+            ]
+        );
     }
 }

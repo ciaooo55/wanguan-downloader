@@ -2582,6 +2582,12 @@ async function prepareEarlyBrowserTakeover(details: any, chain: RequestChain | u
     // headers. Bind the early offer to the same trusted click intent used by
     // the DownloadItem path so the browser is never pre-empted on a normal
     // page visit.
+    const keepAltBypass = Boolean(
+      import.meta.env.CHROME
+      || requiresDownloadAttribute
+      || /^\s*attachment\b/i.test(observed.disposition)
+      || !/^(?:application\/pdf|video\/|audio\/|image\/)/i.test(resource.mimeType || ''),
+    )
     const intent = await waitForClickIntent(
       resource.url,
       resource.url,
@@ -2592,12 +2598,12 @@ async function prepareEarlyBrowserTakeover(details: any, chain: RequestChain | u
       {
         tabId: Number(details.tabId),
         frameId: Number(details.frameId),
-        keepAltBypass: Boolean(import.meta.env.CHROME),
+        keepAltBypass,
       },
     )
     // 同源 download 属性即使响应标记 inline 也会触发下载，普通预览导航仍交给浏览器。
     if (requiresDownloadAttribute && !intent) return null
-    if (intent?.altBypass) return { resource, bypass: true }
+    if (intent?.altBypass) return { resource, intent, bypass: true }
     if (!intent && earlyTakeoverRequiresClick(resource.kind, observed.disposition)) return null
     if (!shouldTakeover({
       url: resource.url,
@@ -3174,6 +3180,9 @@ export default defineBackground(() => {
             chainUrls: provisionalChain?.urls,
             tabId: validDownloadIdentity(provisionalChain?.tabId) ? provisionalChain.tabId : downloadIdentity(item).tabId,
             frameId: validDownloadIdentity(provisionalChain?.frameId) ? provisionalChain.frameId : downloadIdentity(item).frameId,
+          }, {
+            altBypassOnly: true,
+            ...(earlyResult.intent?.at !== undefined ? { exactAt: earlyResult.intent.at } : {}),
           }).catch(() => undefined)
           return
         }
@@ -3580,6 +3589,13 @@ export default defineBackground(() => {
           || (!ctrlForce && isHandoffSuppressed(config.suppressions, topPageUrl, 'file'))) {
           return { ok: false, browserFallback: true }
         }
+        if (looksSingleUseAuthorizedDownload(href)) {
+          const singleUseReadiness = await desktopHandoffReadiness()
+          if (singleUseReadiness === 'host_missing' || (!ctrlForce && singleUseReadiness === 'user_shutdown')) {
+            return { ok: false, browserFallback: true }
+          }
+          return { ok: false, browserFallback: true, preserveLocal: true }
+        }
         // Only check cookies that would actually be sent to `href` (not unrelated
         // `topPageUrl` cookies when `href` points to a cookie-free CDN host).
         if (!cookiePermissionAllows(href, topPageUrl, config.authorizedCookieHosts)
@@ -3763,27 +3779,44 @@ export default defineBackground(() => {
           ? firstValidDownloadIdentity(sender.frameId)
           : firstValidDownloadIdentity(raw.frameId, sender.frameId),
       } as MediaResource
-      if (!isPageSender || !base.url || base.tabId === undefined || base.tabId < 0
-        || !requestCaptureAllowed([base.url, base.pageUrl])) {
+      if (base.kind !== 'hls' && base.kind !== 'dash') {
+        delete base.manifestUrl
+      }
+      const usesManifestUrl = Boolean(base.manifestUrl && (base.kind === 'hls' || base.kind === 'dash'))
+      if ((!isPageSender && base.requestHeaders) || !base.url || base.tabId === undefined || base.tabId < 0
+        || !requestCaptureAllowed([base.url, base.manifestUrl, base.pageUrl])) {
         return base
       }
       try {
         const key = pageResourceKey(base.tabId, await topLevelPageUrl(base.tabId, base.pageUrl || ''))
         const stored = await resourceSessionStore.read(key)
         const targetOrigin = new URL(base.url).origin
-        const match = stored.find(item => {
-          if (senderFrameId > 0 && !resourceBelongsToFrame(item, senderFrameId)) {
+        let match: MediaResource | undefined
+        if (usesManifestUrl) {
+          // Match strictly against the exact manifestUrl (never fall back to base.url / base.id),
+          // so an untrusted page cannot pair a victim resource's id/url with an attacker manifestUrl
+          // to exfiltrate stored cross-origin headers.
+          match = stored.find(item => {
+            if (isPageSender && senderFrameId > 0 && !resourceBelongsToFrame(item, senderFrameId)) {
+              return false
+            }
+            return (item.kind === 'hls' || item.kind === 'dash') && item.url === base.manifestUrl
+          })
+        } else {
+          match = stored.find(item => {
+            if (isPageSender && senderFrameId > 0 && !resourceBelongsToFrame(item, senderFrameId)) {
+              return false
+            }
+            if (item.id === base.id || item.url === base.url) {
+              try { return new URL(item.url).origin === targetOrigin } catch { return false }
+            }
             return false
-          }
-          if (item.id === base.id || item.url === base.url || (base.manifestUrl && item.url === base.manifestUrl)) {
-            try { return new URL(item.url).origin === targetOrigin } catch { return false }
-          }
-          return false
-        })
+          })
+        }
         if (match?.requestHeaders) {
           base.requestHeaders = stripCookieHeaders(match.requestHeaders)
         }
-        if (senderFrameId === 0 && match) {
+        if (isPageSender && senderFrameId === 0 && match) {
           base.frameId = firstValidDownloadIdentity(match.frameId, base.frameId)
         }
       } catch {
@@ -3887,6 +3920,78 @@ export default defineBackground(() => {
       void native({ op: 'handoff_status', handoff_id: String(message.handoffId || '') }, 2_500)
         .then(response => sendResponse(response))
         .catch(error => sendResponse({ ok: false, error: errorText(error) }))
+      return true
+    }
+    if (message?.type === 'handoff-status-batch') {
+      const senderTabId = pageSender ? firstValidDownloadIdentity(sender.tab?.id) : undefined
+      if (pageSender && senderTabId === undefined) {
+        sendResponse({ ok: false, error: '无法确认当前标签页身份', results: {} })
+        return false
+      }
+      const rawIds: unknown[] = Array.isArray(message.handoffIds) ? message.handoffIds : []
+      const ids: string[] = [...new Set<string>(rawIds.map(id => String(id || '').trim()).filter(Boolean))].slice(0, 200)
+      const requestedBudget = Number(message.budgetMs)
+      const budgetMs = Number.isFinite(requestedBudget) && requestedBudget > 0
+        ? Math.min(20_000, Math.max(2_500, requestedBudget))
+        : 20_000
+      void (async () => {
+        await hydrateHandoffTracker()
+        const results: Record<string, any> = {}
+        const deadline = Date.now() + budgetMs
+        let trackerChanged = false
+        let fatalError = ''
+        for (const id of ids) {
+          const tracked = trackedHandoffs.get(id)
+          if (pageSender && tracked && tracked.tabId !== senderTabId) {
+            results[id] = { ok: false, error: '无权读取其他标签页的下载状态' }
+            continue
+          }
+          if (tracked && (tracked.status === 'accepted' || tracked.status === 'rejected' || tracked.status === 'canceled')) {
+            results[id] = {
+              ok: true,
+              handoff: {
+                id: tracked.id,
+                status: tracked.status,
+                presentation: tracked.presentation,
+                task_status: tracked.taskStatus,
+                task_error_code: tracked.taskErrorCode,
+              },
+            }
+            continue
+          }
+          const remaining = deadline - Date.now()
+          if (remaining <= 0) break
+          try {
+            const response = await native({ op: 'handoff_status', handoff_id: id }, Math.min(2_500, remaining))
+            if (response?.transport_error) {
+              fatalError = String(response.error || '下载器连接已断开')
+              results[id] = { ok: false, error: fatalError }
+              break
+            }
+            results[id] = response
+            if (tracked && response?.ok && response.handoff?.id === id) {
+              await recordHandoffStatus(tracked, response.handoff)
+              trackerChanged = true
+            }
+          } catch (error) {
+            const errMsg = errorText(error)
+            results[id] = { ok: false, error: errMsg }
+            if (error instanceof NativeHostError || error instanceof NativeBridgeError) {
+              fatalError = errMsg
+              break
+            }
+          }
+        }
+        if (trackerChanged) await persistHandoffTracker()
+        if (fatalError) {
+          for (const id of ids) {
+            if (!(id in results)) results[id] = { ok: false, error: fatalError }
+          }
+        }
+        return { ok: true, results }
+      })()
+        .then(response => sendResponse(response))
+        .catch(error => sendResponse({ ok: false, error: errorText(error), results: {} }))
       return true
     }
     if (message?.type === 'restore-site-prompts') {

@@ -115,19 +115,43 @@ pub fn safe_filename(filename: &str, url: &str) -> String {
     } else {
         let (stem, extension) = cleaned
             .rsplit_once('.')
-            .filter(|(stem, extension)| !stem.is_empty() && extension.encode_utf16().count() < 254)
+            .filter(|(stem, extension)| {
+                !stem.trim_matches([' ', '.']).is_empty() && extension.encode_utf16().count() <= 252
+            })
             .map(|(stem, extension)| (stem, format!(".{extension}")))
             .unwrap_or((&cleaned, String::new()));
         let mut units = extension.encode_utf16().count();
+        let max_stem_chars = 200usize.saturating_sub(extension.chars().count()).max(1);
         let stem: String = stem
             .chars()
-            .take(200usize.saturating_sub(extension.chars().count()).max(1))
+            .take(max_stem_chars)
             .take_while(|ch| {
                 units += ch.len_utf16();
                 units <= 255
             })
             .collect();
-        format!("{stem}{extension}")
+        let trimmed_stem = stem.trim_matches([' ', '.']);
+        let stem = if trimmed_stem.is_empty() {
+            let budget = 255usize.saturating_sub(extension.encode_utf16().count());
+            let mut fb_units = 0usize;
+            "download"
+                .chars()
+                .take(max_stem_chars)
+                .take_while(|ch| {
+                    fb_units += ch.len_utf16();
+                    fb_units <= budget
+                })
+                .collect::<String>()
+        } else {
+            trimmed_stem.to_string()
+        };
+        let combined = format!("{stem}{extension}");
+        let trimmed = combined.trim_matches([' ', '.']);
+        if trimmed.is_empty() {
+            "download".into()
+        } else {
+            trimmed.to_string()
+        }
     };
     if reserved_dos_device_name(&cleaned) {
         safe_filename(&format!("_{cleaned}"), "")
@@ -616,5 +640,39 @@ mod tests {
             canonical_resource_key("HTTP://localhost:80/下载/测试.zip?sig=abc&id=42#top"),
             "http://localhost/下载/测试.zip?id=42"
         );
+    }
+
+    #[test]
+    fn safe_filename_re_trims_trailing_spaces_dots_and_guards_emoji_overflow() {
+        let trailing_spaces = format!("{}  {}", "a".repeat(198), "b".repeat(10));
+        let cleaned_spaces = safe_filename(&trailing_spaces, "");
+        assert!(!cleaned_spaces.ends_with([' ', '.']), "{cleaned_spaces:?}");
+        assert_eq!(cleaned_spaces, "a".repeat(198));
+
+        let trailing_dots = format!("{}..{}", "a".repeat(198), "b".repeat(255));
+        let cleaned_dots = safe_filename(&trailing_dots, "");
+        assert!(!cleaned_dots.ends_with([' ', '.']), "{cleaned_dots:?}");
+        assert_eq!(cleaned_dots, "a".repeat(198));
+
+        let stem_trailing_dot = format!("{}..{}", "a".repeat(198), "b".repeat(10));
+        let cleaned_stem_dot = safe_filename(&stem_trailing_dot, "");
+        assert!(
+            !cleaned_stem_dot.ends_with([' ', '.']),
+            "{cleaned_stem_dot:?}"
+        );
+        assert!(!cleaned_stem_dot.contains(".."), "{cleaned_stem_dot:?}");
+        assert!(
+            cleaned_stem_dot.ends_with(".bbbbbbbbbb"),
+            "{cleaned_stem_dot:?}"
+        );
+
+        let emoji_ext = format!("😀😀.{}", "a".repeat(253));
+        let cleaned_emoji = safe_filename(&emoji_ext, "");
+        assert!(
+            !cleaned_emoji.starts_with('.'),
+            "empty stem must never produce leading dot: {cleaned_emoji:?}"
+        );
+        assert!(cleaned_emoji.encode_utf16().count() <= 255);
+        assert!(cleaned_emoji.chars().count() <= 200);
     }
 }

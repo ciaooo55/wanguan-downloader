@@ -2,11 +2,12 @@ import type { MediaResource } from './resources'
 
 export const SPLIT_AUDIO_PUSH_ERROR = '该视频为音画分离流，请先点击下载合并后再投屏播放'
 
-export function resolveMediaPushResource<T extends Pick<MediaResource, 'url' | 'manifestUrl'>>(
+export function resolveMediaPushResource<T extends Pick<MediaResource, 'url' | 'manifestUrl'> & Partial<Pick<MediaResource, 'kind'>>>(
   resource: T,
 ): T {
   const manifestUrl = resource.manifestUrl?.trim()
-  if (manifestUrl && /^https?:\/\//i.test(manifestUrl)) {
+  const isAdaptive = resource.kind === undefined || resource.kind === 'hls' || resource.kind === 'dash'
+  if (isAdaptive && manifestUrl && /^https?:\/\//i.test(manifestUrl)) {
     return { ...resource, url: manifestUrl }
   }
   return resource

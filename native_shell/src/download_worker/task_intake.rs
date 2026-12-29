@@ -636,7 +636,10 @@ impl CoreCoordinator {
                 continue;
             }
             if Path::new(&spec.download_dir) == Path::new(&stored.download_dir)
-                && (spec.filename.is_empty() || spec.filename == stored.filename)
+                && (spec.filename.is_empty()
+                    || spec.filename == stored.filename
+                    || (stored.filename.is_empty()
+                        && spec.filename == provisional_task_name(stored)))
                 && Path::new(&spec.work_dir) == Path::new(&stored.work_dir)
                 && spec.checksum == stored.checksum
                 && spec.expected_size == stored.expected_size

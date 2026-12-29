@@ -14,6 +14,7 @@ const LIVE_MANIFEST_BASE: Duration = Duration::from_millis(250);
 const LIVE_MANIFEST_MIN_BUDGET: f64 = 3.0;
 const LIVE_MANIFEST_MAX_BUDGET: f64 = 90.0;
 const LIVE_SEGMENT_MIN_BASE: f64 = 0.1;
+const LIVE_SEGMENT_MAX_BASE: f64 = LIVE_MANIFEST_MAX_BUDGET / 4.0;
 const LIVE_SEGMENT_MIN_BUDGET: f64 = 1.0;
 /// A live recording ends only after more than this many segments in a row
 /// could not be fetched.
@@ -59,7 +60,9 @@ impl RetryPolicy {
     pub(crate) fn live_segment(target_duration: f64) -> Self {
         let td = finite_or(target_duration, 6.0);
         Self {
-            base: Duration::from_secs_f64((td / 4.0).max(LIVE_SEGMENT_MIN_BASE)),
+            base: Duration::from_secs_f64(
+                (td / 4.0).clamp(LIVE_SEGMENT_MIN_BASE, LIVE_SEGMENT_MAX_BASE),
+            ),
             exponential: true,
             max_retries: None,
             budget: Some(Duration::from_secs_f64(
@@ -223,6 +226,13 @@ mod tests {
         let segment = RetryPolicy::live_segment(4.0);
         assert_eq!(segment.base, Duration::from_secs(1));
         assert_eq!(segment.budget, Some(Duration::from_secs(8)));
+
+        let huge = RetryPolicy::live_segment(1e300);
+        assert_eq!(huge.base, Duration::from_secs_f64(LIVE_SEGMENT_MAX_BASE));
+        assert_eq!(huge.budget, Some(Duration::from_secs(90)));
+        let non_finite = RetryPolicy::live_segment(f64::INFINITY);
+        assert_eq!(non_finite.base, Duration::from_secs_f64(1.5));
+        assert_eq!(non_finite.budget, Some(Duration::from_secs(12)));
         assert!(segment.skips_exhausted_segments());
     }
 }

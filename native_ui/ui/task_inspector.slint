@@ -21,19 +21,14 @@ export component TaskInspector inherits Rectangle {
     in property <[float]> speed-history;
     in property <bool> shown: true;
     in property <bool> docked: true;
-    in property <bool> can-quick-action: false;
+    in property <string> quick-action: "";
     in property <bool> can-open-folder;
     // 失败/取消的任务用红色诊断条，其余（重试中、限流等）用琥珀色。
     private property <bool> diagnostic-fail: root.status-code == "failed" || root.status-code == "canceled";
     private property <bool> has-telemetry: root.mirrors != "" || root.checksum != "";
     private property <bool> is-processing: root.status-code == "merging" || root.status-code == "checking" || root.status-code == "processing" || root.status-code == "remuxing" || root.status-code == "finalizing";
-    private property <string> quick-action: root.status-code == "downloading" || root.status-code == "running" ? "task:pause"
-        : root.status-code == "paused" ? "task:resume"
-        : root.diagnostic-fail ? "task:retry"
-        : root.status-code == "queued" ? "task:start"
-        : "";
-    private property <string> quick-icon: root.quick-action == "task:pause" ? "pause" : root.quick-action == "task:retry" ? "retry" : "play";
-    private property <string> quick-label: root.quick-action == "task:pause" ? @tr("ui" => "暂停任务") : root.quick-action == "task:retry" ? @tr("ui" => "重试任务") : root.quick-action == "task:resume" ? @tr("ui" => "继续任务") : @tr("ui" => "开始任务");
+    private property <string> quick-icon: root.quick-action == "task:finish" ? "stop" : root.quick-action == "task:pause" ? "pause" : root.quick-action == "task:retry" ? "retry" : "play";
+    private property <string> quick-label: root.quick-action == "task:finish" ? @tr("ui" => "结束录制并保存") : root.quick-action == "task:pause" ? @tr("ui" => "暂停任务") : root.quick-action == "task:retry" ? @tr("ui" => "重试任务") : root.quick-action == "task:resume" ? @tr("ui" => "继续任务") : @tr("ui" => "开始任务");
     callback run-task(string);
     callback open-folder();
     callback open-details();
@@ -66,7 +61,7 @@ export component TaskInspector inherits Rectangle {
                 padding-left: 14px; padding-right: 8px; spacing: 8px;
                 WorkbenchIcon { name: "panel-right"; ink: Tokens.accent; width: 16px; height: 16px; y: (parent.height - self.height) / 2; }
                 Text { text: @tr("ui" => "任务检视"); color: Tokens.ink; font-size: Tokens.text-body; font-weight: 600; vertical-alignment: center; horizontal-stretch: 1; }
-                if root.title-text != "" && root.can-quick-action && root.quick-action != "": AppButton { subtle: true;
+                if root.title-text != "" && root.quick-action != "": AppButton { subtle: true;
                     label: root.quick-label; icon: root.quick-icon; icon-only: true; width: 28px; height: 28px; y: (parent.height - self.height) / 2;
                     clicked => { root.run-task(root.quick-action); }
                 }

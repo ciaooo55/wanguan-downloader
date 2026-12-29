@@ -1215,6 +1215,13 @@ export function compactResources(resources: MediaResource[], limit = 40, separat
   const parentPlaybackUrls = new Map<number, string[]>()
   const parentPlaybackPatterns = new Map<number, string[]>()
   const parentPlaybackHashes = new Map<number, string[]>()
+  const parentChildMeta = new Map<number, {
+    drmProtected?: boolean
+    isLive?: boolean
+    lowLatencyLive?: boolean
+    duration?: number
+    estimatedSize?: number
+  }>()
   for (const child of result) {
     const parents = childToParents.get(separateFrames
       ? `${resourceFingerprint(child)}:frame:${frameKey(child)}`
@@ -1236,6 +1243,18 @@ export function compactResources(resources: MediaResource[], limit = 40, separat
         ...(parentPlaybackPatterns.get(parentIndex) || []),
         ...(child.playbackPatterns || []),
       ])].slice(-48))
+      const meta = parentChildMeta.get(parentIndex) || {}
+      if (child.drmProtected) meta.drmProtected = true
+      if (child.isLive === true) meta.isLive = true
+      else if (child.isLive === false && meta.isLive === undefined) meta.isLive = false
+      if (child.lowLatencyLive) meta.lowLatencyLive = true
+      if (typeof child.duration === 'number' && child.duration > 0) {
+        meta.duration = Math.max(meta.duration || 0, child.duration)
+      }
+      if (typeof child.estimatedSize === 'number' && child.estimatedSize > 0) {
+        meta.estimatedSize = Math.max(meta.estimatedSize || 0, child.estimatedSize)
+      }
+      parentChildMeta.set(parentIndex, meta)
     }
   }
   const refreshed = result.map((item, index) => {
@@ -1253,13 +1272,42 @@ export function compactResources(resources: MediaResource[], limit = 40, separat
       ...currentHashes,
       ...(parentPlaybackHashes.get(index) || []),
     ])].slice(-512)
-    return seenAt === item.seenAt
+    const childMeta = parentChildMeta.get(index)
+    const drmProtected = item.drmProtected || childMeta?.drmProtected ? true : item.drmProtected
+    const isLive = item.isLive !== undefined ? item.isLive : childMeta?.isLive
+    const lowLatencyLive = isLive === false
+      ? false
+      : (item.lowLatencyLive || childMeta?.lowLatencyLive ? true : item.lowLatencyLive)
+    const duration = isLive === true
+      ? undefined
+      : (item.duration && item.duration > 0) ? item.duration : childMeta?.duration
+    const estimatedSize = isLive === true
+      ? undefined
+      : (item.estimatedSize && item.estimatedSize > 0) ? item.estimatedSize : childMeta?.estimatedSize
+    const unchanged = seenAt === item.seenAt
       && playbackUrls.length === (item.playbackUrls || []).length && playbackUrls.every((url, i) => url === item.playbackUrls![i])
       && playbackPatterns.length === (item.playbackPatterns || []).length && playbackPatterns.every((pattern, i) => pattern === item.playbackPatterns![i])
       && playbackUrlHashes.length === currentHashes.length && playbackUrlHashes.every((hash, i) => hash === currentHashes[i])
       && (item.playbackUrlHashes === undefined || Array.isArray(item.playbackUrlHashes))
-      ? item
-      : { ...item, seenAt, playbackUrls, playbackPatterns, playbackUrlHashes }
+      && drmProtected === item.drmProtected
+      && isLive === item.isLive
+      && lowLatencyLive === item.lowLatencyLive
+      && duration === item.duration
+      && estimatedSize === item.estimatedSize
+    if (unchanged) return item
+    const { duration: _oldDuration, estimatedSize: _oldEstimatedSize, ...restItem } = item
+    return {
+      ...restItem,
+      seenAt,
+      playbackUrls,
+      playbackPatterns,
+      playbackUrlHashes,
+      ...(drmProtected !== undefined ? { drmProtected } : {}),
+      ...(isLive !== undefined ? { isLive } : {}),
+      ...(lowLatencyLive !== undefined ? { lowLatencyLive } : {}),
+      ...(duration !== undefined ? { duration } : {}),
+      ...(estimatedSize !== undefined ? { estimatedSize } : {}),
+    }
   })
   const childVariants = new Set<string>()
   for (const item of refreshed) {

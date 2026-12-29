@@ -406,6 +406,7 @@ impl Write for NamedPipeClient {
 
 pub struct CoreIpcClient {
     transport: IpcTransport,
+    server_pid: u32,
 }
 
 pub(super) enum IpcTransport {
@@ -525,14 +526,19 @@ impl CoreIpcClient {
                     let hello_timeout = hello_handshake_timeout(timeout);
                     let mut client = Self {
                         transport: IpcTransport::Tcp(stream),
+                        server_pid: 0,
                     };
                     match client
                         .transport
                         .request_with_timeout(&hello_request(), Some(hello_timeout))?
                     {
                         CorePipeResponse::Hello {
-                            protocol, version, ..
+                            protocol,
+                            version,
+                            pid,
+                            ..
                         } if protocol == V7_PROTOCOL_NAME && version == V7_PROTOCOL_VERSION => {
+                            client.server_pid = pid;
                             return Ok(client);
                         }
                         other => {
@@ -603,16 +609,27 @@ impl CoreIpcClient {
         let hello_timeout = hello_handshake_timeout(Duration::from_millis(u64::from(timeout_ms)));
         let mut client = Self {
             transport: IpcTransport::Pipe(pipe.into_stream()?),
+            server_pid: 0,
         };
         match client
             .transport
             .request_with_timeout(&hello_request(), Some(hello_timeout))?
         {
             CorePipeResponse::Hello {
-                protocol, version, ..
-            } if protocol == V7_PROTOCOL_NAME && version == V7_PROTOCOL_VERSION => Ok(client),
+                protocol,
+                version,
+                pid,
+                ..
+            } if protocol == V7_PROTOCOL_NAME && version == V7_PROTOCOL_VERSION => {
+                client.server_pid = pid;
+                Ok(client)
+            }
             other => Err(format!("Core pipe hello rejected: {other:?}")),
         }
+    }
+
+    pub fn server_pid(&self) -> u32 {
+        self.server_pid
     }
 
     pub fn request(&mut self, request: &CorePipeRequest) -> Result<CorePipeResponse, String> {

@@ -611,5 +611,24 @@ pub(super) fn http_response_filename(paths: &TaskPaths) -> Option<String> {
             .ok()?;
     let filename =
         crate::output_path::disposition_filename(metadata.get("content_disposition")?.as_str()?);
-    (!filename.is_empty()).then_some(filename)
+    if filename.is_empty() {
+        return None;
+    }
+    let server_ext = Path::new(&filename)
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let current_ext = paths
+        .final_output
+        .extension()
+        .and_then(|value| value.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    if crate::output_path::is_dangerous_executable_extension(&server_ext)
+        && server_ext != current_ext
+    {
+        return None;
+    }
+    Some(filename)
 }

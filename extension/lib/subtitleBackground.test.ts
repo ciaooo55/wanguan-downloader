@@ -173,4 +173,51 @@ describe('字幕会话的停止归属和异步响应', () => {
     await vi.advanceTimersByTimeAsync(0)
     expect(native.mock.calls.some(([req]) => req.action === 'stop')).toBe(false)
   })
+
+  it('element 模式定期持久化 status/epoch/sequence/clock.at，避免 MV3 休眠唤醒后误判时钟过期或误重置', async () => {
+    const persisted: Record<string, any> = {}
+    vi.mocked(browser.tabs.get).mockResolvedValue({ id: 1, url: 'https://video.test/watch/1' } as any)
+    vi.mocked(browser.storage.session.get).mockImplementation(async () => ({
+      [SUBTITLE_SESSIONS_KEY]: persisted[SUBTITLE_SESSIONS_KEY] ? structuredClone(persisted[SUBTITLE_SESSIONS_KEY]) : {},
+    }))
+    vi.mocked(browser.storage.session.set).mockImplementation(async (patch: Record<string, unknown>) => {
+      Object.assign(persisted, structuredClone(patch))
+    })
+    vi.mocked(browser.tabs.sendMessage).mockImplementation(async (_tab, message: any) => {
+      if (message?.type === 'subtitle-select') return { ok: true, position: 0, duration: 120, drm: false }
+      return { ok: true }
+    })
+    let pollSeq = 0
+    const native = vi.fn(async (request: Record<string, unknown>): Promise<any> => {
+      if (request.action === 'configuration') {
+        return { ok: true, provider: 'qwencloud', has_key: true, preferences: { enabled: true, prefetch: false } }
+      }
+      if (request.action === 'poll') {
+        pollSeq += 1
+        return { ok: true, status: 'running', latest_sequence: pollSeq, events: [] }
+      }
+      return { ok: true }
+    })
+    installSubtitleBackground(native, async () => ({}))
+    const onMessage = vi.mocked(browser.runtime.onMessage.addListener).mock.calls[0][0]
+    const sendTab = (message: Record<string, unknown>) => new Promise<any>(resolve => {
+      onMessage(message, { tab: { id: 1 }, frameId: 0 } as any, resolve)
+    })
+
+    const started = await sendTab({ type: 'subtitle-start', mediaId: 'media-el' })
+    const sessionId = started.session.id
+    // Poll transitions status connecting -> running and persists immediately.
+    await vi.advanceTimersByTimeAsync(650)
+    expect(persisted[SUBTITLE_SESSIONS_KEY]['1']).toMatchObject({ status: 'running', sequence: 1 })
+
+    // Seek advances epoch -> persists immediately; clock updates >4s later refresh clock.at.
+    await sendTab({ type: 'subtitle-clock', sessionId, position: 30, rate: 1, playing: true, epoch: 1 })
+    expect(persisted[SUBTITLE_SESSIONS_KEY]['1']).toMatchObject({ epoch: 1 })
+    const firstAt = persisted[SUBTITLE_SESSIONS_KEY]['1'].clock.at
+
+    await vi.advanceTimersByTimeAsync(5_000)
+    await sendTab({ type: 'subtitle-clock', sessionId, position: 35, rate: 1, playing: true, epoch: 1 })
+    expect(persisted[SUBTITLE_SESSIONS_KEY]['1'].clock.at).toBeGreaterThanOrEqual(firstAt + 5_000)
+    expect(persisted[SUBTITLE_SESSIONS_KEY]['1'].sequence).toBeGreaterThan(1)
+  })
 })

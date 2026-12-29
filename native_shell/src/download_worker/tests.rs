@@ -14484,3 +14484,180 @@ fn update_network_policy_clears_allowed_hosts_while_keeping_proxy_settings() {
     assert_eq!(observed.proxy_url, "http://127.0.0.1:8888");
     assert_eq!(observed.proxy_bypass, "corp.local");
 }
+
+#[test]
+fn http_response_filename_blocks_dangerous_executable_promotion() {
+    let root = lifecycle_test_root("http-response-danger-ext");
+    fs::create_dir_all(&root).unwrap();
+    let spec = TaskSpec {
+        url: "https://cdn.example/download?id=42".into(),
+        download_dir: root.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let paths = TaskPaths::for_task("task-1", &spec).unwrap();
+    paths.prepare().unwrap();
+    let metadata = paths.progress.with_extension("response.json");
+
+    for dangerous in [
+        "invoice.hta",
+        "evil.pyz",
+        "run.bat",
+        "script.ps1",
+        "payload.lnk",
+        "setup.exe",
+    ] {
+        fs::write(
+            &metadata,
+            serde_json::json!({
+                "content_type": "application/octet-stream",
+                "content_disposition": format!("attachment; filename=\"{dangerous}\""),
+            })
+            .to_string(),
+        )
+        .unwrap();
+        assert_eq!(
+            http_response_filename(&paths),
+            None,
+            "unnamed provisional URL must not auto-adopt dangerous {dangerous}"
+        );
+    }
+
+    fs::write(
+        &metadata,
+        serde_json::json!({
+            "content_type": "application/pdf",
+            "content_disposition": "attachment; filename=\"Quarterly_Report.pdf\"",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        http_response_filename(&paths).as_deref(),
+        Some("Quarterly_Report.pdf")
+    );
+
+    // Explicit .exe URL matching Content-Disposition .exe remains permitted.
+    let exe_spec = TaskSpec {
+        url: "https://github.com/org/repo/releases/download/v1/installer.exe".into(),
+        download_dir: root.to_string_lossy().into_owned(),
+        ..Default::default()
+    };
+    let exe_paths = TaskPaths::for_task("task-2", &exe_spec).unwrap();
+    exe_paths.prepare().unwrap();
+    fs::write(
+        exe_paths.progress.with_extension("response.json"),
+        serde_json::json!({
+            "content_type": "application/octet-stream",
+            "content_disposition": "attachment; filename=\"installer-v1.exe\"",
+        })
+        .to_string(),
+    )
+    .unwrap();
+    assert_eq!(
+        http_response_filename(&exe_paths).as_deref(),
+        Some("installer-v1.exe")
+    );
+
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn browser_handoff_keeps_empty_filename_for_long_percent_encoded_urls() {
+    let root = lifecycle_test_root("handoff-long-url");
+    fs::create_dir_all(&root).unwrap();
+    let coordinator = CoreCoordinator::new(PersistentCore::open(root.join("tasks.db")).unwrap());
+    for (key, value) in [
+        ("legal_terms_accepted", serde_json::json!(true)),
+        ("download_dir", serde_json::json!(root.to_string_lossy())),
+        ("browser_quick_download_enabled", serde_json::json!(true)),
+    ] {
+        coordinator.set_setting(key, value).unwrap();
+    }
+    let long_encoded_tail = format!("{}.zip", "%E4%B8%AD".repeat(32)); // 292 ASCII chars > 255 UTF-16
+    let long_url = format!("https://cdn.example/files/{long_encoded_tail}");
+
+    // 1. Quick download preparation must succeed instead of silently failing validate_filename.
+    let quick_offer = crate::ResourceOffer {
+        url: long_url.clone(),
+        filename: String::new(),
+        title: String::new(),
+        handoff_id: "h-long-url".into(),
+        resource_kind: ResourceKind::File,
+        ..Default::default()
+    };
+    let (quick_spec, _) = coordinator
+        .prepare_quick_handoff_spec(&quick_offer)
+        .unwrap()
+        .expect("quick handoff must accept unnamed long percent-encoded URL");
+    assert!(
+        quick_spec.filename.is_empty(),
+        "unnamed quick handoff must keep spec.filename empty for Content-Disposition adoption"
+    );
+
+    // 2. Explicit accept_handoff with empty offer.filename must also succeed and keep filename empty.
+    coordinator
+        .dispatch(CoreCommand::OfferResource { offer: quick_offer })
+        .unwrap();
+    let events = coordinator
+        .dispatch(CoreCommand::AcceptHandoff {
+            handoff_id: "h-long-url".into(),
+            filename: String::new(),
+            download_dir: String::new(),
+            trusted_ui: true,
+            allow_duplicate: false,
+            start_paused: true,
+            queue_id: String::new(),
+            spec_override: None,
+        })
+        .unwrap();
+    let created = events
+        .iter()
+        .find_map(|env| match &env.event {
+            CoreEvent::TaskCreated { snapshot } => Some(snapshot),
+            _ => None,
+        })
+        .expect("TaskCreated expected");
+    assert!(
+        created.filename.is_empty(),
+        "accept_handoff with empty filename must leave snapshot.filename empty"
+    );
+    assert!(
+        created.title.ends_with(".zip") && created.title.encode_utf16().count() <= 255,
+        "provisional title should be decoded and clamped: {:?}",
+        created.title
+    );
+
+    drop(coordinator);
+    let _ = fs::remove_dir_all(root);
+}
+
+#[test]
+fn publish_subtitles_clamps_long_sidecar_filenames_and_sanitizes_dos_labels() {
+    let root = lifecycle_test_root("publish-long-sub");
+    let subs = root.join("subs");
+    let out = root.join("out");
+    fs::create_dir_all(&subs).unwrap();
+    fs::create_dir_all(&out).unwrap();
+    let long_video_stem = "v".repeat(235);
+    let published = out.join(format!("{long_video_stem}.mp4"));
+    fs::write(&published, b"video").unwrap();
+    fs::write(
+        subs.join(format!("{}.vtt", "lang".repeat(30))),
+        "WEBVTT\n\n00:00:00.000 --> 00:00:01.000\nhello\n",
+    )
+    .unwrap();
+    publication::publish_subtitle_sidecars(&root, &published, false, false).unwrap();
+    let published_vtts: Vec<_> = fs::read_dir(&out)
+        .unwrap()
+        .filter_map(|e| e.ok())
+        .map(|e| e.file_name().to_string_lossy().into_owned())
+        .filter(|name| name.ends_with(".vtt"))
+        .collect();
+    assert_eq!(published_vtts.len(), 1);
+    assert!(
+        published_vtts[0].encode_utf16().count() <= 255,
+        "published subtitle filename exceeded 255 UTF-16 units: {}",
+        published_vtts[0]
+    );
+    let _ = fs::remove_dir_all(root);
+}

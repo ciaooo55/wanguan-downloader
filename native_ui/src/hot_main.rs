@@ -223,9 +223,10 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
     let presenter_settings = Arc::new(Mutex::new(PresenterSettings::from_response(
         settings.as_ref(),
     )));
-    let known_tasks = Arc::new(Mutex::new(KnownTasks::from_snapshot(
+    let known_tasks = Arc::new(Mutex::new(KnownTasks::from_snapshot_for_core(
         initial_tasks,
         initial_sequence,
+        Some(initial_client.server_pid()).filter(|pid| *pid != 0),
     )));
     let known_task_variants = Arc::new(Mutex::new(initial_task_variants));
     let runtime_settings = Rc::new(RefCell::new(PresenterRuntimeSettings::from_response(

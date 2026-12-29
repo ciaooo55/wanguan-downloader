@@ -63,8 +63,10 @@ pub(crate) fn bind_complete_commands(
                 let Some(task_id) = task_id.clone() else {
                     item.set_action_text(tr!("无法找到已完成任务，请在主窗口打开任务详情", "Couldn't find the completed task. Open its details in the main window.").into());
                     sync_complete_window_size(&item);
+                    complete_shown_at.set(Some(std::time::Instant::now()));
                     return;
                 };
+                native_window::allow_foreground_handoff();
                 CoreCommand::OpenCompleted {
                     task_id,
                     folder: command == "open_folder",
@@ -197,6 +199,7 @@ pub(crate) fn apply_complete_command_result(
         Err(error) => {
             item.set_action_text(tr_format!("操作失败：{error}", "Action failed: {error}").into());
             sync_complete_window_size(item);
+            complete_shown_at.set(Some(std::time::Instant::now()));
         }
     }
 }

@@ -604,19 +604,7 @@ impl CoreRuntime {
         };
         let offer_url = offer.url.clone();
         let filename = if filename.trim().is_empty() {
-            if offer.filename.trim().is_empty() {
-                offer
-                    .url
-                    .split(['?', '#'])
-                    .next()
-                    .unwrap_or(&offer.url)
-                    .rsplit('/')
-                    .find(|part| !part.is_empty())
-                    .unwrap_or("download")
-                    .to_string()
-            } else {
-                offer.filename.clone()
-            }
+            offer.filename.trim().to_string()
         } else {
             filename.to_string()
         };

@@ -18,6 +18,16 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     .then(value => { sessions = (value[SUBTITLE_SESSIONS_KEY] || {}) as Record<string, Session> })
     .catch(() => undefined)
   const persist = () => browser.storage.session.set({ [SUBTITLE_SESSIONS_KEY]: sessions })
+  let lastPersistedAt = 0
+  let lastClockPersistedAt = 0
+  const persistPeriodically = (force = false, fromClock = false) => {
+    const now = Date.now()
+    const due = fromClock ? now - lastClockPersistedAt >= 4_000 : now - lastPersistedAt >= 4_000
+    if (!force && !due) return
+    lastPersistedAt = now
+    if (fromClock || force) lastClockPersistedAt = now
+    void persist().catch(() => undefined)
+  }
   let operations: Promise<unknown> = Promise.resolve()
   const serialize = <T>(operation: () => Promise<T>): Promise<T> => {
     const next = operations.catch(() => undefined).then(operation)
@@ -236,6 +246,8 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
           const response = await call('poll', session, { after_sequence: session.sequence })
           // 停止/换播放器期间到达的旧轮询不能复活会话。
           if (sessions[String(session.tabId)] !== session || stopping.has(session) || session.epoch !== polledEpoch || ['stopped', 'failed'].includes(session.status)) continue
+          const previousStatus = session.status
+          const previousSequence = session.sequence
           session.status = response.status
           session.error = response.error || ''
           session.sequence = response.latest_sequence
@@ -246,6 +258,8 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
               session.readyEnd = subtitleReadyEnd(session.readyRanges, session.clock?.position ?? event.start)
             }
           }
+          if (session.status !== previousStatus) persistPeriodically(true)
+          else if (session.sequence !== previousSequence) persistPeriodically(false)
           await notify(session, response.events || [])
           if (session.status === 'failed' || session.status === 'stopped') await stop(session, session.error)
         } catch (reason) {
@@ -377,6 +391,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
         if (live.epoch !== next.epoch) {
           live.epoch = next.epoch
           live.status = 'connecting'
+          persistPeriodically(true)
           try { await call('reset', live, { epoch: next.epoch }) }
           catch (reason) {
             if (live.epoch !== next.epoch || stopping.has(live)) return { ok: true }
@@ -387,6 +402,8 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
             live.readyEnd = subtitleReadyEnd(live.readyRanges || [], next.position)
             prefetching.get(live.id)?.reset(next.epoch, next.position)
           }
+        } else {
+          persistPeriodically(false, true)
         }
         return { ok: true }
       }

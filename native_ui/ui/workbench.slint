@@ -250,6 +250,7 @@ export component WorkbenchWindow inherits Window {
     in property <bool> inspector-progress-known;
     in property <[SegmentBlock]> inspector-segments;
     in property <[float]> inspector-speed-history;
+    in property <string> inspector-quick-action;
     in property <bool> inspector-can-open-folder;
     forward-focus: keyboard;
     callback action(string);
@@ -1028,7 +1029,7 @@ export component WorkbenchWindow inherits Window {
         TaskInspector {
             shown: root.inspector-open;
             docked: root.inspector-docked;
-            can-quick-action: root.selected-count == 1;
+            quick-action: root.selected-count == 1 ? root.inspector-quick-action : "";
             private property <length> target-x: root.inspector-docked ? root.width - root.content-inset - self.width : max(0px, root.width - self.width - 12px);
             x: self.target-x + (root.inspector-open || Tokens.reduce-motion ? 0px : 20px);
             animate x { duration: Tokens.motion-slow; easing: cubic-bezier(0.32, 0.72, 0, 1); }

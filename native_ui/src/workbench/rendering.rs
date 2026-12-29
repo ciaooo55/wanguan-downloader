@@ -101,6 +101,7 @@ impl Workbench {
             self.window.set_inspector_logs("".into());
             self.window.set_inspector_segments(ModelRc::default());
             self.window.set_inspector_speed_history(ModelRc::default());
+            self.window.set_inspector_quick_action("".into());
             self.window.set_inspector_can_open_folder(false);
             return;
         };
@@ -175,6 +176,8 @@ impl Workbench {
                     .map(|value| value as f32 / maximum)
                     .collect::<Vec<_>>(),
             )));
+        self.window
+            .set_inspector_quick_action(inspector_quick_action(task).into());
         self.window
             .set_inspector_can_open_folder(task_action_allowed(task, "open_folder"));
         let logs = if task.log_tail.is_empty() {
@@ -703,4 +706,20 @@ pub(super) fn row(task: &TaskSnapshot, selected: bool) -> TaskRow {
         primary_action: primary.map_or("", |(action, _)| action).into(),
         primary_label: primary.map_or("", |(_, label)| label).into(),
     }
+}
+
+pub(super) fn inspector_quick_action(task: &TaskSnapshot) -> &'static str {
+    let candidates: &[(&str, &str)] = match task.status.as_str() {
+        "recording" => &[("finish", "task:finish"), ("pause", "task:pause")],
+        "downloading" | "running" => &[("pause", "task:pause")],
+        "paused" => &[("resume", "task:resume")],
+        "failed" | "canceled" => &[("retry", "task:retry")],
+        "queued" => &[("start", "task:start")],
+        _ => &[],
+    };
+    candidates
+        .iter()
+        .copied()
+        .find(|(action, _)| task_action_allowed(task, action))
+        .map_or("", |(_, command)| command)
 }

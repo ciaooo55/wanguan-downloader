@@ -70,6 +70,10 @@ pub struct MediaController {
     next_status: Cell<Instant>,
     seek: Cell<Option<f32>>,
     volume: Cell<Option<f32>>,
+    seek_edited_at: Cell<Option<Instant>>,
+    volume_edited_at: Cell<Option<Instant>>,
+    pending_seek_control: Cell<Option<u64>>,
+    pending_volume_control: Cell<Option<u64>>,
     request: Rc<dyn Fn(CorePipeRequest) -> bool>,
     id: Rc<dyn Fn() -> u64>,
     thumbnails: RefCell<Option<mpsc::SyncSender<(u64, String, f64)>>>,
@@ -90,6 +94,14 @@ impl MediaController {
 
     pub fn keeps_ui_alive(&self) -> bool {
         self.active.get() || self.pending_thumbnail.get().is_some()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn player_window_for_test(&self) -> Option<PlayerWindow> {
+        self.player
+            .borrow()
+            .as_ref()
+            .map(ComponentHandle::clone_strong)
     }
 
     pub fn new(
@@ -124,6 +136,10 @@ impl MediaController {
             next_status: Cell::new(now),
             seek: Cell::new(None),
             volume: Cell::new(None),
+            seek_edited_at: Cell::new(None),
+            volume_edited_at: Cell::new(None),
+            pending_seek_control: Cell::new(None),
+            pending_volume_control: Cell::new(None),
             request,
             id,
             thumbnails: RefCell::new(None),
@@ -149,6 +165,10 @@ impl MediaController {
     }
 
     fn command(&self, action: String) -> bool {
+        self.command_with_id(action).is_some()
+    }
+
+    fn command_with_id(&self, action: String) -> Option<u64> {
         let reset = action.starts_with("seek")
             || action.starts_with("speed:")
             || action.starts_with("audio:");
@@ -174,7 +194,7 @@ impl MediaController {
             self.pending_subtitle_reset.set(Some(id));
             self.subtitles.borrow().suspend();
         }
-        sent
+        sent.then_some(id)
     }
 
     fn status(&self) {
@@ -191,6 +211,51 @@ impl MediaController {
             },
         }) {
             self.pending_status.set(Some(id));
+        }
+    }
+
+    fn apply_optimistic_seek(&self, value: f32) {
+        if !value.is_finite() || value < 0.0 {
+            return;
+        }
+        let view = {
+            let mut view = self.view.borrow_mut();
+            let clamped = if view.duration > 0.0 {
+                value.min(view.duration)
+            } else {
+                value
+            };
+            self.seek.set(Some(clamped));
+            self.seek_edited_at.set(Some(Instant::now()));
+            view.position = clamped;
+            view.time = format!(
+                "{} / {}",
+                clock(f64::from(clamped)),
+                clock(f64::from(view.duration))
+            )
+            .into();
+            self.position_updated.set(Instant::now());
+            view.clone()
+        };
+        if let Some(player) = self.player.borrow().as_ref() {
+            player.set_state(view);
+        }
+    }
+
+    fn apply_optimistic_volume(&self, value: f32) {
+        if !value.is_finite() {
+            return;
+        }
+        let clamped = value.clamp(0.0, 100.0);
+        self.volume.set(Some(clamped));
+        self.volume_edited_at.set(Some(Instant::now()));
+        let view = {
+            let mut view = self.view.borrow_mut();
+            view.volume = clamped;
+            view.clone()
+        };
+        if let Some(player) = self.player.borrow().as_ref() {
+            player.set_state(view);
         }
     }
 
@@ -238,6 +303,10 @@ impl MediaController {
                     self.closing.set(true);
                     self.seek.set(None);
                     self.volume.set(None);
+                    self.seek_edited_at.set(None);
+                    self.volume_edited_at.set(None);
+                    self.pending_seek_control.set(None);
+                    self.pending_volume_control.set(None);
                     self.subtitles.borrow().clear_pending_control();
                     if let Some(player) = self.player.borrow().as_ref() {
                         player.set_fullscreen(false);
@@ -248,6 +317,11 @@ impl MediaController {
             }
             value => {
                 if self.active.get() {
+                    if matches!(value, "seek_fwd" | "seek_back") {
+                        self.seek.set(None);
+                        self.seek_edited_at.set(None);
+                        self.pending_seek_control.set(None);
+                    }
                     self.subtitles.borrow().user_control(value);
                     self.command(value.into());
                 }
@@ -270,7 +344,7 @@ impl MediaController {
             let weak = Rc::downgrade(self);
             player.on_seek(move |value| {
                 if let Some(this) = weak.upgrade() {
-                    this.seek.set(Some(value));
+                    this.apply_optimistic_seek(value);
                 }
             });
             let weak = Rc::downgrade(self);
@@ -284,7 +358,7 @@ impl MediaController {
             let weak = Rc::downgrade(self);
             player.on_volume(move |value| {
                 if let Some(this) = weak.upgrade() {
-                    this.volume.set(Some(value));
+                    this.apply_optimistic_volume(value);
                 }
             });
             let weak = Rc::downgrade(self);
@@ -436,6 +510,10 @@ impl MediaController {
             self.set_preview_target(None);
             self.seek.set(None);
             self.volume.set(None);
+            self.seek_edited_at.set(None);
+            self.volume_edited_at.set(None);
+            self.pending_seek_control.set(None);
+            self.pending_volume_control.set(None);
         }
         self.layout.set(self.layout.get().max(*layout_generation));
         self.active.set(*active);
@@ -514,20 +592,49 @@ impl MediaController {
             && previous.subtitles.iter().eq(subtitles.iter().cloned());
         *self.audio_ids.borrow_mut() = audio_ids;
         *self.subtitle_ids.borrow_mut() = subtitle_ids;
-        let (caption, translation_notice) = self.subtitles.borrow().display(*position_seconds);
+        if new_session {
+            self.seek.set(None);
+            self.volume.set(None);
+            self.seek_edited_at.set(None);
+            self.volume_edited_at.set(None);
+        }
+        let optimistic_grace = Duration::from_millis(500);
+        let hold_seek = !new_session
+            && (self.seek.get().is_some()
+                || self
+                    .seek_edited_at
+                    .get()
+                    .is_some_and(|at| at.elapsed() < optimistic_grace));
+        let hold_volume = !new_session
+            && (self.volume.get().is_some()
+                || self
+                    .volume_edited_at
+                    .get()
+                    .is_some_and(|at| at.elapsed() < optimistic_grace));
+        let effective_position = if hold_seek {
+            f64::from(previous.position)
+        } else {
+            *position_seconds
+        };
+        let effective_volume = if hold_volume {
+            previous.volume
+        } else {
+            *volume as f32
+        };
+        let (caption, translation_notice) = self.subtitles.borrow().display(effective_position);
         let state = MediaView {
             title: title.clone().into(),
             paused: *paused,
             speed: *speed as f32,
-            position: *position_seconds as f32,
+            position: effective_position as f32,
             duration: *duration_seconds as f32,
             time: format!(
                 "{} / {}",
-                clock(*position_seconds),
+                clock(effective_position),
                 clock(*duration_seconds)
             )
             .into(),
-            volume: *volume as f32,
+            volume: effective_volume,
             muted: *muted,
             buffering: *buffering,
             audio: if same_audio {
@@ -594,6 +701,23 @@ impl MediaController {
                     "字幕播放控制失败，请手动控制播放",
                     "Playback control failed. Please control playback manually."
                 ));
+            }
+        }
+        if self.pending_seek_control.get().is_some() && self.pending_seek_control.get() == id {
+            self.pending_seek_control.set(None);
+            if crate::core_feedback::response_error(response).is_some() && self.seek.get().is_none()
+            {
+                self.seek_edited_at.set(None);
+                self.status();
+            }
+        }
+        if self.pending_volume_control.get().is_some() && self.pending_volume_control.get() == id {
+            self.pending_volume_control.set(None);
+            if crate::core_feedback::response_error(response).is_some()
+                && self.volume.get().is_none()
+            {
+                self.volume_edited_at.set(None);
+                self.status();
             }
         }
         if self.pending_subtitle_reset.get().is_some() && self.pending_subtitle_reset.get() == id {
@@ -684,6 +808,10 @@ impl MediaController {
             .retain(|id| Some(*id) == pending_stop);
         self.seek.set(None);
         self.volume.set(None);
+        self.seek_edited_at.set(None);
+        self.volume_edited_at.set(None);
+        self.pending_seek_control.set(None);
+        self.pending_volume_control.set(None);
         self.set_preview_target(None);
         self.subtitles.borrow().clear_pending_control();
         self.status();
@@ -757,7 +885,12 @@ impl MediaController {
             return;
         }
         if let Some(value) = self.seek.take().filter(|v| v.is_finite() && *v >= 0.0) {
-            self.command(format!("seek_to:{value:.3}"));
+            if let Some(id) = self.command_with_id(format!("seek_to:{value:.3}")) {
+                self.pending_seek_control.set(Some(id));
+            } else {
+                self.seek_edited_at.set(None);
+                self.status();
+            }
         }
         let subtitles = self.subtitles.borrow();
         let mut view = self.view.borrow().clone();
@@ -797,7 +930,12 @@ impl MediaController {
             .filter(|v| v.is_finite())
             .map(|v| v.clamp(0.0, 100.0))
         {
-            self.command(format!("volume:{value:.1}"));
+            if let Some(id) = self.command_with_id(format!("volume:{value:.1}")) {
+                self.pending_volume_control.set(Some(id));
+            } else {
+                self.volume_edited_at.set(None);
+                self.status();
+            }
         }
         if let (Some(seconds), Some(ready)) = (self.hover_preview.get(), self.preview_due.get()) {
             if Instant::now() >= ready {

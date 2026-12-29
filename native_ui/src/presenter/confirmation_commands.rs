@@ -173,9 +173,11 @@ pub(crate) fn bind_confirm_commands(
                                 )
                             };
                             let has_options = spec_override.is_some();
-                            let events = CoreIpcClient::connect()
+                            let (events, core_pid) = CoreIpcClient::connect()
                                 .and_then(|mut client| {
-                                    client.command(CoreCommand::AcceptHandoff {
+                                    let core_pid =
+                                        Some(client.server_pid()).filter(|pid| *pid != 0);
+                                    let events = client.command(CoreCommand::AcceptHandoff {
                                         handoff_id: offer.handoff_id.clone(),
                                         filename,
                                         download_dir: download_dir.clone(),
@@ -184,7 +186,8 @@ pub(crate) fn bind_confirm_commands(
                                         start_paused,
                                         queue_id,
                                         spec_override,
-                                    })
+                                    })?;
+                                    Ok((events, core_pid))
                                 })
                                 .map_err(retry)?;
                             if let Some(message) =
@@ -205,10 +208,11 @@ pub(crate) fn bind_confirm_commands(
                                 return Err((message, [(tr!("另存为副本", "Save a copy"), confirm), ("", "")]));
                             }
                             for envelope in &events {
-                                update_known_tasks(
+                                update_known_tasks_for_core(
                                     &known_tasks,
                                     envelope.sequence,
                                     &envelope.event,
+                                    core_pid,
                                 );
                             }
                             core_feedback::command_result(events).map_err(retry)?;

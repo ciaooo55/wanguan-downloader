@@ -213,6 +213,9 @@ pub(super) fn header_value<'a>(line: &'a str, name: &str) -> Option<&'a str> {
 }
 
 pub(super) fn record_download_type(job: &Job, status: u16, headers: &str) {
+    static RESPONSE_META_LOCK: std::sync::OnceLock<Mutex<()>> = std::sync::OnceLock::new();
+    static TEMP_SEQ: AtomicU64 = AtomicU64::new(0);
+
     if !matches!(status, 200 | 206) || job.output.as_os_str().is_empty() {
         return;
     }
@@ -222,15 +225,84 @@ pub(super) fn record_download_type(job: &Job, status: u16, headers: &str) {
             .filter_map(|line| header_value(line, name))
             .next_back()
             .unwrap_or("")
+            .trim()
     };
+    let incoming_type = value("Content-Type");
+    let incoming_disposition = value("Content-Disposition");
+    let current_key = checkpoint_key(job);
+    let target = job.progress.with_extension("response.json");
+    let _guard = RESPONSE_META_LOCK
+        .get_or_init(|| Mutex::new(()))
+        .lock()
+        .unwrap_or_else(|err| err.into_inner());
+    let existing: Option<serde_json::Value> = fs::read(&target)
+        .ok()
+        .and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let existing_type = existing
+        .as_ref()
+        .and_then(|value| value.get("content_type"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let existing_disposition = existing
+        .as_ref()
+        .and_then(|value| value.get("content_disposition"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let existing_key = existing
+        .as_ref()
+        .and_then(|value| value.get("resource_key"))
+        .and_then(|value| value.as_str())
+        .unwrap_or("");
+    let is_generic_type = |value: &str| {
+        let base = value.split(';').next().unwrap_or("").trim();
+        base.is_empty() || base.eq_ignore_ascii_case("application/octet-stream")
+    };
+    let is_error_page_type = |value: &str| {
+        let base = value.split(';').next().unwrap_or("").trim();
+        base.eq_ignore_ascii_case("text/html") || base.eq_ignore_ascii_case("application/xhtml+xml")
+    };
+    // Only merge with prior metadata on 206 partial-range responses for the exact same
+    // resource_key, and never preserve a stale HTML login/error page type over a range transfer.
+    let can_merge =
+        status == 206 && !existing_key.is_empty() && existing_key == current_key.as_ref();
+    let final_type = if can_merge
+        && (incoming_type.is_empty()
+            || (!is_generic_type(existing_type)
+                && !is_error_page_type(existing_type)
+                && is_generic_type(incoming_type)))
+    {
+        existing_type
+    } else {
+        incoming_type
+    };
+    let final_disposition = if can_merge && incoming_disposition.is_empty() {
+        existing_disposition
+    } else {
+        incoming_disposition
+    };
+    if existing.is_some()
+        && existing_key == current_key.as_ref()
+        && final_type == existing_type
+        && final_disposition == existing_disposition
+    {
+        return;
+    }
     let metadata = serde_json::json!({
-        "content_type": value("Content-Type"),
-        "content_disposition": value("Content-Disposition"),
+        "resource_key": current_key.as_ref(),
+        "content_type": final_type,
+        "content_disposition": final_disposition,
     });
-    let _ = fs::write(
-        job.progress.with_extension("response.json"),
-        metadata.to_string(),
-    );
+    let seq = TEMP_SEQ.fetch_add(1, Ordering::Relaxed);
+    let temp = job
+        .progress
+        .with_extension(format!("response.json.{}.{seq}.tmp", std::process::id()));
+    if fs::write(&temp, metadata.to_string()).is_ok() {
+        if crate::atomic_replace::replace_file(&temp, &target).is_err() {
+            let _ = fs::remove_file(&temp);
+        }
+    } else {
+        let _ = fs::remove_file(&temp);
+    }
 }
 
 #[derive(Default)]

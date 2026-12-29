@@ -258,19 +258,7 @@ fn download_dash_subtitle_track_with_mode(
         let ffmpeg =
             crate::media::merge::locate_ffmpeg().ok_or_else(|| "ffmpeg not found".to_string())?;
         let converted = work.join("converted.vtt");
-        let mut command = Command::new(ffmpeg);
-        command
-            .args([
-                "-nostdin",
-                "-y",
-                "-hide_banner",
-                "-loglevel",
-                "error",
-                "-protocol_whitelist",
-                "file,crypto",
-                "-i",
-            ])
-            .arg(&joined);
+        let mut command = build_dash_subtitle_ffmpeg_command(&ffmpeg, &joined);
         crate::media::merge::run_ffmpeg_to_output(
             &mut command,
             &converted,
@@ -294,6 +282,25 @@ fn download_dash_subtitle_track_with_mode(
         }
     }
     Ok(vtt_path)
+}
+
+pub(super) fn build_dash_subtitle_ffmpeg_command(ffmpeg: &Path, input: &Path) -> Command {
+    let mut command = Command::new(ffmpeg);
+    command
+        .args([
+            "-nostdin",
+            "-y",
+            "-hide_banner",
+            "-loglevel",
+            "error",
+            "-protocol_whitelist",
+            "file",
+            "-format_whitelist",
+            "mov",
+            "-i",
+        ])
+        .arg(input);
+    command
 }
 
 /// Joins segmented TTML documents into one: the first document keeps its

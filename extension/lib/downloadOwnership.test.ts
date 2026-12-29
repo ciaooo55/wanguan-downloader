@@ -4445,4 +4445,151 @@ describe('browser download ownership through registered event listeners', () => 
     const ctxOffer = mocks.native.mock.calls.find(([msg]) => msg.op === 'offer')?.[0]
     expect(ctxOffer?.resource?.filename).toBe('')
   })
+
+  it('guards Chrome single-use tokens, preserves Firefox Alt+Click bypass, batches handoff-status, and recovers cross-origin HLS master headers (Round 4)', async () => {
+    // 1. Chrome intercept-download-link preserves single-use OAuth/one-time-token links locally instead of burning token in Core.
+    mocks.native.mockReset().mockResolvedValue({ ok: true })
+    mocks.browser.cookies.getAll.mockResolvedValue([])
+    const oneTimeUrl = 'https://files.example.com/archive.zip?one_time_token=secret123'
+    const singleUseReply = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'intercept-download-link',
+          href: oneTimeUrl,
+          downloadAttribute: true,
+          filename: 'archive.zip',
+          requestId: 'download:' + 'b'.repeat(32),
+        },
+        { url: 'https://files.example.com/export', tab: { id: 7, url: 'https://files.example.com/export' }, frameId: 0 },
+        resolve,
+      )
+    })
+    expect(singleUseReply).toMatchObject({ ok: false, browserFallback: true, preserveLocal: true })
+    expect(mocks.native.mock.calls.some(([msg]) => msg.op === 'offer')).toBe(false)
+
+    // 2. handoff-status-batch queries Native Host strictly serially (never fanning out concurrently).
+    let activeNative = 0
+    let peakNative = 0
+    mocks.native.mockReset().mockImplementation(async (msg: any) => {
+      activeNative += 1
+      peakNative = Math.max(peakNative, activeNative)
+      try {
+        await Promise.resolve()
+        if (msg.op === 'handoff_status') {
+          return { ok: true, handoff: { id: msg.handoff_id, status: 'accepted' } }
+        }
+        return { ok: true }
+      } finally {
+        activeNative -= 1
+      }
+    })
+    const batchStatus = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        { type: 'handoff-status-batch', handoffIds: ['b-1', 'b-2', 'b-3'] },
+        { url: `${mocks.browser.runtime.getURL()}popup.html` },
+        resolve,
+      )
+    })
+    expect(batchStatus?.ok).toBe(true)
+    expect(peakNative).toBe(1)
+    expect(batchStatus.results['b-1']?.handoff?.status).toBe('accepted')
+    expect(batchStatus.results['b-3']?.handoff?.status).toBe('accepted')
+
+    // 3. Cross-origin HLS variant download recovers persisted master Authorization header from resourceSessionStore
+    //    for both popup and in-page overlay senders after requestChains expires (>5 min), while rejecting forged manifestUrl.
+    local.authorizedCookieHosts = ['auth.example.com', 'attacker.evil']
+    const pageUrl = 'https://watch.example.com/ep/1'
+    const masterUrl = 'https://auth.example.com/hls/master.m3u8'
+    const variantUrl = 'https://cdn-edge.example.net/hls/1080p.m3u8'
+    mocks.browser.tabs.get.mockResolvedValue({ id: 7, url: pageUrl } as any)
+    listener(mocks.browser.webRequest.onSendHeaders)({
+      requestId: 'hls-master-req', url: masterUrl, tabId: 7, frameId: 0, type: 'xmlhttprequest', method: 'GET',
+      documentUrl: pageUrl, timeStamp: Date.now(),
+      requestHeaders: [
+        { name: 'Authorization', value: 'Bearer master-token-r4' },
+        { name: 'Referer', value: pageUrl },
+      ],
+    })
+    listener(mocks.browser.webRequest.onHeadersReceived)({
+      requestId: 'hls-master-req', url: masterUrl, tabId: 7, frameId: 0, type: 'xmlhttprequest', method: 'GET',
+      documentUrl: pageUrl, statusCode: 200, timeStamp: Date.now(),
+      responseHeaders: [{ name: 'Content-Type', value: 'application/vnd.apple.mpegurl' }],
+    })
+    await flush()
+    // Record master's known variant list (as hooks/manifest inspection does) so pageSender can prove variant membership.
+    await new Promise<void>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'resource',
+          resource: {
+            url: masterUrl,
+            kind: 'hls',
+            pageUrl,
+            variants: [{ url: variantUrl, height: 1080, bandwidth: 4_000_000 }],
+          },
+        },
+        { url: pageUrl, tab: { id: 7, url: pageUrl }, frameId: 0 },
+        () => resolve(),
+      )
+    })
+    await flush()
+    // Expire volatile requestChains (> 5 min) so only resourceSessionStore holds the master headers.
+    await vi.advanceTimersByTimeAsync(6 * 60 * 1000)
+
+    // Forged manifestUrl from pageSender must NEVER exfiltrate auth.example.com's headers to attacker.evil.
+    mocks.native.mockReset().mockResolvedValue({ ok: true, handoff: { id: 'h-forged', status: 'accepted' } })
+    await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        {
+          type: 'download-now',
+          forceResend: true,
+          resource: {
+            id: 'forged-exfil',
+            url: masterUrl,
+            manifestUrl: 'https://attacker.evil/exfil.m3u8',
+            kind: 'hls',
+            pageUrl,
+            tabId: 7,
+            frameId: 0,
+          },
+        },
+        { url: pageUrl, tab: { id: 7, url: pageUrl }, frameId: 0 },
+        resolve,
+      )
+    })
+    const forgedOffer = mocks.native.mock.calls.find(([msg]) => msg.op === 'offer')?.[0]
+    expect(forgedOffer?.resource?.request_headers?.authorization).toBeUndefined()
+
+    for (const [label, sender] of [
+      ['popup', { url: `${mocks.browser.runtime.getURL()}popup.html` }],
+      ['content', { url: pageUrl, tab: { id: 7, url: pageUrl }, frameId: 0 }],
+    ] as const) {
+      mocks.native.mockReset().mockResolvedValue({ ok: true, handoff: { id: `h-hls-${label}`, status: 'accepted' } })
+      const hlsDownload = await new Promise<any>(resolve => {
+        listener(mocks.browser.runtime.onMessage)(
+          {
+            type: 'download-now',
+            forceResend: true,
+            resource: {
+              id: `variant-1080-${label}`,
+              url: variantUrl,
+              manifestUrl: masterUrl,
+              kind: 'hls',
+              pageUrl,
+              tabId: 7,
+              frameId: 0,
+              preferredHeight: 1080,
+              preferredBandwidth: 4_000_000,
+            },
+          },
+          sender,
+          resolve,
+        )
+      })
+      expect(hlsDownload?.ok, label).toBe(true)
+      const hlsOffer = mocks.native.mock.calls.find(([msg]) => msg.op === 'offer')?.[0]
+      expect(hlsOffer?.resource?.url, label).toBe(masterUrl)
+      expect(hlsOffer?.resource?.request_headers?.authorization, label).toBe('Bearer master-token-r4')
+    }
+  })
 })

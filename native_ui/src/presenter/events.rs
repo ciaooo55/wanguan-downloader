@@ -155,7 +155,11 @@ pub(crate) fn event_loop(
                 .store(page.browser_connected, std::sync::atomic::Ordering::Relaxed);
         }
         if let Ok(mut known_tasks) = state.known_tasks.lock() {
-            known_tasks.reset(tasks.clone(), latest_sequence);
+            known_tasks.reset_for_core(
+                tasks.clone(),
+                latest_sequence,
+                Some(client.server_pid()).filter(|pid| *pid != 0),
+            );
         }
         if confirm
             .upgrade_in_event_loop(move |item| {
@@ -216,6 +220,9 @@ pub(crate) fn event_loop(
         while let Ok(events) = client.wait_events(after, 5_000) {
             if let Some(last) = events.last() {
                 after = last.sequence;
+                if let Ok(mut known_tasks) = state.known_tasks.lock() {
+                    known_tasks.note_stream_sequence(after);
+                }
             }
             if !events.is_empty() {
                 trace(&format!("received {} events through {after}", events.len()));
@@ -531,22 +538,64 @@ pub(crate) struct KnownTasks {
     tasks: Vec<TaskSnapshot>,
     versions: HashMap<String, u64>,
     snapshot_sequence: u64,
+    stream_sequence: u64,
+    core_pid: Option<u32>,
 }
 
 pub(crate) type SharedKnownTasks = Arc<Mutex<KnownTasks>>;
 
 impl KnownTasks {
+    #[cfg(test)]
     pub(crate) fn from_snapshot(tasks: Vec<TaskSnapshot>, sequence: u64) -> Self {
+        Self::from_snapshot_for_core(tasks, sequence, None)
+    }
+
+    pub(crate) fn from_snapshot_for_core(
+        tasks: Vec<TaskSnapshot>,
+        sequence: u64,
+        core_pid: Option<u32>,
+    ) -> Self {
         Self {
             tasks,
             versions: HashMap::new(),
             snapshot_sequence: sequence,
+            stream_sequence: sequence,
+            core_pid,
         }
     }
 
+    /// Record the latest sequence delivered sequentially by the Core event stream.
+    pub(crate) fn note_stream_sequence(&mut self, sequence: u64) {
+        self.stream_sequence = self.stream_sequence.max(sequence);
+    }
+
     /// Replace the cache with a fresh Core snapshot. Versions newer than the snapshot
-    /// survive, so a delete or update applied after the snapshot was taken is not undone.
+    /// survive within the same Core process so a delete or update applied after the
+    /// snapshot was taken is not undone; if Core restarted (PID changed or sequence
+    /// rewound below the event stream cursor), the cache resets cleanly so pre-restart
+    /// tasks and sequence watermarks never poison the new session.
+    #[cfg(test)]
     pub(crate) fn reset(&mut self, tasks: Vec<TaskSnapshot>, sequence: u64) {
+        self.reset_for_core(tasks, sequence, self.core_pid);
+    }
+
+    pub(crate) fn reset_for_core(
+        &mut self,
+        tasks: Vec<TaskSnapshot>,
+        sequence: u64,
+        core_pid: Option<u32>,
+    ) {
+        let high_water = self.snapshot_sequence.max(self.stream_sequence);
+        let core_restarted = sequence < high_water
+            || matches!((self.core_pid, core_pid), (Some(prev), Some(next)) if prev != next);
+        if core_restarted {
+            self.tasks = tasks;
+            self.versions.clear();
+            self.snapshot_sequence = sequence;
+            self.stream_sequence = sequence;
+            self.core_pid = core_pid;
+            return;
+        }
         self.versions.retain(|_, version| *version > sequence);
         let versions = &self.versions;
         let mut newer: HashMap<String, TaskSnapshot> = std::mem::take(&mut self.tasks)
@@ -567,10 +616,28 @@ impl KnownTasks {
         merged.extend(newer.into_values());
         self.tasks = merged;
         self.snapshot_sequence = self.snapshot_sequence.max(sequence);
+        self.stream_sequence = self.stream_sequence.max(sequence);
+        if core_pid.is_some() {
+            self.core_pid = core_pid;
+        }
     }
 
-    /// Apply one event. Returns false when the event is older than what the cache holds.
+    /// Apply one event. Returns false when the event is older than what the cache holds
+    /// or came from a different Core process.
+    #[cfg(test)]
     pub(crate) fn apply(&mut self, sequence: u64, event: &CoreEvent) -> bool {
+        self.apply_for_core(sequence, event, None)
+    }
+
+    pub(crate) fn apply_for_core(
+        &mut self,
+        sequence: u64,
+        event: &CoreEvent,
+        core_pid: Option<u32>,
+    ) -> bool {
+        if matches!((self.core_pid, core_pid), (Some(prev), Some(next)) if prev != next) {
+            return false;
+        }
         let (id, snapshot) = match event {
             CoreEvent::TaskCreated { snapshot }
             | CoreEvent::TaskUpdated { snapshot }
@@ -606,8 +673,17 @@ impl KnownTasks {
 }
 
 pub(crate) fn update_known_tasks(tasks: &SharedKnownTasks, sequence: u64, event: &CoreEvent) {
+    update_known_tasks_for_core(tasks, sequence, event, None);
+}
+
+pub(crate) fn update_known_tasks_for_core(
+    tasks: &SharedKnownTasks,
+    sequence: u64,
+    event: &CoreEvent,
+    core_pid: Option<u32>,
+) {
     if let Ok(mut tasks) = tasks.lock() {
-        tasks.apply(sequence, event);
+        tasks.apply_for_core(sequence, event, core_pid);
     }
 }
 

@@ -12,6 +12,9 @@ mod retry;
 pub(crate) use merge::{hls_input_options, locate_ffmpeg, mux_av_with_offset};
 mod start_time;
 mod subtitles;
+pub(crate) fn sanitize_subtitle_label(raw: &str) -> String {
+    subtitles::sanitize_label(raw, "und")
+}
 mod transfer;
 
 // Inputs probed as individual audio/video files must not open nested manifests.

@@ -110,3 +110,75 @@ export function isolatedBridgeEvents(): PageBridgeEvents {
   const nonce = (globalThis as Record<symbol, unknown>)[NONCE_KEY]
   return pageBridgeEvents(typeof nonce === 'string' && nonce ? nonce : randomNonce())
 }
+
+export const BRIDGE_DETAIL_MAX_CHARS = 512 * 1024
+
+/**
+ * Serializes a MAIN -> isolated resource detail payload while ensuring it stays
+ * within `maxChars` (so real-world Bilibili playinfo or signed DASH/HLS ladders
+ * are never silently dropped on the receiver side). Optional telemetry arrays
+ * are progressively trimmed first; primary `url`, `audioUrl`, `variants`,
+ * `drmProtected`, and `isLive` metadata are preserved.
+ */
+export function serializeBridgeDetail(
+  detail: Record<string, any>,
+  maxChars = BRIDGE_DETAIL_MAX_CHARS - 1024,
+): string {
+  const safeStringify = (value: unknown): string | null => {
+    try {
+      const encoded = JSON.stringify(value)
+      return typeof encoded === 'string' ? encoded : null
+    } catch {
+      return null
+    }
+  }
+  try {
+    if (!detail || typeof detail !== 'object') return '{}'
+    const direct = safeStringify(detail)
+    if (direct !== null && direct.length <= maxChars) return direct
+    const inspection = detail.inspection && typeof detail.inspection === 'object'
+      ? { ...detail.inspection }
+      : undefined
+    const trimmed: Record<string, any> = inspection ? { ...detail, inspection } : { ...detail }
+    if (inspection) {
+      for (const field of ['playbackUrlHashes', 'playbackPatterns', 'playbackUrls', 'renditionUrls', 'audioTracks'] as const) {
+        if (Array.isArray(inspection[field]) && inspection[field].length > 0) {
+          inspection[field] = []
+          const candidate = safeStringify(trimmed)
+          if (candidate !== null && candidate.length <= maxChars) return candidate
+        }
+      }
+      if (Array.isArray(inspection.variants) && inspection.variants.length > 0) {
+        let variants = [...inspection.variants]
+        while (variants.length > 0) {
+          variants = variants.length === 1 ? [] : variants.slice(0, Math.ceil(variants.length / 2))
+          inspection.variants = variants
+          const candidate = safeStringify(trimmed)
+          if (candidate !== null && candidate.length <= maxChars) return candidate
+        }
+      }
+    }
+    const minimalInspection = inspection
+      ? {
+        ...(inspection.inspected !== undefined ? { inspected: inspection.inspected } : {}),
+        ...(inspection.drmProtected !== undefined ? { drmProtected: inspection.drmProtected } : {}),
+        ...(inspection.isLive !== undefined ? { isLive: inspection.isLive } : {}),
+        ...(inspection.lowLatencyLive !== undefined ? { lowLatencyLive: inspection.lowLatencyLive } : {}),
+        ...(inspection.duration !== undefined ? { duration: inspection.duration } : {}),
+        ...(inspection.manifestType !== undefined ? { manifestType: inspection.manifestType } : {}),
+      }
+      : undefined
+    const minimal = safeStringify({
+      url: detail.url,
+      mimeType: detail.mimeType,
+      ...(detail.audioUrl ? { audioUrl: detail.audioUrl } : {}),
+      ...(detail.siteVideoId !== undefined ? { siteVideoId: detail.siteVideoId } : {}),
+      ...(detail.responseIdentity ? { responseIdentity: detail.responseIdentity } : {}),
+      ...(minimalInspection && Object.keys(minimalInspection).length > 0 ? { inspection: minimalInspection } : {}),
+      sourcePageUrl: detail.sourcePageUrl,
+    })
+    return minimal !== null && minimal.length <= maxChars ? minimal : '{}'
+  } catch {
+    return '{}'
+  }
+}

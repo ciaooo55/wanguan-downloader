@@ -7585,3 +7585,115 @@ fn dns_imds_and_ambiguous_numeric_hosts_are_blocked_across_all_network_scopes() 
     overrides.remove("imds-r3.evil.test");
     overrides.remove("dual-r3.local");
 }
+
+#[test]
+fn record_download_type_preserves_metadata_across_206_and_writes_atomically() {
+    let (job, dir) = temp_job("https://cdn.test/file", false, 0, 1);
+    let response_path = job.progress.with_extension("response.json");
+
+    record_download_type(
+        &job,
+        200,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"report.pdf\"\r\n\r\n",
+    );
+    // Later 206 partial response omits Content-Disposition and falls back to generic octet-stream.
+    record_download_type(
+        &job,
+        206,
+        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\n\r\n",
+    );
+    let parsed: serde_json::Value =
+        serde_json::from_slice(&fs::read(&response_path).unwrap()).unwrap();
+    assert_eq!(parsed["content_type"], "application/pdf");
+    assert_eq!(
+        parsed["content_disposition"],
+        "attachment; filename=\"report.pdf\""
+    );
+
+    // Fresh 200 retry (e.g. after login/URL refresh) replaces stale metadata cleanly.
+    record_download_type(
+        &job,
+        200,
+        "HTTP/1.1 200 OK\r\nContent-Type: text/html; charset=utf-8\r\n\r\n",
+    );
+    // Subsequent 206 range response with octet-stream must NOT preserve stale text/html error type.
+    record_download_type(
+        &job,
+        206,
+        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\n\r\n",
+    );
+    let after_html: serde_json::Value =
+        serde_json::from_slice(&fs::read(&response_path).unwrap()).unwrap();
+    assert_eq!(after_html["content_type"], "application/octet-stream");
+    assert_eq!(after_html["content_disposition"], "");
+
+    // Different resource_key must never inherit old Content-Disposition on 206.
+    let mut job_b = job.clone();
+    job_b.url = "https://cdn.test/other-file".into();
+    job_b.resource_key = job_b.url.clone();
+    record_download_type(
+        &job,
+        200,
+        "HTTP/1.1 200 OK\r\nContent-Type: application/pdf\r\nContent-Disposition: attachment; filename=\"old.pdf\"\r\n\r\n",
+    );
+    record_download_type(
+        &job_b,
+        206,
+        "HTTP/1.1 206 Partial Content\r\nContent-Type: application/octet-stream\r\n\r\n",
+    );
+    let after_url_change: serde_json::Value =
+        serde_json::from_slice(&fs::read(&response_path).unwrap()).unwrap();
+    assert_eq!(after_url_change["content_type"], "application/octet-stream");
+    assert_eq!(after_url_change["content_disposition"], "");
+
+    // No stray temporary sidecar files left next to response.json.
+    let leftover_tmps: Vec<_> = fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|entry| entry.ok())
+        .filter(|entry| entry.file_name().to_string_lossy().ends_with(".tmp"))
+        .collect();
+    assert!(leftover_tmps.is_empty(), "{leftover_tmps:?}");
+    let _ = fs::remove_dir_all(&dir);
+}
+
+#[test]
+fn persist_range_progress_retains_pending_ranges_when_commit_fails() {
+    let (job, dir) = temp_job("https://cdn.test/file.bin", false, 0, 2);
+    // Block the staged checkpoint temp path with a directory so save_completed_ranges fails cleanly.
+    let blocked_tmp = completed_ranges_path(&job).with_extension("json.tmp");
+    fs::create_dir_all(&blocked_tmp).unwrap();
+    let payload_path = dir.join("payload.bin");
+    fs::write(&payload_path, vec![0u8; 64]).unwrap();
+    let mut writer_a = BufWriter::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&payload_path)
+            .unwrap(),
+    );
+    let mut writer_b = BufWriter::new(
+        fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .open(&payload_path)
+            .unwrap(),
+    );
+    let completed = RangeCheckpoints::new(Vec::new());
+    // Simulate Worker B having already pushed its range before Worker A enters commit.
+    completed.pending.lock().unwrap().push((32, 63));
+    let err_a = persist_range_progress(&job, &mut writer_a, &completed, 0, 32).unwrap_err();
+    assert!(
+        !format!("{err_a:?}").contains("range checkpoint did not commit"),
+        "Worker A must return underlying storage error, got {err_a:?}"
+    );
+    // Worker B must still see its own range in pending and hit the real storage error, not synthetic mismatch.
+    let err_b = persist_range_progress(&job, &mut writer_b, &completed, 32, 64).unwrap_err();
+    assert!(
+        !format!("{err_b:?}").contains("range checkpoint did not commit"),
+        "Worker B must not mask storage failure as 'range checkpoint did not commit', got {err_b:?}"
+    );
+    fs::remove_dir_all(&blocked_tmp).unwrap();
+    persist_range_progress(&job, &mut writer_b, &completed, 32, 64).unwrap();
+    assert!(completed.pending.lock().unwrap().is_empty());
+    let _ = fs::remove_dir_all(&dir);
+}

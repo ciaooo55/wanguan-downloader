@@ -3,7 +3,7 @@ import { detectManifestKind, isMediaResponseStatus, manifestMimeType, shouldInsp
 import { hlsWorkerChunkKey, hlsWorkerOutputBuffers } from '../lib/hlsWorkerOwnership'
 import { inspectHlsResource } from '../lib/hlsInspection'
 import { inspectDashResource } from '../lib/dashInspection'
-import { startMainBridge } from '../lib/pageBridge'
+import { serializeBridgeDetail, startMainBridge } from '../lib/pageBridge'
 import { observeLocalExports } from '../lib/localExport'
 import type { MediaResource } from '../lib/resources'
 import { SITE_RESPONSE_LIMIT, extractBilibiliPlayinfo, sameSiteVideoIdentity, shouldInspectSiteResponse, siteManifestCandidates } from '../lib/siteManifest'
@@ -124,7 +124,7 @@ export default defineContentScript({
       }
       pendingResources.push(detail)
       if (pendingResources.length > 200) pendingResources.shift()
-      bridge.dispatch(window, bridge.events.resource, { detail: JSON.stringify(detail) })
+      bridge.dispatch(window, bridge.events.resource, { detail: serializeBridgeDetail(detail) })
     }
     const reportMse = (blobUrl: string, mediaUrl: string, purpose: MediaOwnershipPurpose = 'mse') => {
       if (!blobUrl.startsWith('blob:') || !/^https?:/i.test(mediaUrl)) return
@@ -345,7 +345,7 @@ export default defineContentScript({
       pendingResources.filter(event => event.sourcePageUrl === activePage || sameSiteVideoIdentity(event.sourcePageUrl, activePage))
         .forEach(event => {
           const normalized = event.sourcePageUrl === activePage ? event : { ...event, sourcePageUrl: activePage }
-          bridge.dispatch(window, bridge.events.resource, { detail: JSON.stringify(normalized) })
+          bridge.dispatch(window, bridge.events.resource, { detail: serializeBridgeDetail(normalized) })
         })
       pendingMse.filter(event => event.sourcePageUrl === activePage || sameSiteVideoIdentity(event.sourcePageUrl, activePage))
         .forEach(event => {

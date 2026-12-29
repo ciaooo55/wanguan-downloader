@@ -323,11 +323,13 @@ pub(crate) fn show_next_offer(window: &slint::Weak<ConfirmWindow>, state: &Event
                         queue_id: plan.queue_id.clone(),
                         spec_override: None,
                     })?;
+                    let core_pid = Some(client.server_pid()).filter(|pid| *pid != 0);
                     for envelope in &events {
-                        update_known_tasks(
+                        update_known_tasks_for_core(
                             &offer_state.known_tasks,
                             envelope.sequence,
                             &envelope.event,
+                            core_pid,
                         );
                     }
                     if events

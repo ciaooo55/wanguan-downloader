@@ -179,7 +179,7 @@ pub(crate) fn transfer_url_key(url: &str) -> String {
     )
 }
 
-fn checkpoint_key(job: &Job) -> std::borrow::Cow<'_, str> {
+pub(super) fn checkpoint_key(job: &Job) -> std::borrow::Cow<'_, str> {
     if job.resource_key.trim().is_empty() {
         transfer_url_key(&job.url).into()
     } else {

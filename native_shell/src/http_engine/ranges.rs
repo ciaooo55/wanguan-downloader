@@ -464,12 +464,13 @@ pub(super) fn persist_range_progress(
             .retain(|(start, end)| !range_covered(&durable, *start, *end));
         return Ok(flushed);
     }
-    let pending = normalize_ranges(std::mem::take(
-        &mut *completed
+    let pending = normalize_ranges(
+        completed
             .pending
             .lock()
-            .unwrap_or_else(|err| err.into_inner()),
-    ));
+            .unwrap_or_else(|err| err.into_inner())
+            .clone(),
+    );
     if !range_covered(&pending, start, cursor - 1) {
         return Err(EngineErrorCode::Failed(
             "range checkpoint did not commit".into(),
@@ -482,6 +483,11 @@ pub(super) fn persist_range_progress(
     let next = normalize_ranges(durable.iter().copied().chain(pending).collect());
     save_completed_ranges(job, &next)?;
     *durable = next;
+    completed
+        .pending
+        .lock()
+        .unwrap_or_else(|err| err.into_inner())
+        .retain(|(start, end)| !range_covered(&durable, *start, *end));
     completed.mark_committed();
     let elapsed = started.elapsed();
     if std::env::var_os("WANGUAN_HTTP_IO_PROFILE").is_some() {

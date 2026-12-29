@@ -1,7 +1,7 @@
 import { CONTENT_STYLE } from '../lib/contentStyle'
 import { createSendResetTracker } from '../lib/sendResetTracker'
 import { browser } from 'wxt/browser'
-import { isolatedBridgeEvents } from '../lib/pageBridge'
+import { BRIDGE_DETAIL_MAX_CHARS, isolatedBridgeEvents } from '../lib/pageBridge'
 import { HOVER_DISMISS_DELAY_MS, clampOverlayPosition, mediaElementAtPoint, mediaOverlayAncestors, mediaOverlayMode, overlayActionFallback, overlayQualityOptions, overlayResourceDetails, overlaySendKey, safeResourceLocation, shouldKeepHoverOpen, visibleMediaRect, type OverlayAction, type OverlayQualityOption, type OverlayRect } from '../lib/mediaOverlay'
 import { TINY_AUDIO_BYTES, boundedConfidence, canonicalMediaUrl, classifyPlaybackSource, classifyResource, compactResources, downloadSelectionKey, hasProtectedYouTubeManifest, isGenericMediaName, isPlayableMediaResource, isSameDocumentPlaybackFallback, isSiteHostExcluded, mergeResources, normalizeExcludedHosts, normalizeHost, playerPlaybackResources, refreshedYouTubeFrameResource, resourceFingerprint, resourceId, resourceMatchesPlaybackSource, resourceRank, selectMediaVariant, visiblePlaybackResources, type MediaResource, type PlaybackContext } from '../lib/resources'
 import { patchKeyedChildren, setAttrIfChanged, setTextIfChanged, syncSelectOptions } from '../lib/domPatch'
@@ -9,7 +9,7 @@ import { resourceQuality } from '../lib/hlsManifest'
 import { isMseMediaSliceUrl } from '../lib/manifestSniff'
 import { THEME_STORAGE_KEY, applyTheme, normalizeThemePreference } from '../lib/theme'
 import { withDeadline } from '../lib/asyncDeadline'
-import { waitForDownloadConfirmation } from '../lib/downloadConfirmation'
+import { createDownloadConfirmationPoller } from '../lib/downloadConfirmation'
 import { SEND_LABELS, SEND_LOCKED, SEND_PENDING, SEND_TITLES, canForceResend, sendClickAction, sendStateFromHandoff, type SendState } from '../lib/downloadSendState'
 import { MEDIA_PUSH_COPY, waitForMediaPushResult, type MediaPushKind } from '../lib/mediaPush'
 import { pageDownloadUrls, selectedDownloadUrls } from '../lib/selectionLinks'
@@ -39,7 +39,7 @@ async function runtimeMessage(message: Record<string, unknown>, retries = 1): Pr
 function bridgeDetail(event: Event): Record<string, any> {
   try {
     const detail = (event as CustomEvent).detail
-    if (typeof detail !== 'string' || detail.length > 64 * 1024) return {}
+    if (typeof detail !== 'string' || detail.length > BRIDGE_DETAIL_MAX_CHARS) return {}
     const parsed = JSON.parse(detail)
     return parsed && typeof parsed === 'object' && !Array.isArray(parsed) ? parsed : {}
   } catch { return {} }
@@ -89,7 +89,10 @@ export default defineContentScript({
     document.documentElement.setAttribute('data-wanguan-extension', 'loading')
     const pendingPlaybackVideos = new Set<HTMLVideoElement>()
     const pendingPlaybackAudios = new Set<HTMLAudioElement>()
+    let pendingPlaybackActive = true
+    const pendingPlaybackAbort = new AbortController()
     const rememberPendingPlayback = (event: Event) => {
+      if (!pendingPlaybackActive) return
       const video = eventVideo(event)
       if (video) {
         pendingPlaybackVideos.add(video)
@@ -102,8 +105,10 @@ export default defineContentScript({
         requestActivation()
       }
     }
-    ctx.addEventListener(document, 'play', rememberPendingPlayback, { capture: true })
-    ctx.addEventListener(document, 'playing', rememberPendingPlayback, { capture: true })
+    document.addEventListener('play', rememberPendingPlayback, { capture: true, signal: pendingPlaybackAbort.signal })
+    document.addEventListener('playing', rememberPendingPlayback, { capture: true, signal: pendingPlaybackAbort.signal })
+    ctx.onInvalidated(() => pendingPlaybackAbort.abort())
+    const confirmationPoller = createDownloadConfirmationPoller(message => runtimeMessage(message))
     const resources = new Map<string, MediaResource>()
     const youtubeMetadata = new Map<'hls' | 'dash', { fingerprint: string; pageUrl: string }>()
     // Tab-wide panel results can merge sibling-frame observations into resources.
@@ -665,8 +670,12 @@ export default defineContentScript({
     }
     const closePanel = () => {
       if (pinned) setPinned(false)
+      const hadListView = selectionMode || harvestMode
       harvestMode = false
+      selectionMode = false
+      selectionResourceIds = null
       setOpen(false)
+      if (hadListView) syncPlayingVideos()
     }
     const openFloatingPanel = () => {
       if (wrap && !panelPosition) {
@@ -858,7 +867,7 @@ export default defineContentScript({
       void withDeadline(runtimeMessage({
         type: 'download-now', resource,
         ...(recheck ? { recheck: true } : forceResend || urlChanged ? { forceResend: true } : {}),
-      }), 10_000, '下载器响应超时，正在按原请求核对').then(async response => {
+      }, 0), 10_000, '下载器响应超时，正在按原请求核对').then(async response => {
         delivered = true
         if (!sendResetTracker.isCurrent(key, generation)) return
         if (!response?.ok && response?.ownership_uncertain) {
@@ -885,7 +894,7 @@ export default defineContentScript({
         showResult('已交由桌面端等待确认，请在弹窗中选择开始或取消')
         let accepted: boolean
         try {
-          accepted = await waitForDownloadConfirmation(runtimeMessage, String(handoff.id || ''))
+          accepted = await confirmationPoller.wait(String(handoff.id || ''))
         } catch (reason) {
           if (!sendResetTracker.isCurrent(key, generation)) return
           // Core 已持久化交接：读不到结果只能“核对中”，再点按原编号回查。
@@ -920,7 +929,7 @@ export default defineContentScript({
       if (resourceSendStates.get(key)?.disabled) return
       const generation = sendResetTracker.nextGeneration(key)
       setSendState(resource, button, '等待选择', true, fallback, kind)
-      void runtimeMessage({ type: copy.messageType, resource }).then(async response => {
+      void runtimeMessage({ type: copy.messageType, resource }, 0).then(async response => {
         if (!sendResetTracker.isCurrent(key, generation)) return
         if (!response?.ok) throw new Error(response?.error || copy.requestFailed)
         if (result) { result.hidden = false; result.classList.remove('error'); result.textContent = copy.awaiting }
@@ -1721,7 +1730,8 @@ export default defineContentScript({
         result.textContent = `正在批量发送 ${selectedItems.length} 个链接到桌面端…`
       }
       scheduleRender()
-      void withDeadline(runtimeMessage({ type: 'download-batch', resources: selectedItems }), 20_000, '批量发送响应超时').then(response => {
+      const batchDeadlineMs = Math.min(120_000, Math.max(20_000, selectedItems.length * 1_500))
+      void withDeadline(runtimeMessage({ type: 'download-batch', resources: selectedItems }, 0), batchDeadlineMs, '批量发送响应超时').then(response => {
         harvestBatchBusy = false
         const sent = Number(response?.sentCount || 0)
         const failed = Number(response?.failedCount || 0)
@@ -1747,7 +1757,7 @@ export default defineContentScript({
           updateBatchEntryState(target, key, nextState, entry.ok ? '' : String(entry.error || SEND_TITLES[nextState] || ''))
           if (nextState === 'confirming' && entry.handoff?.id) {
             const handoffId = String(entry.handoff.id)
-            void waitForDownloadConfirmation(runtimeMessage, handoffId).then(accepted => {
+            void confirmationPoller.wait(handoffId).then(accepted => {
               if (!sendResetTracker.isCurrent(key, generation)) return
               const settled: SendState = accepted ? 'queued' : 'canceled'
               updateBatchEntryState(target, key, settled)
@@ -2471,16 +2481,12 @@ export default defineContentScript({
       const explicitActivation = ['play', 'playing', 'initializing'].includes(eventType)
       // timeupdate fires several times per second for every playing element.
       // It may refresh source evidence, but must not continuously steal the
-      // active-player identity or rebuild the complete overlay DOM.
-      if (visibleInViewport && (!video.paused || explicitActivation)
+      // active-player identity, rebuild the complete overlay DOM, or wipe out
+      // an open Harvest / Selection / Tab-panel list view.
+      const listViewActive = Boolean(wrap?.classList.contains('open')) && (selectionMode || harvestMode)
+      if (!listViewActive && visibleInViewport && (!video.paused || explicitActivation)
         && (explicitActivation || !activeVideo || !activeVideo.isConnected || activeVideo.paused || activeVideo.ended)) {
-        const changedPlayer = activeVideo !== video
         activeVideo = video
-        if (changedPlayer && explicitActivation) {
-          selectionMode = false
-          harvestMode = false
-          selectionResourceIds = null
-        }
       }
       const blobUrl = video.currentSrc
       if (blobUrl.startsWith('blob:') && youtubePlaybackPages.get(video)?.blobUrl !== blobUrl && youtubePageVideoId(location.href)) {
@@ -2667,6 +2673,8 @@ export default defineContentScript({
       cleanup.ac.abort()
     }
     activationRootCleanups.clear()
+    pendingPlaybackActive = false
+    pendingPlaybackAbort.abort()
     pendingPlaybackVideos.forEach(video => markVideoPlayback(video, 'initializing'))
     pendingPlaybackVideos.clear()
     pendingPlaybackAudios.forEach(audio => markAudioPlayback(audio))

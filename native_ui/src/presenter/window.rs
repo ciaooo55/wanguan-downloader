@@ -253,6 +253,15 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
                     unsafe {
                         ReleaseCapture();
                     }
+                    // 失焦释放捕获后系统不会再投递 WM_LBUTTONUP；派发窗外释放与离开事件，
+                    // 解除 Slint 内已抓取的拖窗/按钮状态，同时避免在原按钮位置误触点击。
+                    let _ =
+                        window.try_dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                            position: slint::LogicalPosition::new(-1.0, -1.0),
+                            button: slint::platform::PointerEventButton::Left,
+                        });
+                    let _ = window.try_dispatch_event(slint::platform::WindowEvent::PointerExited);
+                    window.request_redraw();
                 }
                 cursor_position.set(None);
                 return EventResult::Propagate;

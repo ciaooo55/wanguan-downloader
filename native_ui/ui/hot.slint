@@ -298,9 +298,11 @@ export component ConfirmWindow inherits Window {
                             alignment: start;
                             FieldLabel { label: @tr("ui" => "常用"); width: 50px; vertical-alignment: center; }
                             for dir[idx] in root.recent_dirs: VerticalLayout {
-                                if idx != root.recent_dir_index && idx < 4: HorizontalLayout {
+                                if idx != root.recent_dir_index && (root.recent_dir_index >= 0 && root.recent_dir_index < 4 ? idx < 4 : idx < 3): HorizontalLayout {
                                     padding-right: 6px;
-                                    AppButton { height: Tokens.control-height-small;
+                                    AppButton {
+                                        height: Tokens.control-height-small;
+                                        max-width: 132px;
                                         label: dir.label;
                                         accessible-label: dir.path;
                                         icon: "folder";

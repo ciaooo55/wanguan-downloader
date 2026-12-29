@@ -3609,3 +3609,132 @@ fn open_settings_handles_unsaved_edits_within_tabs_and_warns_across_web_mode() {
         let _ = editor.window.hide();
     }
 }
+
+#[test]
+fn inspector_quick_action_respects_available_actions_and_supports_live_recording() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let unretryable_failed = TaskSnapshot {
+        task_id: "fail-no-retry".into(),
+        filename: "local.bin".into(),
+        status: "failed".into(),
+        available_actions: vec!["delete".into()],
+        ..Default::default()
+    };
+    let live_recording = TaskSnapshot {
+        task_id: "live-1".into(),
+        filename: "stream.mp4".into(),
+        status: "recording".into(),
+        is_live: true,
+        available_actions: vec!["finish".into(), "cancel".into()],
+        ..Default::default()
+    };
+    let workbench = Workbench::new(
+        vec![unretryable_failed, live_recording],
+        1,
+        false,
+        true,
+        true,
+    )
+    .unwrap();
+    workbench.window.set_inspector_open(true);
+    workbench
+        .state
+        .borrow_mut()
+        .select("fail-no-retry", false, false);
+    workbench.render_selection();
+    assert_eq!(
+        workbench.window.get_inspector_quick_action().as_str(),
+        "",
+        "Inspector must not render a dead retry button when retry is disallowed"
+    );
+
+    workbench.state.borrow_mut().select("live-1", false, false);
+    workbench.render_selection();
+    assert_eq!(
+        workbench.window.get_inspector_quick_action().as_str(),
+        "task:finish",
+        "Inspector must offer Stop and Save for active live recording tasks"
+    );
+    workbench.window.hide().unwrap();
+}
+
+#[test]
+fn player_rapid_volume_and_seek_updates_state_optimistically_without_dropping_steps() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let workbench = Workbench::new(Vec::new(), 1, false, true, true).unwrap();
+    let sent = Rc::new(RefCell::new(Vec::<CorePipeRequest>::new()));
+    let sent_ref = Rc::clone(&sent);
+    let next_id = Rc::new(Cell::new(100u64));
+    let next_id_ref = Rc::clone(&next_id);
+    let controller = crate::media_controller::MediaController::new(
+        workbench.window.clone_strong(),
+        Rc::new(move |request| {
+            sent_ref.borrow_mut().push(request);
+            true
+        }),
+        Rc::new(move || {
+            let id = next_id_ref.get();
+            next_id_ref.set(id + 1);
+            id
+        }),
+    );
+    let session_event = |seq: u64, pos: f64, vol: f64| -> EventEnvelope {
+        serde_json::from_value(serde_json::json!({
+            "sequence": seq,
+            "event": {
+                "kind": "player_session",
+                "active": true,
+                "session_generation": 1,
+                "layout_generation": 1,
+                "task_id": "t-play",
+                "title": "demo.mp4",
+                "status": "playing",
+                "paused": false,
+                "speed": 1.0,
+                "position_seconds": pos,
+                "duration_seconds": 120.0,
+                "volume": vol,
+                "muted": false,
+                "buffering": false,
+                "tracks": []
+            }
+        }))
+        .unwrap()
+    };
+    controller.event(&session_event(1, 20.0, 50.0));
+    let player = controller.player_window_for_test().unwrap();
+
+    // Simulate 5 rapid UpArrow volume steps (+5 each) before Core status returns.
+    for _ in 0..5 {
+        let next = (player.get_state().volume + 5.0).min(100.0);
+        player.invoke_volume(next);
+    }
+    assert_eq!(player.get_state().volume, 75.0);
+
+    // Simulate 3 rapid RightArrow seek steps (+5s each) before Core status returns.
+    for _ in 0..3 {
+        let next = (player.get_state().position + 5.0).min(player.get_state().duration);
+        player.invoke_seek(next);
+    }
+    assert_eq!(player.get_state().position, 35.0);
+
+    // Stale in-flight PlayerSession poll arriving right away must not snap volume/position backward.
+    controller.event(&session_event(2, 20.5, 50.0));
+    assert_eq!(player.get_state().volume, 75.0);
+    assert_eq!(player.get_state().position, 35.0);
+
+    // Relative seek (`seek_fwd`) clears optimistic absolute-seek hold so Core's new position applies immediately.
+    player.invoke_action("seek_fwd".into());
+    controller.event(&session_event(3, 45.0, 75.0));
+    assert_eq!(player.get_state().position, 45.0);
+
+    // Resynchronize clears optimistic volume/seek holds so authoritative Core state applies immediately.
+    player.invoke_volume(90.0);
+    assert_eq!(player.get_state().volume, 90.0);
+    controller.resynchronize();
+    controller.event(&session_event(4, 46.0, 60.0));
+    assert_eq!(player.get_state().volume, 60.0);
+
+    let _ = player.hide();
+    workbench.window.hide().unwrap();
+}

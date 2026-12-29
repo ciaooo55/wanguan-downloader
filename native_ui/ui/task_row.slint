@@ -131,11 +131,14 @@ export component TaskRowContent inherits Rectangle {
             // 下载完成后仍保留进度读数，方便纵向对照。
             if column.id == "progress": Rectangle {
                 private property <bool> stacked: root.compact-columns;
-                private property <length> inner: self.width - 24px;
+                private property <length> inner: max(0px, self.width - 24px);
+                private property <length> label-w: self.stacked
+                    ? self.inner
+                    : min(max(44px, progress-label.preferred-width), max(44px, self.inner * 0.48));
                 ProgressTrack {
                     x: 12px;
                     y: parent.stacked ? parent.height / 2 + 4px : (parent.height - self.height) / 2;
-                    width: parent.stacked ? parent.inner : max(0px, parent.inner - 52px);
+                    width: parent.stacked ? parent.inner : max(0px, parent.inner - parent.label-w - 8px);
                     height: 6px;
                     progress: root.code == "completed" ? 1 : root.task.progress;
                     determinate: root.determinate;
@@ -144,12 +147,13 @@ export component TaskRowContent inherits Rectangle {
                     snap: root.snap;
                     tone: root.tone;
                 }
-                Text {
+                progress-label := Text {
                     x: parent.stacked ? 12px : parent.width - 12px - self.width;
                     y: parent.stacked ? parent.height / 2 - 4px - self.height : (parent.height - self.height) / 2;
-                    width: 44px;
+                    width: parent.label-w;
                     text: root.code == "completed" ? "100%" : root.percent; color: Tokens.muted; font-size: Tokens.text-caption;
                     horizontal-alignment: parent.stacked ? left : right;
+                    overflow: elide;
                 }
             }
 

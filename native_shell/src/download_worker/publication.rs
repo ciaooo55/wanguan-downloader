@@ -990,7 +990,11 @@ pub(super) fn publish_subtitle_sidecars(
         if lang.contains(['/', '\\', ':']) || lang.contains("..") {
             return Err(format!("invalid subtitle filename: {}", path.display()));
         }
-        let dest = parent.join(format!("{stem}.{lang}.{ext}"));
+        let safe_lang = crate::media::sanitize_subtitle_label(lang);
+        let dest = parent.join(crate::output_path::clamp_ntfs_filename_with_suffix(
+            stem,
+            &format!(".{safe_lang}.{ext}"),
+        ));
         let parent_canon = logical_canonical(parent);
         let dest_canon = logical_canonical(&dest);
         if dest_canon != parent_canon && !dest_canon.starts_with(&parent_canon) {

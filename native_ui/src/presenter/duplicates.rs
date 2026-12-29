@@ -131,11 +131,21 @@ pub(crate) fn find_duplicate_match_with_remux<'a>(
             && !is_cancelled_task(&task.status)
     };
 
+    let task_name_lower = |task: &TaskSnapshot| {
+        if !task.filename.trim().is_empty() {
+            task.filename.trim().to_lowercase()
+        } else if let Some(from_url) = explicit_filename_from_url(&task.url) {
+            from_url.to_lowercase()
+        } else {
+            task.title.trim().to_lowercase()
+        }
+    };
+
     // 4. Same URL after stripping rotating presigned CDN query params + same filename.
     let offer_stripped_url = url_without_signing_params(&offer.url);
     if url_identifies_resource && !offer_stripped_url.is_empty() && !offer_name_lower.is_empty() {
         if let Some(task) = tasks.iter().filter(same_kind).find(|task| {
-            task.filename.trim().to_lowercase() == offer_name_lower
+            task_name_lower(task) == offer_name_lower
                 && url_without_signing_params(&task.url) == offer_stripped_url
         }) {
             return Some(DuplicateMatch {
@@ -149,7 +159,7 @@ pub(crate) fn find_duplicate_match_with_remux<'a>(
     let offer_page = canonical_url(&offer.source_page_url).trim();
     if !offer_page.is_empty() && !offer_name_lower.is_empty() {
         if let Some(task) = tasks.iter().filter(same_kind).find(|task| {
-            task.filename.trim().to_lowercase() == offer_name_lower
+            task_name_lower(task) == offer_name_lower
                 && canonical_url(&task.source_page_url).trim() == offer_page
         }) {
             return Some(DuplicateMatch {

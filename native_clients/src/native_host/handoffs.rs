@@ -158,7 +158,7 @@ impl<B: HostBackend> NativeHostSession<B> {
             .confirm_live()
             .map_err(precommit_transport_error)?;
         let owned_credential_ref = self.persist_browser_context(payload)?;
-        let filename = filename(payload, &offer.url);
+        let filename = field(payload, "filename");
         let snapshot = self.create_download_task(
             TaskSpec {
                 url: offer.url,

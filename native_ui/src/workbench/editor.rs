@@ -36,7 +36,7 @@ impl Workbench {
         let Some(editor) = self.visible_editor() else {
             return false;
         };
-        if self.window.window().is_visible() {
+        if self.window.window().is_visible() && !self.window.window().is_minimized() {
             native_window::activate(editor.window());
         } else {
             let _ = self.show();

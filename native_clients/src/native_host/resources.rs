@@ -367,13 +367,7 @@ pub(super) fn filename(payload: &Map<String, Value>, url: &str) -> String {
     if !explicit.is_empty() {
         return explicit;
     }
-    url.split(['?', '#'])
-        .next()
-        .unwrap_or(url)
-        .rsplit('/')
-        .find(|part| !part.is_empty())
-        .unwrap_or("download")
-        .to_string()
+    wanguan_client::request_validation::safe_filename("", url)
 }
 
 pub(super) fn field(payload: &Map<String, Value>, key: &str) -> String {

@@ -430,7 +430,7 @@ pub fn typed_output_path(
     })
 }
 
-fn clamp_ntfs_filename_with_suffix(stem: &str, suffix: &str) -> String {
+pub(crate) fn clamp_ntfs_filename_with_suffix(stem: &str, suffix: &str) -> String {
     const MAX_UTF16_UNITS: usize = 255;
     let suffix_units = suffix.encode_utf16().count();
     let budget = MAX_UTF16_UNITS.saturating_sub(suffix_units);
@@ -495,7 +495,7 @@ fn looks_like_mpeg_ts(head: &[u8]) -> bool {
         || (rest.len() > 388 && rest[4] == 0x47 && rest[196] == 0x47 && rest[388] == 0x47)
 }
 
-fn is_dangerous_executable_extension(ext: &str) -> bool {
+pub(crate) fn is_dangerous_executable_extension(ext: &str) -> bool {
     matches!(
         ext,
         "exe"

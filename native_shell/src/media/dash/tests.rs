@@ -5753,3 +5753,25 @@ fn live_dash_subtitles_skip_404_segment_defer_merge_and_finalize_cached_on_finis
     let _ = server.join();
     let _ = fs::remove_dir_all(dir);
 }
+
+#[test]
+fn dash_subtitle_ffmpeg_command_restricts_file_protocol_and_mov_demuxer() {
+    let command = subtitles::build_dash_subtitle_ffmpeg_command(
+        Path::new("ffmpeg"),
+        Path::new("subtitle.mp4"),
+    );
+    let args: Vec<String> = command
+        .get_args()
+        .map(|arg| arg.to_string_lossy().into_owned())
+        .collect();
+    let proto_pos = args
+        .iter()
+        .position(|arg| arg == "-protocol_whitelist")
+        .expect("-protocol_whitelist missing");
+    assert_eq!(args.get(proto_pos + 1).map(String::as_str), Some("file"));
+    let fmt_pos = args
+        .iter()
+        .position(|arg| arg == "-format_whitelist")
+        .expect("-format_whitelist missing");
+    assert_eq!(args.get(fmt_pos + 1).map(String::as_str), Some("mov"));
+}

@@ -3138,3 +3138,85 @@ fn round3_hot_window_sizing_wheel_helpers_and_power_countdown_reset() {
     assert_eq!((sx, sy, sw, sh), (1574, 864, 330, 160));
     assert_eq!(sy + sh as i32, 776 + 248);
 }
+
+#[test]
+fn known_tasks_resets_cleanly_after_core_restart_and_complete_failure_resets_timer() {
+    crate::offscreen::OffscreenPlatform::init_test();
+
+    // 1. Core restart with rewound sequence or changed PID must drop pre-restart watermarks and tasks.
+    let mut known = KnownTasks::default();
+    known.reset_for_core(vec![hud_snapshot("old-a", "downloading")], 500, Some(1001));
+    assert!(known.apply(
+        501,
+        &CoreEvent::TaskUpdated {
+            snapshot: hud_snapshot("old-a", "completed"),
+        },
+    ));
+    // Core restarts (new PID 2002, sequence rewound to 1, old-a deleted, fresh-b present).
+    known.reset_for_core(vec![hud_snapshot("fresh-b", "queued")], 1, Some(2002));
+    assert_eq!(known.tasks().len(), 1);
+    assert_eq!(known.tasks()[0].task_id, "fresh-b");
+    // Events at sequence 2 on the restarted Core must NOT be dropped by old watermark 500.
+    assert!(known.apply(
+        2,
+        &CoreEvent::TaskUpdated {
+            snapshot: hud_snapshot("fresh-b", "downloading"),
+        },
+    ));
+    assert_eq!(known.tasks()[0].status, "downloading");
+    // Even if the restarted Core already advanced past old snapshot_sequence, PID change resets versions.
+    known.reset_for_core(vec![hud_snapshot("fresh-b", "paused")], 50, Some(3003));
+    assert_eq!(known.tasks()[0].status, "paused");
+
+    // Sequence rewind after streaming from snapshot_sequence == 0 resets even when PID is reused.
+    let mut streamed = KnownTasks::from_snapshot_for_core(Vec::new(), 0, Some(4004));
+    assert!(streamed.apply_for_core(
+        500,
+        &CoreEvent::TaskCreated {
+            snapshot: hud_snapshot("streamed-old", "downloading"),
+        },
+        Some(4004),
+    ));
+    streamed.note_stream_sequence(500);
+    // Stale command reply from dead PID 1001 must be ignored.
+    assert!(!streamed.apply_for_core(
+        600,
+        &CoreEvent::TaskCreated {
+            snapshot: hud_snapshot("stale-pid", "queued"),
+        },
+        Some(1001),
+    ));
+    // Core restarts with reused PID 4004 and sequence rewound to 1.
+    streamed.reset_for_core(vec![hud_snapshot("after-rewind", "queued")], 1, Some(4004));
+    assert_eq!(streamed.tasks().len(), 1);
+    assert_eq!(streamed.tasks()[0].task_id, "after-rewind");
+
+    // 2. CompleteWindow action error resets complete_shown_at so the failure banner isn't dismissed immediately.
+    use slint::ComponentHandle;
+    let complete = crate::CompleteWindow::new().unwrap();
+    complete.set_task_id("done-1".into());
+    complete.set_pending_action("open_file".into());
+    complete.set_action_generation(7);
+    complete.set_action_busy(true);
+    let old_instant = std::time::Instant::now() - std::time::Duration::from_secs(9);
+    let shown_at = std::cell::Cell::new(Some(old_instant));
+    crate::presenter::apply_complete_command_result(
+        &complete,
+        None,
+        &shown_at,
+        true,
+        crate::presenter::CompleteCommandResult {
+            generation: 7,
+            cancel_power: false,
+            confirm_power: false,
+            task_id: Some("done-1".into()),
+            result: Err("file missing".into()),
+        },
+    );
+    assert!(!complete.get_action_text().is_empty());
+    assert!(
+        shown_at.get().expect("shown_at refreshed") > old_instant,
+        "action failure must refresh auto-dismiss timer"
+    );
+    complete.hide().unwrap();
+}

@@ -179,8 +179,13 @@ pub fn merge_webvtt_entries(segments: &[WebVttSegment], media_start: Option<u64>
     lines.join("\n")
 }
 
+/// Maximum ASCII length of a sanitized subtitle sidecar label so
+/// `{video_stem}.{label}.{ext}` leaves ample room under Windows' 255 UTF-16 limit.
+pub(crate) const MAX_SUBTITLE_LABEL_LEN: usize = 48;
+
 /// A label made safe for a file name: ASCII letters, digits, `-` and `_`;
-/// anything else becomes `_`, and leading/trailing separators are dropped.
+/// anything else becomes `_`, leading/trailing separators are dropped,
+/// length is bounded, and Windows reserved DOS device names are prefixed.
 pub(crate) fn sanitize_label(raw: &str, fallback: &str) -> String {
     let mapped: String = raw
         .chars()
@@ -193,10 +198,23 @@ pub(crate) fn sanitize_label(raw: &str, fallback: &str) -> String {
         })
         .collect();
     let trimmed = mapped.trim_matches(|ch| ch == '_' || ch == '.' || ch == '-');
-    if trimmed.is_empty() {
+    let bounded: String = trimmed
+        .chars()
+        .take(MAX_SUBTITLE_LABEL_LEN)
+        .collect::<String>()
+        .trim_matches(|ch| ch == '_' || ch == '.' || ch == '-')
+        .to_string();
+    let candidate = if bounded.is_empty() {
         fallback.to_string()
     } else {
-        trimmed.to_string()
+        bounded
+    };
+    if !candidate.is_empty()
+        && wanguan_client::request_validation::reserved_dos_device_name(&candidate)
+    {
+        format!("sub-{candidate}")
+    } else {
+        candidate
     }
 }
 
@@ -210,9 +228,22 @@ pub(crate) fn unique_subtitle_label(candidates: &[&str], used: &mut BTreeSet<Str
         .find(|label| !label.is_empty())
         .unwrap_or_else(|| "und".to_string());
     let mut label = base.clone();
-    let mut suffix = 2;
+    let mut suffix = 2usize;
     while !used.insert(label.to_ascii_lowercase()) {
-        label = format!("{base}-{suffix}");
+        let suffix_tag = format!("-{suffix}");
+        let prefix_budget = MAX_SUBTITLE_LABEL_LEN.saturating_sub(suffix_tag.len());
+        let prefix = base
+            .chars()
+            .take(prefix_budget)
+            .collect::<String>()
+            .trim_end_matches(['_', '.', '-'])
+            .to_string();
+        let prefix = if prefix.is_empty() {
+            "sub".to_string()
+        } else {
+            prefix
+        };
+        label = format!("{prefix}{suffix_tag}");
         suffix += 1;
     }
     label
@@ -819,6 +850,37 @@ mod tests {
         assert!(
             reset.contains("26:30:42.718 --> 26:30:43.718\nbefore wrap"),
             "{reset}"
+        );
+    }
+
+    #[test]
+    fn sanitize_label_blocks_dos_devices_and_bounds_length() {
+        for reserved in ["CON", "prn", "Aux", "NUL", "COM1", "LPT9"] {
+            let label = sanitize_label(reserved, "und");
+            assert!(
+                !wanguan_client::request_validation::reserved_dos_device_name(&label),
+                "{reserved} sanitized to reserved device name {label:?}"
+            );
+            assert!(label.starts_with("sub-"), "{label:?}");
+        }
+        let long = "a".repeat(180);
+        let bounded = sanitize_label(&long, "und");
+        assert!(bounded.len() <= MAX_SUBTITLE_LABEL_LEN, "{bounded:?}");
+        let mut used = BTreeSet::new();
+        assert_eq!(unique_subtitle_label(&["NUL"], &mut used), "sub-NUL");
+        assert_eq!(unique_subtitle_label(&["nul"], &mut used), "sub-nul-2");
+
+        // Colliding 48-char labels must keep their -2 suffix within MAX_SUBTITLE_LABEL_LEN
+        // so sanitize_label during publication never truncates them into a collision.
+        let mut long_used = BTreeSet::new();
+        let first = unique_subtitle_label(&[&long], &mut long_used);
+        let second = unique_subtitle_label(&[&long], &mut long_used);
+        assert_eq!(first.len(), MAX_SUBTITLE_LABEL_LEN);
+        assert!(second.len() <= MAX_SUBTITLE_LABEL_LEN, "{second:?}");
+        assert!(second.ends_with("-2"), "{second:?}");
+        assert_ne!(
+            sanitize_label(&first, "und"),
+            sanitize_label(&second, "und")
         );
     }
 }

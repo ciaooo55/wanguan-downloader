@@ -375,7 +375,19 @@ pub(super) fn live_subtitle_key(track: &Rendition) -> String {
         return base;
     }
     let digest = crate::crypto_lite::sha256_hex(stable.as_bytes());
-    format!("{base}-{}", &digest[..8])
+    let prefix_budget = crate::media::subtitles::MAX_SUBTITLE_LABEL_LEN.saturating_sub(9);
+    let prefix = base
+        .chars()
+        .take(prefix_budget)
+        .collect::<String>()
+        .trim_end_matches(['_', '.', '-'])
+        .to_string();
+    let prefix = if prefix.is_empty() {
+        "sub".to_string()
+    } else {
+        prefix
+    };
+    format!("{prefix}-{}", &digest[..8])
 }
 
 pub(super) fn capture_live_subtitle_track(

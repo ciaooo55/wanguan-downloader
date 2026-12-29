@@ -457,19 +457,7 @@ impl CoreCoordinator {
         {
             return Ok(None);
         }
-        let filename = if !offer.filename.trim().is_empty() {
-            offer.filename.clone()
-        } else {
-            offer
-                .url
-                .split(['?', '#'])
-                .next()
-                .unwrap_or(&offer.url)
-                .rsplit('/')
-                .find(|part| !part.is_empty())
-                .unwrap_or("download")
-                .to_string()
-        };
+        let filename = offer.filename.trim().to_string();
         let (base_spec, base_explicit_proxy) = match self
             .apply_defaults_to_spec_with_explicit_proxy(
                 TaskSpec {
@@ -729,19 +717,7 @@ impl CoreCoordinator {
             return Err("接管请求不存在或已过期".into());
         };
         let filename = if filename.trim().is_empty() {
-            if offer.filename.trim().is_empty() {
-                offer
-                    .url
-                    .split(['?', '#'])
-                    .next()
-                    .unwrap_or(&offer.url)
-                    .rsplit('/')
-                    .find(|part| !part.is_empty())
-                    .unwrap_or("download")
-                    .to_string()
-            } else {
-                offer.filename.clone()
-            }
+            offer.filename.trim().to_string()
         } else {
             filename
         };

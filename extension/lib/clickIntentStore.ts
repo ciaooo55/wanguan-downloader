@@ -114,7 +114,16 @@ export class ClickIntentStore {
       tabId: optionalNumber(intent.tabId),
       frameId: optionalNumber(intent.frameId),
     }
-    this.intents = normalizeIntents([normalized, ...this.intents], this.now())
+    const existing = normalized.altBypass
+      ? this.intents
+      : this.intents.filter(existingIntent => !(
+        existingIntent.altBypass
+        && existingIntent.at <= normalized.at
+        && existingIntent.tabId === normalized.tabId
+        && existingIntent.frameId === normalized.frameId
+        && pageIdentity(existingIntent.href) === pageIdentity(normalized.href)
+      ))
+    this.intents = normalizeIntents([normalized, ...existing], this.now())
     if (this.hydrated) await this.persist()
   }
 
@@ -135,7 +144,7 @@ export class ClickIntentStore {
 
   async consume(
     download: IntentDownload,
-    options?: { keepAltBypass?: boolean, localExport?: boolean },
+    options?: { keepAltBypass?: boolean, localExport?: boolean, altBypassOnly?: boolean, exactAt?: number },
   ): Promise<DownloadClickIntent | undefined> {
     await this.hydrate()
     const now = this.now()
@@ -147,6 +156,7 @@ export class ClickIntentStore {
       frameId: optionalNumber(download.frameId),
     }
     const matches = this.intents.filter(intent => {
+      if (options?.altBypassOnly && !intent.altBypass) return false
       if (!matchesDownloadClick(intent, normalizedDownload, now)) return false
       if (!normalizedDownload.downloadAttributeOnly) return true
       // 跨域 download 属性会被浏览器忽略，不能据此在响应到达前认定为下载。
@@ -159,7 +169,9 @@ export class ClickIntentStore {
         return false
       }
     })
-    const matched = matches[0]
+    const matched = options?.exactAt !== undefined
+      ? matches.find(intent => intent.at === options.exactAt)
+      : matches[0]
     // 请求链缺少来源时，点击队列也不能按时间猜测另一个标签页或播放器。
     if (!matched || matches.some(intent => intent.tabId !== matched.tabId || intent.frameId !== matched.frameId)) {
       // Waiting for the content-script message is a hot 50 ms poll. Persist
