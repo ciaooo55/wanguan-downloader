@@ -254,9 +254,11 @@ export function parseDashManifest(text: string, baseUrl: string): DashInspection
         const bandwidth = positiveFiniteNumber(candidate.attributes.bandwidth)
         const width = positiveFiniteNumber(candidate.attributes.width)
         const height = positiveFiniteNumber(candidate.attributes.height)
-        const isVideo = mime.includes('video') || width > 0 || height > 0
-          || /\b(?:avc[13]|hev1|hvc1|vp0?[89]|av01|dvh[1e]|dva[1v]|mp4v|vvc1|vvi1|theora)\b/.test(codecs)
         const isNonAudioTextOrImage = mime.includes('text') || mime.includes('image') || mime.includes('ttml') || mime.includes('vtt')
+        const isVideo = !isNonAudioTextOrImage && (
+          mime.includes('video') || width > 0 || height > 0
+          || /\b(?:avc[13]|hev1|hvc1|vp0?[89]|av01|dvh[1e]|dva[1v]|mp4v|vvc1|vvi1|theora)\b/.test(codecs)
+        )
         const isAudio = !isVideo && !isNonAudioTextOrImage && (
           mime.includes('audio')
           || positiveFiniteNumber(candidate.attributes.audiosamplingrate) > 0

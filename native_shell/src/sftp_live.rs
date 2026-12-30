@@ -35,11 +35,11 @@ impl Drop for Transport {
 }
 
 pub(crate) struct LiveSession {
-    // Close the child before dropping the runtime: Windows pipe reads can block
-    // a runtime worker until the other end closes, even on setup failure.
+    // Drop the transport first (closing OpenSSH child pipes), then drop the SFTP
+    // handle while the Tokio runtime is still alive, and finally shut down the runtime.
     _transport: Transport,
-    rt: tokio::runtime::Runtime,
     sftp: RusshSftp,
+    rt: tokio::runtime::Runtime,
     control: PathBuf,
 }
 

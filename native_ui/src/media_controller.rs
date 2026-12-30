@@ -519,6 +519,19 @@ impl MediaController {
         self.active.set(*active);
         *self.task.borrow_mut() = task_id.clone();
         let previous = self.view.borrow().clone();
+        let optimistic_grace = Duration::from_millis(500);
+        let hold_seek = !new_session
+            && (self.seek.get().is_some()
+                || self
+                    .seek_edited_at
+                    .get()
+                    .is_some_and(|at| at.elapsed() < optimistic_grace));
+        let hold_volume = !new_session
+            && (self.volume.get().is_some()
+                || self
+                    .volume_edited_at
+                    .get()
+                    .is_some_and(|at| at.elapsed() < optimistic_grace));
         let expected = previous.position as f64
             + if !previous.paused && !previous.buffering {
                 self.position_updated.get().elapsed().as_secs_f64() * previous.speed as f64
@@ -530,10 +543,14 @@ impl MediaController {
             .borrow()
             .update(crate::player_subtitles::Playback {
                 generation: if *active { *session_generation } else { 0 },
-                position: *position_seconds,
+                position: if hold_seek {
+                    f64::from(previous.position)
+                } else {
+                    *position_seconds
+                },
                 duration: *duration_seconds,
                 paused: *paused,
-                buffering: *buffering || self.pending_subtitle_reset.get().is_some(),
+                buffering: *buffering || hold_seek || self.pending_subtitle_reset.get().is_some(),
                 speed: *speed,
             });
         let audio_changed = tracks
@@ -542,7 +559,7 @@ impl MediaController {
             .position(|track| track.selected)
             .unwrap_or(0) as i32
             != previous.audio_index;
-        if (expected - *position_seconds).abs() > 1.0
+        if (!hold_seek && (expected - *position_seconds).abs() > 1.0)
             || previous.speed != *speed as f32
             || audio_changed
         {
@@ -598,19 +615,6 @@ impl MediaController {
             self.seek_edited_at.set(None);
             self.volume_edited_at.set(None);
         }
-        let optimistic_grace = Duration::from_millis(500);
-        let hold_seek = !new_session
-            && (self.seek.get().is_some()
-                || self
-                    .seek_edited_at
-                    .get()
-                    .is_some_and(|at| at.elapsed() < optimistic_grace));
-        let hold_volume = !new_session
-            && (self.volume.get().is_some()
-                || self
-                    .volume_edited_at
-                    .get()
-                    .is_some_and(|at| at.elapsed() < optimistic_grace));
         let effective_position = if hold_seek {
             f64::from(previous.position)
         } else {
@@ -667,7 +671,8 @@ impl MediaController {
         }
     }
 
-    pub fn response(&self, response: &CorePipeResponse) {
+    pub fn response(&self, response: &CorePipeResponse) -> bool {
+        let mut handled = false;
         let id = match response {
             CorePipeResponse::Events { request_id, .. }
             | CorePipeResponse::PlayerThumbnail { request_id, .. } => Some(*request_id),
@@ -675,6 +680,7 @@ impl MediaController {
             _ => None,
         };
         if id.is_some_and(|id| self.pending_controls.borrow_mut().remove(&id)) {
+            handled = true;
             if let Some(message) = crate::core_feedback::response_error(response) {
                 self.notice(message);
             } else {
@@ -682,8 +688,35 @@ impl MediaController {
             }
         }
         if self.pending_stop.get().is_some() && self.pending_stop.get() == id {
+            handled = true;
             self.pending_stop.set(None);
-            if crate::core_feedback::response_error(response).is_some() {
+            let connection_lost = matches!(
+                response,
+                CorePipeResponse::Error { code, .. } if code == "ui_connection"
+            ) || matches!(
+                response,
+                CorePipeResponse::Events { events, .. }
+                    if events.iter().any(|event| matches!(
+                        &event.event,
+                        CoreEvent::Error { code, .. } if code == "ui_connection"
+                    ))
+            );
+            if connection_lost {
+                // Core 已断连时不要把用户刚关闭的播放器强行重新弹回前台，避免无法关闭窗口。
+                self.closing.set(false);
+                self.active.set(false);
+                self.resyncing.set(false);
+                self.confirmed_host.borrow_mut().take();
+                self.pending_embed.borrow_mut().take();
+                self.pending_thumbnail.set(None);
+                self.set_preview_target(None);
+                if let Some(player) = self.player.borrow().as_ref() {
+                    player.set_options_open(false);
+                    player.set_fullscreen(false);
+                    player.window().set_fullscreen(false);
+                    let _ = player.hide();
+                }
+            } else if crate::core_feedback::response_error(response).is_some() {
                 self.closing.set(false);
                 self.resyncing.set(true);
                 if let Some(player) = self.player.borrow().as_ref() {
@@ -696,14 +729,18 @@ impl MediaController {
         if let Some(id) = id {
             let success = matches!(response, CorePipeResponse::Events { events, .. }
                 if !events.iter().any(|event| matches!(event.event, CoreEvent::Error { .. })));
-            if self.subtitles.borrow().playback_response(id, success) && !success {
-                self.notice(tr!(
-                    "字幕播放控制失败，请手动控制播放",
-                    "Playback control failed. Please control playback manually."
-                ));
+            if self.subtitles.borrow().playback_response(id, success) {
+                handled = true;
+                if !success {
+                    self.notice(tr!(
+                        "字幕播放控制失败，请手动控制播放",
+                        "Playback control failed. Please control playback manually."
+                    ));
+                }
             }
         }
         if self.pending_seek_control.get().is_some() && self.pending_seek_control.get() == id {
+            handled = true;
             self.pending_seek_control.set(None);
             if crate::core_feedback::response_error(response).is_some() && self.seek.get().is_none()
             {
@@ -712,6 +749,7 @@ impl MediaController {
             }
         }
         if self.pending_volume_control.get().is_some() && self.pending_volume_control.get() == id {
+            handled = true;
             self.pending_volume_control.set(None);
             if crate::core_feedback::response_error(response).is_some()
                 && self.volume.get().is_none()
@@ -721,6 +759,7 @@ impl MediaController {
             }
         }
         if self.pending_subtitle_reset.get().is_some() && self.pending_subtitle_reset.get() == id {
+            handled = true;
             self.pending_subtitle_reset.set(None);
             self.subtitles.borrow().suspend();
             if matches!(response, CorePipeResponse::Error { .. }) {
@@ -728,6 +767,7 @@ impl MediaController {
             }
         }
         if self.pending_status.get().is_some() && self.pending_status.get() == id {
+            handled = true;
             self.pending_status.set(None);
         }
         let pending = self
@@ -738,6 +778,7 @@ impl MediaController {
             .cloned();
         let had_pending = pending.is_some();
         if let Some((_, session, host)) = pending {
+            handled = true;
             self.pending_embed.borrow_mut().take();
             let success = matches!(response,CorePipeResponse::Events {events,..} if !events.iter().any(|e|matches!(e.event,CoreEvent::Error {..})));
             if success && session == self.session.get() {
@@ -767,13 +808,14 @@ impl MediaController {
             .get()
             .filter(|(request_id, _, _)| Some(*request_id) == id)
         {
+            handled = true;
             self.pending_thumbnail.set(None);
             if session != self.session.get() || !self.active.get() {
-                return;
+                return true;
             }
             // A late frame only applies while the pointer still hovers that second.
             if self.hover_preview.get() != Some(seconds) {
-                return;
+                return true;
             }
             if let CorePipeResponse::PlayerThumbnail { jpeg_base64, .. } = response {
                 if let Ok(image) = thumbnail(jpeg_base64) {
@@ -788,6 +830,7 @@ impl MediaController {
                 self.embed_error_active.set(true);
             }
         }
+        handled
     }
 
     pub fn resynchronize(&self) {

@@ -904,7 +904,7 @@ impl CastTools {
         }
     }
 
-    pub fn response(self: &Rc<Self>, response: &CorePipeResponse) {
+    pub fn response(self: &Rc<Self>, response: &CorePipeResponse) -> bool {
         if let CorePipeResponse::Settings {
             preferred_cast_device_id,
             ..
@@ -919,10 +919,10 @@ impl CastTools {
             _ => None,
         };
         let Some(kind) = id.and_then(|id| self.pending.borrow_mut().remove(&id)) else {
-            return;
+            return false;
         };
         if matches!(kind, Pending::Discover) && self.scan_started.get().map(|(id, _)| id) != id {
-            return;
+            return true;
         }
         let error = match response {
             CorePipeResponse::Error { message, .. } => Some(message.clone()),
@@ -942,13 +942,13 @@ impl CastTools {
         }
         if let Pending::Connect { push, .. } | Pending::Resolve { push, .. } = &kind {
             if !push.is_empty() && !self.is_current_push(push) {
-                return;
+                return true;
             }
         }
         if let Some(error) = error {
             if matches!(kind, Pending::Status) && self.state.borrow().busy {
                 // A newer user operation owns the progress and error message.
-                return;
+                return true;
             }
             let message = if matches!(response, CorePipeResponse::Error { code, .. } if code == "cast_connection")
                 && matches!(kind, Pending::Connect { .. })
@@ -986,7 +986,7 @@ impl CastTools {
             if push_gone {
                 if let Pending::Resolve { push, status } = &kind {
                     self.finish_push(push, status, None);
-                    return;
+                    return true;
                 }
             }
             if matches!(response, CorePipeResponse::Error { code, .. } if code == "cast_connection")
@@ -995,7 +995,7 @@ impl CastTools {
                 self.restore_current();
                 self.poll_session();
             }
-            return;
+            return true;
         }
         match kind {
             Pending::Connect { push, device } => {
@@ -1073,6 +1073,7 @@ impl CastTools {
             Pending::Control => self.update_state(|st| st.busy = false),
             Pending::Discover | Pending::Status | Pending::Preference => {}
         }
+        true
     }
 
     pub fn resynchronize(&self) {

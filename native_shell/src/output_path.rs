@@ -359,9 +359,9 @@ pub fn typed_output_path(
     let extension = if zip {
         if zip_subtype(&current) {
             current.as_str()
-        } else if zip_subtype(mime_ext) {
+        } else if zip_subtype(mime_ext) && !is_dangerous_executable_extension(mime_ext) {
             mime_ext
-        } else if zip_subtype(&server_ext) {
+        } else if zip_subtype(&server_ext) && !is_dangerous_executable_extension(&server_ext) {
             server_ext.as_str()
         } else {
             "zip"
@@ -535,6 +535,15 @@ pub(crate) fn is_dangerous_executable_extension(ext: &str) -> bool {
             | "shs"
             | "pyz"
             | "pyzw"
+            | "jar"
+            | "msix"
+            | "msixbundle"
+            | "appx"
+            | "appxbundle"
+            | "appinstaller"
+            | "docm"
+            | "xlsm"
+            | "pptm"
     )
 }
 
@@ -1526,6 +1535,50 @@ mod tests {
                 .file_name()
                 .to_string_lossy()
                 .starts_with(".wanguan-stage-")));
+        let _ = fs::remove_dir_all(dir);
+    }
+
+    #[test]
+    fn typed_output_path_blocks_untrusted_zip_promotion_to_executable_or_macro_formats() {
+        let dir = test_dir("zip-subtype-security");
+        fs::create_dir_all(&dir).unwrap();
+        let payload = dir.join("payload.bin");
+        fs::write(&payload, b"PK\x03\x04fake-zip-archive").unwrap();
+        for dangerous in ["payload.jar", "setup.msix", "invoice.docm", "budget.xlsm"] {
+            let resolved = typed_output_path(
+                &payload,
+                &dir.join("download.bin"),
+                "application/octet-stream",
+                &format!("attachment; filename=\"{dangerous}\""),
+            )
+            .unwrap();
+            assert_eq!(
+                resolved.extension().and_then(|e| e.to_str()),
+                Some("zip"),
+                "untrusted Content-Disposition {dangerous} must downgrade to .zip"
+            );
+        }
+        // Safe non-executable Office/document ZIP subtypes still resolve cleanly.
+        let docx = typed_output_path(
+            &payload,
+            &dir.join("report.bin"),
+            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+            "attachment; filename=\"report.docx\"",
+        )
+        .unwrap();
+        assert_eq!(docx.extension().and_then(|e| e.to_str()), Some("docx"));
+        // Explicitly requested .jar URLs preserve their extension.
+        let explicit_jar = typed_output_path(
+            &payload,
+            &dir.join("tool.jar"),
+            "application/java-archive",
+            "attachment; filename=\"tool.jar\"",
+        )
+        .unwrap();
+        assert_eq!(
+            explicit_jar.extension().and_then(|e| e.to_str()),
+            Some("jar")
+        );
         let _ = fs::remove_dir_all(dir);
     }
 }

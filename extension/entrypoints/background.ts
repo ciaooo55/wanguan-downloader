@@ -92,6 +92,8 @@ interface LocalDownloadHandoff {
 const localDownloadHandoffs = new Map<string, LocalDownloadHandoff>()
 let localDownloadsHydration: Promise<void> | undefined
 let localDownloadsPass = false
+let localDownloadsRerunRequested = false
+const queuedLocalDownloadIds = new Set<number>()
 let localDownloadsTimer: ReturnType<typeof setTimeout> | undefined
 let localDownloadsWrite: Promise<unknown> = Promise.resolve()
 
@@ -109,8 +111,12 @@ function isPermanentLocalHandoffFailure(value: unknown, explicitUserAction = fal
 
 function isLocalDownloadHandoffExpired(record: LocalDownloadHandoff, now = Date.now()): boolean {
   if ((record.failureAttempts ?? 0) >= MAX_LOCAL_FAILURE_ATTEMPTS) return true
-  const anchor = record.completedAt ?? record.updatedAt ?? record.createdAt
-  return typeof anchor === 'number' && anchor > 0 && now - anchor >= LOCAL_HANDOFF_MAX_AGE_MS
+  if (typeof record.completedAt === 'number' && record.completedAt > 0
+    && now - record.completedAt >= LOCAL_HANDOFF_MAX_AGE_MS * 4) {
+    return true
+  }
+  const latest = Math.max(record.updatedAt ?? 0, record.completedAt ?? 0, record.createdAt ?? 0)
+  return latest > 0 && now - latest >= LOCAL_HANDOFF_MAX_AGE_MS
 }
 
 async function hydrateLocalDownloads(): Promise<void> {
@@ -376,22 +382,32 @@ async function preserveBrowserDownload(
 }
 
 async function continueLocalDownloadHandoffs(immediateDownloadId?: number): Promise<void> {
-  if (localDownloadsPass) return
+  if (immediateDownloadId !== undefined) {
+    queuedLocalDownloadIds.add(immediateDownloadId)
+  }
+  if (localDownloadsPass) {
+    localDownloadsRerunRequested = true
+    return
+  }
   localDownloadsPass = true
   if (localDownloadsTimer) clearTimeout(localDownloadsTimer)
   localDownloadsTimer = undefined
   try {
-    await hydrateLocalDownloads()
-    for (const record of localDownloadHandoffs.values()) {
-      const explicitUserAction = Boolean(record.explicitUserAction || record.intent?.ctrlForce)
-      if (isLocalDownloadHandoffExpired(record)) {
-        localDownloadHandoffs.delete(record.requestId)
-        await persistLocalDownloads()
-        continue
-      }
-      if (immediateDownloadId !== undefined && record.downloadId === immediateDownloadId) {
-        delete record.retryAt
-      }
+    do {
+      localDownloadsRerunRequested = false
+      const immediateIds = new Set(queuedLocalDownloadIds)
+      queuedLocalDownloadIds.clear()
+      await hydrateLocalDownloads()
+      for (const record of localDownloadHandoffs.values()) {
+        const explicitUserAction = Boolean(record.explicitUserAction || record.intent?.ctrlForce)
+        if (isLocalDownloadHandoffExpired(record)) {
+          localDownloadHandoffs.delete(record.requestId)
+          await persistLocalDownloads()
+          continue
+        }
+        if (immediateIds.has(record.downloadId)) {
+          delete record.retryAt
+        }
       if (record.retryAt && record.retryAt > Date.now()) continue
       try {
         const item = await findLocalBrowserDownload(record)
@@ -507,6 +523,7 @@ async function continueLocalDownloadHandoffs(immediateDownloadId?: number): Prom
         record.handoffId ??= String(handoff.id)
         const readiness = localFileTaskReadiness(handoff)
         if (readiness === 'waiting') {
+          record.updatedAt = Date.now()
           if (handoff.status === 'pending') {
             // 等待用户确认的时间不计入后台复制的轮询预算。
             record.retryAt = Date.now() + (record.waitPolls === undefined ? 120 : 900)
@@ -554,6 +571,7 @@ async function continueLocalDownloadHandoffs(immediateDownloadId?: number): Prom
         console.warn('Wanguan Downloader local file handoff awaits desktop', error)
       }
     }
+    } while (localDownloadsRerunRequested || queuedLocalDownloadIds.size > 0)
   } finally {
     localDownloadsPass = false
     if (localDownloadHandoffs.size) {
@@ -3917,9 +3935,39 @@ export default defineBackground(() => {
       return true
     }
     if (message?.type === 'handoff-status') {
-      void native({ op: 'handoff_status', handoff_id: String(message.handoffId || '') }, 2_500)
-        .then(response => sendResponse(response))
-        .catch(error => sendResponse({ ok: false, error: errorText(error) }))
+      const senderTabId = pageSender ? firstValidDownloadIdentity(sender.tab?.id) : undefined
+      if (pageSender && senderTabId === undefined) {
+        sendResponse({ ok: false, error: '无法确认当前标签页身份' })
+        return false
+      }
+      const id = String(message.handoffId || '').trim()
+      void (async () => {
+        await hydrateHandoffTracker()
+        const tracked = id ? trackedHandoffs.get(id) : undefined
+        if (pageSender && tracked && tracked.tabId !== senderTabId) {
+          sendResponse({ ok: false, error: '无权读取其他标签页的下载状态' })
+          return
+        }
+        if (tracked && (tracked.status === 'accepted' || tracked.status === 'rejected' || tracked.status === 'canceled')) {
+          sendResponse({
+            ok: true,
+            handoff: {
+              id: tracked.id,
+              status: tracked.status,
+              presentation: tracked.presentation,
+              task_status: tracked.taskStatus,
+              task_error_code: tracked.taskErrorCode,
+            },
+          })
+          return
+        }
+        const response = await native({ op: 'handoff_status', handoff_id: id }, 2_500)
+        if (tracked && response?.ok && response.handoff?.id === id) {
+          await recordHandoffStatus(tracked, response.handoff)
+          await persistHandoffTracker()
+        }
+        sendResponse(response)
+      })().catch(error => sendResponse({ ok: false, error: errorText(error) }))
       return true
     }
     if (message?.type === 'handoff-status-batch') {

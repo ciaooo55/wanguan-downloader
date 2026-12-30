@@ -3678,6 +3678,7 @@ fn player_rapid_volume_and_seek_updates_state_optimistically_without_dropping_st
             id
         }),
     );
+    *workbench.media.borrow_mut() = Some(Rc::clone(&controller));
     let session_event = |seq: u64, pos: f64, vol: f64| -> EventEnvelope {
         serde_json::from_value(serde_json::json!({
             "sequence": seq,
@@ -3734,6 +3735,55 @@ fn player_rapid_volume_and_seek_updates_state_optimistically_without_dropping_st
     controller.resynchronize();
     controller.event(&session_event(4, 46.0, 60.0));
     assert_eq!(player.get_state().volume, 60.0);
+
+    // 1. Sub-controller error (media seek/control failure) must NOT leak into main Workbench banner.
+    let sent_before = sent.borrow().len();
+    player.invoke_action("pause".into());
+    let pause_req_id = sent
+        .borrow()
+        .iter()
+        .skip(sent_before)
+        .find_map(|req| match req {
+            CorePipeRequest::PlayerControl { request_id, .. } => Some(*request_id),
+            _ => None,
+        })
+        .expect("pause PlayerControl request");
+    workbench.response(CorePipeResponse::Error {
+        request_id: Some(pause_req_id),
+        code: "command_failed".into(),
+        message: "播放器暂时繁忙".into(),
+    });
+    assert!(
+        workbench.window.get_notice().is_empty(),
+        "media-owned error must not leak into Workbench notice banner: {:?}",
+        workbench.window.get_notice()
+    );
+    assert_eq!(player.get_notice().as_str(), "播放器暂时繁忙");
+
+    // 2. Dead-Core `ui_connection` failure on stop must NOT resurrect/re-show the hidden player.
+    let sent_before_stop = sent.borrow().len();
+    player.invoke_action("stop".into());
+    assert!(!player.window().is_visible());
+    let stop_req_id = sent
+        .borrow()
+        .iter()
+        .skip(sent_before_stop)
+        .find_map(|req| match req {
+            CorePipeRequest::PlayerControl {
+                request_id, action, ..
+            } if action == "stop" => Some(*request_id),
+            _ => None,
+        })
+        .expect("stop PlayerControl request");
+    workbench.response(CorePipeResponse::Error {
+        request_id: Some(stop_req_id),
+        code: "ui_connection".into(),
+        message: "下载引擎已断开".into(),
+    });
+    assert!(
+        !player.window().is_visible(),
+        "player window must stay hidden after stop fails with ui_connection"
+    );
 
     let _ = player.hide();
     workbench.window.hide().unwrap();

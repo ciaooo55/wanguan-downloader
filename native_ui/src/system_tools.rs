@@ -1027,13 +1027,15 @@ impl SystemTools {
         self.show_decision();
     }
 
-    pub fn response(self: &Rc<Self>, response: &CorePipeResponse) {
+    pub fn response(self: &Rc<Self>, response: &CorePipeResponse) -> bool {
+        let mut handled = false;
         let id = match response {
             CorePipeResponse::Events { request_id, .. } => Some(*request_id),
             CorePipeResponse::Error { request_id, .. } => *request_id,
             _ => None,
         };
         if self.decision_request.get().is_some() && id == self.decision_request.get() {
+            handled = true;
             self.decision_request.set(None);
             self.set_decision_busy(false);
             let error = match response {
@@ -1064,11 +1066,13 @@ impl SystemTools {
                 message,
                 ..
             } if self.pending.borrow_mut().remove(id) => {
+                handled = true;
                 self.finish_request(*id, Some(message));
             }
             CorePipeResponse::Events { request_id, events }
                 if self.pending.borrow_mut().remove(request_id) =>
             {
+                handled = true;
                 let error = events.iter().find_map(|e| match &e.event {
                     CoreEvent::Error { message, .. } => Some(message.as_str()),
                     _ => None,
@@ -1080,8 +1084,9 @@ impl SystemTools {
                 items,
                 next,
             } if self.pending.borrow_mut().remove(request_id) => {
+                handled = true;
                 if self.handoff_request.get() != Some(*request_id) {
-                    return;
+                    return true;
                 }
                 self.handoff_request.set(None);
                 *self.handoffs.borrow_mut() = if items.is_empty() {
@@ -1109,6 +1114,7 @@ impl SystemTools {
             }
             _ => {}
         }
+        handled
     }
 
     pub fn resynchronize(&self) {

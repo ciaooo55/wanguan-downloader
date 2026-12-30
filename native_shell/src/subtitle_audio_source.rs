@@ -396,6 +396,9 @@ fn build_ffmpeg_decode_command(
     http_proxy: Option<&str>,
     no_proxy: &str,
 ) -> Result<Command, String> {
+    if !position.is_finite() || position < 0.0 || !seconds.is_finite() || seconds <= 0.0 {
+        return Err("音轨截取时间范围无效".into());
+    }
     let mut command = Command::new(ffmpeg);
     for key in [
         "http_proxy",
@@ -447,6 +450,9 @@ fn build_ffmpeg_decode_command(
         // 站点可能以 jpeg/bin 命名音视频分片；输入协议仍限定 HTTP(S)，不开放本地文件。
         command.args(["-f", "hls"]);
         crate::media::hls_input_options(&mut command);
+    } else {
+        // 非 HLS 音轨仅允许单文件封装解复用，阻止恶意服务端伪装播放列表触发额外网络请求。
+        command.args(["-format_whitelist", crate::media::SINGLE_FILE_DEMUXERS]);
     }
     for (key, option) in [("referer", "-referer"), ("user_agent", "-user_agent")] {
         if let Some(value) = source[key].as_str().filter(|v| !v.is_empty()) {
@@ -1009,5 +1015,54 @@ mod tests {
         assert_eq!(bypassed_proxy, crate::net_policy::DIRECT_PROXY_SENTINEL);
         assert_eq!(bypassed_policy.proxy_mode, "manual");
         assert_eq!(bypassed_policy.proxy_url, "http://127.0.0.1:9999");
+    }
+
+    #[test]
+    fn non_hls_audio_decode_enforces_single_file_format_whitelist_and_finite_window() {
+        let source = json!({
+            "url": "https://cdn.example/audio.mp4",
+            "resource_kind": "file",
+            "mime_type": "audio/mp4"
+        });
+        let cmd = build_ffmpeg_decode_command(
+            std::path::Path::new("ffmpeg"),
+            &source,
+            "https://cdn.example/audio.mp4",
+            12.0,
+            6.0,
+            None,
+            "127.0.0.0/8",
+        )
+        .unwrap();
+        let args: Vec<String> = cmd
+            .get_args()
+            .map(|a| a.to_string_lossy().into_owned())
+            .collect();
+        let fmt_pos = args
+            .iter()
+            .position(|a| a == "-format_whitelist")
+            .expect("non-HLS subtitle audio decode must specify -format_whitelist");
+        assert_eq!(args[fmt_pos + 1], crate::media::SINGLE_FILE_DEMUXERS);
+
+        for (pos, dur) in [
+            (f64::NAN, 5.0),
+            (-1.0, 5.0),
+            (0.0, 0.0),
+            (0.0, f64::INFINITY),
+        ] {
+            assert!(
+                build_ffmpeg_decode_command(
+                    std::path::Path::new("ffmpeg"),
+                    &source,
+                    "https://cdn.example/audio.mp4",
+                    pos,
+                    dur,
+                    None,
+                    "127.0.0.0/8",
+                )
+                .is_err(),
+                "invalid window ({pos}, {dur}) must be rejected"
+            );
+        }
     }
 }

@@ -130,6 +130,35 @@ export default defineContentScript({
       const right = pageKey(targetUrl)
       return left === right || sameSiteVideoIdentity(left, right)
     }
+    const activeTimeouts = new Set<number>()
+    const activeAnimationFrames = new Set<number>()
+    const scheduleTimeout = (callback: () => void, delayMs: number): number => {
+      const id = window.setTimeout(() => {
+        activeTimeouts.delete(id)
+        if (!ctx.isInvalid) callback()
+      }, delayMs)
+      activeTimeouts.add(id)
+      return id
+    }
+    const cancelScheduledTimeout = (id: number | null | undefined) => {
+      if (id == null) return
+      activeTimeouts.delete(id)
+      window.clearTimeout(id)
+    }
+    const scheduleAnimationFrame = (callback: FrameRequestCallback): number => {
+      const id = window.requestAnimationFrame(time => {
+        activeAnimationFrames.delete(id)
+        if (!ctx.isInvalid) callback(time)
+      })
+      activeAnimationFrames.add(id)
+      return id
+    }
+    ctx.onInvalidated(() => {
+      for (const id of activeTimeouts) window.clearTimeout(id)
+      activeTimeouts.clear()
+      for (const id of activeAnimationFrames) window.cancelAnimationFrame(id)
+      activeAnimationFrames.clear()
+    })
     const earlyResourceEvents: Array<{ url: string; mimeType?: string; audioUrl?: string; inspection?: Partial<MediaResource>; siteVideoId?: string; sourcePageUrl?: string; responseIdentity?: Record<string, string> }> = []
     const earlyMseEvents: Array<{ blobUrl: string; mediaUrl: string; purpose?: 'mse' | 'download'; sourcePageUrl?: string }> = []
     const earlyRuntimeMessages: Array<{ message: any; sendResponse?: (value?: unknown) => void }> = []
@@ -184,7 +213,11 @@ export default defineContentScript({
       if (kind === 'captured-resource' && !message.resource?.url) return
       const expectsResponse = kind !== 'captured-resource'
       earlyRuntimeMessages.push({ message, sendResponse: expectsResponse ? sendResponse : undefined })
-      if (earlyRuntimeMessages.length > 100) earlyRuntimeMessages.splice(0, earlyRuntimeMessages.length - 100)
+      while (earlyRuntimeMessages.length > 100) {
+        const dropIndex = earlyRuntimeMessages.findIndex(entry => !entry.sendResponse)
+        const [evicted] = earlyRuntimeMessages.splice(dropIndex >= 0 ? dropIndex : 0, 1)
+        try { evicted?.sendResponse?.({ ok: false }) } catch {}
+      }
       requestActivation()
       if (expectsResponse) return true
     }
@@ -202,7 +235,12 @@ export default defineContentScript({
     browser.runtime.onMessage.addListener(earlyRuntimeListener)
     browser.runtime.onMessage.addListener(srcdocPartitionContextListener)
     ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(srcdocPartitionContextListener))
-    ctx.onInvalidated(() => browser.runtime.onMessage.removeListener(earlyRuntimeListener))
+    ctx.onInvalidated(() => {
+      browser.runtime.onMessage.removeListener(earlyRuntimeListener)
+      for (const entry of earlyRuntimeMessages.splice(0)) {
+        try { entry.sendResponse?.({ ok: false }) } catch {}
+      }
+    })
     const activationRootCleanups = new Map<Document | ShadowRoot, { observer: MutationObserver | null; ac: AbortController }>()
     let activated = false
     let pruneActivationRootsTimer: number | null = null
@@ -218,7 +256,7 @@ export default defineContentScript({
     }
     const schedulePruneActivationRoots = () => {
       if (pruneActivationRootsTimer !== null || activationRootCleanups.size <= 1) return
-      pruneActivationRootsTimer = ctx.setTimeout(pruneDisconnectedActivationRoots, 250)
+      pruneActivationRootsTimer = scheduleTimeout(pruneDisconnectedActivationRoots, 250)
     }
     ctx.onInvalidated(() => {
       if (pruneActivationRootsTimer !== null) {
@@ -760,7 +798,7 @@ export default defineContentScript({
         handle.removeEventListener('lostpointercapture', finish)
         if (handle.hasPointerCapture?.(event.pointerId)) handle.releasePointerCapture?.(event.pointerId)
         panelPosition = { x: wrap.offsetLeft, y: wrap.offsetTop }
-        ctx.setTimeout(() => { dragged = false }, 0)
+        scheduleTimeout(() => { dragged = false }, 0)
       }
       ctx.addEventListener(window, 'pointermove', move)
       ctx.addEventListener(window, 'pointerup', finish)
@@ -828,8 +866,8 @@ export default defineContentScript({
     }
 
     const sendResetTracker = createSendResetTracker({
-      setTimeout: (callback, delayMs) => ctx.setTimeout(callback, delayMs),
-      clearTimeout: handle => clearTimeout(handle),
+      setTimeout: (callback, delayMs) => scheduleTimeout(callback, delayMs),
+      clearTimeout: handle => cancelScheduledTimeout(handle as number),
     })
 
     const sendResource = (resource: MediaResource, button: HTMLButtonElement, forceResend = false) => {
@@ -1161,7 +1199,7 @@ export default defineContentScript({
         hover.style.width = `${hoverWidth}px`
         const relativeLeft = Math.max(8 - groupRect.left, Math.min(0, innerWidth - 8 - hoverWidth - groupRect.left))
         hover.style.left = `${relativeLeft}px`
-        ctx.requestAnimationFrame(() => {
+        scheduleAnimationFrame(() => {
           const hoverHeight = hover.offsetHeight || 160
           hover.classList.toggle('above', groupRect.bottom + 6 + hoverHeight > innerHeight - 8 && groupRect.top >= hoverHeight + 8)
         })
@@ -1339,7 +1377,7 @@ export default defineContentScript({
       if (prefersReducedMotion()) {
         group.classList.add('visible')
       } else {
-        ctx.requestAnimationFrame(() => {
+        scheduleAnimationFrame(() => {
           if (group.isConnected && group.getAttribute('data-leaving') !== '1') {
             group.classList.add('visible')
             if (hover.isConnected) positionHover()
@@ -1640,8 +1678,8 @@ export default defineContentScript({
             group.setAttribute('data-leaving', '1')
             group.classList.remove('visible', 'hover-open')
             if (state) {
-              if (state.removeTimer) clearTimeout(state.removeTimer)
-              state.removeTimer = ctx.setTimeout(() => {
+              if (state.removeTimer) cancelScheduledTimeout(state.removeTimer)
+              state.removeTimer = scheduleTimeout(() => {
                 state.removeTimer = null
                 if (group.getAttribute('data-leaving') === '1') group.remove()
               }, 190)
@@ -2123,7 +2161,7 @@ export default defineContentScript({
     let renderFrame = 0
     const scheduleRender = () => {
       if (renderFrame || ctx.isInvalid) return
-      renderFrame = ctx.requestAnimationFrame(() => {
+      renderFrame = scheduleAnimationFrame(() => {
         renderFrame = 0
         render()
       })
@@ -2131,7 +2169,7 @@ export default defineContentScript({
     let positionFrame = 0
     const scheduleVideoButtons = () => {
       if (positionFrame || ctx.isInvalid) return
-      positionFrame = ctx.requestAnimationFrame(() => {
+      positionFrame = scheduleAnimationFrame(() => {
         positionFrame = 0
         updateHoveredPlayer()
         updateVideoButtons()
@@ -2216,7 +2254,8 @@ export default defineContentScript({
     }
     const syncOverlayHostContainer = () => {
       const fullscreen = document.fullscreenElement
-      const targetContainer = fullscreen && fullscreen.tagName !== 'VIDEO'
+      const replacedTag = fullscreen && /^(?:VIDEO|IFRAME|OBJECT|EMBED|CANVAS|IMG)$/i.test(fullscreen.tagName)
+      const targetContainer = fullscreen && !replacedTag
         ? (fullscreen.shadowRoot || fullscreen)
         : (document.body || document.documentElement)
       if (targetContainer && ui.shadowHost.parentNode !== targetContainer) {
@@ -2567,7 +2606,7 @@ export default defineContentScript({
     }
     const schedulePruneShadowRoots = () => {
       if (pruneShadowRootsTimer !== null || !knownShadowRoots.size) return
-      pruneShadowRootsTimer = ctx.setTimeout(pruneDisconnectedShadowRoots, 250)
+      pruneShadowRootsTimer = scheduleTimeout(pruneDisconnectedShadowRoots, 250)
     }
     ctx.onInvalidated(() => {
       if (pruneShadowRootsTimer !== null) {

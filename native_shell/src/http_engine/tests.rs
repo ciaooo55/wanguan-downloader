@@ -7697,3 +7697,18 @@ fn persist_range_progress_retains_pending_ranges_when_commit_fails() {
     assert!(completed.pending.lock().unwrap().is_empty());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn validate_post_body_path_rejects_stdin_directories_and_oversized_files() {
+    let dir = std::env::temp_dir().join(format!("wanguan-post-body-{}", std::process::id()));
+    fs::create_dir_all(&dir).unwrap();
+    let stdin_job = post_test_job("https://cdn.test/upload".into(), PathBuf::from("-"));
+    assert!(validate_post_body_path(&stdin_job).is_err());
+    let dir_job = post_test_job("https://cdn.test/upload".into(), dir.clone());
+    assert!(validate_post_body_path(&dir_job).is_err());
+    let ok_path = dir.join("body.bin");
+    fs::write(&ok_path, b"hello=world").unwrap();
+    let ok_job = post_test_job("https://cdn.test/upload".into(), ok_path);
+    assert!(validate_post_body_path(&ok_job).is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}

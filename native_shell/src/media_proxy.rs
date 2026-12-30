@@ -689,16 +689,47 @@ fn rewrite_hls_with_hints(
             let tag_uri_is_playlist = trimmed.starts_with("#EXT-X-I-FRAME-STREAM-INF:")
                 || trimmed.starts_with("#EXT-X-MEDIA:");
             // Covers keys, maps, alternate tracks and LL-HLS hints without dropping tags.
+            // Scan case-insensitively and tolerate ASCII whitespace after `,` / `:` or around `=`
+            // so attributes like `#EXT-X-KEY:METHOD=AES-128, URI="..."` can never bypass proxying.
+            let bytes = line.as_bytes();
             let mut pos = 0;
-            while let Some(i) = line[pos..].find("URI=\"") {
-                let start = pos + i + 5;
-                if start > 5 && !matches!(line.as_bytes()[start - 6], b':' | b',') {
-                    pos = start;
+            let mut in_quotes = false;
+            while pos < bytes.len() {
+                if bytes[pos] == b'"' {
+                    in_quotes = !in_quotes;
+                    pos += 1;
                     continue;
                 }
-                let end = start + line[start..].find('"').ok_or("HLS URI 未闭合")?;
-                edits.push((start..end, &line[start..end], tag_uri_is_playlist));
-                pos = end + 1;
+                if !in_quotes
+                    && pos + 3 < bytes.len()
+                    && bytes[pos..pos + 3].eq_ignore_ascii_case(b"uri")
+                {
+                    let prev = bytes[..pos]
+                        .iter()
+                        .rposition(|b| !b.is_ascii_whitespace())
+                        .map(|idx| bytes[idx]);
+                    if matches!(prev, Some(b':' | b',')) {
+                        let mut cursor = pos + 3;
+                        while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                            cursor += 1;
+                        }
+                        if cursor < bytes.len() && bytes[cursor] == b'=' {
+                            cursor += 1;
+                            while cursor < bytes.len() && bytes[cursor].is_ascii_whitespace() {
+                                cursor += 1;
+                            }
+                            if cursor < bytes.len() && bytes[cursor] == b'"' {
+                                let start = cursor + 1;
+                                let end =
+                                    start + line[start..].find('"').ok_or("HLS URI 未闭合")?;
+                                edits.push((start..end, &line[start..end], tag_uri_is_playlist));
+                                pos = end + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+                pos += 1;
             }
         }
         let mut from = 0;

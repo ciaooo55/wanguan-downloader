@@ -238,6 +238,7 @@ pub(super) fn fetch_via_curl_impersonate(
                 ));
             }
         }
+        validate_post_body_path(job)?;
         command.args(curl_request_args(job, headers));
         let proxy_config = apply_curl_proxy_args(&mut command, &proxy_plan);
         let quiet_stderr = proxy_config.is_some();

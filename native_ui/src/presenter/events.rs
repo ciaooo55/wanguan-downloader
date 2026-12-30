@@ -262,15 +262,27 @@ pub(crate) fn event_loop(
                     .ok()
                     .and_then(|value| value.clone());
                 if let Some(handoff_id) = active {
-                    if client
-                        .command(CoreCommand::PresentHandoff {
+                    let lease_result = client.request(&CorePipeRequest::Command {
+                        request_id: 1,
+                        command: CoreCommand::PresentHandoff {
                             handoff_id: handoff_id.clone(),
                             ok: true,
                             presenter_id: presenter_id().into(),
-                        })
-                        .is_err()
-                    {
+                        },
+                    });
+                    let (hide_stale, transport_broken) = match lease_result {
+                        Ok(CorePipeResponse::Events { events, .. }) => (
+                            events
+                                .iter()
+                                .any(|e| matches!(e.event, CoreEvent::Error { .. })),
+                            false,
+                        ),
+                        Ok(CorePipeResponse::Error { .. }) => (true, false),
+                        Ok(_) | Err(_) => (true, true),
+                    };
+                    if hide_stale {
                         // 续期返回时，界面可能已切换到下一条，不能误关新窗口。
+                        // 若仅是 Core 业务拒绝（如该交接刚刚已被确认或过期），不要断开健康事件流。
                         let active = Arc::clone(&state.active_handoff);
                         let _ = confirm.upgrade_in_event_loop(move |item| {
                             if let Ok(mut value) = active.lock() {
@@ -281,7 +293,9 @@ pub(crate) fn event_loop(
                             }
                             let _ = item.hide();
                         });
-                        break;
+                        if transport_broken {
+                            break;
+                        }
                     }
                 } else if state
                     .pending

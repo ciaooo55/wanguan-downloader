@@ -175,7 +175,9 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
         use slint::winit_030::{winit, EventResult, WinitWindowAccessor};
         use windows_sys::Win32::Foundation::POINT;
         use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
-        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture};
+        use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+            GetCapture, ReleaseCapture, SetCapture,
+        };
         use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
         use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 
@@ -219,6 +221,46 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
         // 也避免拦截 CursorMoved 后 Winit 默认滚轮/右键事件退回陈旧的 (0, 0) 坐标。
         let cursor_position = std::cell::Cell::new(None::<slint::LogicalPosition>);
         let left_pressed = std::cell::Cell::new(false);
+        let release_left_drag = |window: &slint::Window,
+                                 left_pressed: &std::cell::Cell<bool>,
+                                 cursor_position: &std::cell::Cell<
+            Option<slint::LogicalPosition>,
+        >,
+                                 call_release_capture: bool| {
+            if left_pressed.replace(false) {
+                if call_release_capture {
+                    // SAFETY: `ReleaseCapture` takes no pointer arguments and releases mouse
+                    // capture held by the calling GUI thread, if any.
+                    unsafe {
+                        ReleaseCapture();
+                    }
+                }
+                // 失焦或非激活浮窗捕获被系统收回后不会再收到 WM_LBUTTONUP；派发窗外释放与离开事件，
+                // 解除 Slint 内已抓取的拖窗/按钮状态，同时避免在原按钮位置误触点击。
+                let _ = window.try_dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                    position: slint::LogicalPosition::new(-1.0, -1.0),
+                    button: slint::platform::PointerEventButton::Left,
+                });
+                let _ = window.try_dispatch_event(slint::platform::WindowEvent::PointerExited);
+                window.request_redraw();
+            }
+            cursor_position.set(None);
+        };
+        let capture_lost = |window: &slint::Window| -> bool {
+            window
+                .with_winit_window(|native| {
+                    let RawWindowHandle::Win32(handle) = native.window_handle().ok()?.as_raw()
+                    else {
+                        return None;
+                    };
+                    let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+                    // SAFETY: `GetCapture` takes no arguments and returns the HWND currently
+                    // holding mouse capture on this GUI thread (or null).
+                    Some(unsafe { GetCapture() } != hwnd)
+                })
+                .flatten()
+                .unwrap_or(false)
+        };
         window.on_winit_window_event(move |window, event| {
             if matches!(
                 event,
@@ -228,6 +270,9 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
                 round_native_window(window);
             }
             if let winit::event::WindowEvent::CursorMoved { position, .. } = event {
+                if left_pressed.get() && capture_lost(window) {
+                    release_left_drag(window, &left_pressed, &cursor_position, false);
+                }
                 let scale = window.scale_factor().max(0.1);
                 let position = slint::LogicalPosition::new(
                     position.x as f32 / scale,
@@ -240,6 +285,10 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
             }
             if matches!(event, winit::event::WindowEvent::CursorLeft { .. }) {
                 if left_pressed.get() {
+                    if capture_lost(window) {
+                        release_left_drag(window, &left_pressed, &cursor_position, false);
+                        return EventResult::Propagate;
+                    }
                     // 鼠标已捕获，离开窗口不代表取消拖动；Winit 的默认按下状态被拦截了。
                     return EventResult::PreventDefault;
                 }
@@ -247,23 +296,7 @@ pub(crate) fn correct_native_click_position(window: &slint::Window) {
                 return EventResult::Propagate;
             }
             if matches!(event, winit::event::WindowEvent::Focused(false)) {
-                if left_pressed.replace(false) {
-                    // SAFETY: `ReleaseCapture` takes no pointer arguments and releases mouse
-                    // capture held by the calling GUI thread, if any.
-                    unsafe {
-                        ReleaseCapture();
-                    }
-                    // 失焦释放捕获后系统不会再投递 WM_LBUTTONUP；派发窗外释放与离开事件，
-                    // 解除 Slint 内已抓取的拖窗/按钮状态，同时避免在原按钮位置误触点击。
-                    let _ =
-                        window.try_dispatch_event(slint::platform::WindowEvent::PointerReleased {
-                            position: slint::LogicalPosition::new(-1.0, -1.0),
-                            button: slint::platform::PointerEventButton::Left,
-                        });
-                    let _ = window.try_dispatch_event(slint::platform::WindowEvent::PointerExited);
-                    window.request_redraw();
-                }
-                cursor_position.set(None);
+                release_left_drag(window, &left_pressed, &cursor_position, true);
                 return EventResult::Propagate;
             }
             if let winit::event::WindowEvent::MouseWheel { delta, .. } = event {

@@ -208,17 +208,18 @@ impl Workbench {
                 }
             }
         }
+        let mut sub_handled = false;
         if let Some(media) = self.media.borrow().as_ref() {
-            media.response(&response);
+            sub_handled |= media.response(&response);
         }
         if let Some(system) = self.system.borrow().as_ref() {
-            system.response(&response);
+            sub_handled |= system.response(&response);
         }
         if let Some(service) = self.service_settings.borrow().as_ref() {
-            service.response(&response);
+            sub_handled |= service.response(&response);
         }
         if let Some(cast) = self.cast.borrow().as_ref() {
-            cast.response(&response);
+            sub_handled |= cast.response(&response);
         }
         match response {
             CorePipeResponse::Events { request_id, events } => {
@@ -566,7 +567,9 @@ impl Workbench {
                 } {
                     self.sync_speed_limit_pill(rollback_enabled, rollback_kib);
                 }
-                self.show_notice("error", message.clone());
+                if !sub_handled || code == "ui_connection" {
+                    self.show_notice("error", message.clone());
+                }
                 let details_request = request_id
                     .and_then(|req_id| self.details_requests.borrow_mut().remove(&req_id));
                 if let Some(req_id) = request_id {

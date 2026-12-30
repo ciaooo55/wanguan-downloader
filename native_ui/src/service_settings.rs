@@ -218,7 +218,7 @@ impl ServiceSettings {
         Ok(())
     }
 
-    pub fn response(&self, response: &CorePipeResponse) {
+    pub fn response(&self, response: &CorePipeResponse) -> bool {
         let id = match response {
             CorePipeResponse::Subtitle { request_id, .. }
             | CorePipeResponse::Settings { request_id, .. }
@@ -227,7 +227,7 @@ impl ServiceSettings {
             _ => None,
         };
         if id.is_none() || id != self.pending.get() {
-            return;
+            return false;
         }
         self.pending.set(None);
         self.window.set_busy(false);
@@ -236,7 +236,7 @@ impl ServiceSettings {
                 if let Err(message) = subtitle_result(result) {
                     self.window.set_status_tone("error".into());
                     self.window.set_status(message.into());
-                    return;
+                    return true;
                 }
                 self.clear_secrets();
                 self.window.set_loaded(true);
@@ -312,6 +312,7 @@ impl ServiceSettings {
                     .set_status(tr!("凭据已保存", "Credentials saved").into())
             }
         }
+        true
     }
 }
 

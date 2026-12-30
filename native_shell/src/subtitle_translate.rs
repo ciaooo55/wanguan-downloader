@@ -1064,8 +1064,22 @@ async fn run(
                 }
                 continue;
             }
+            if state.lock().unwrap_or_else(|e| e.into_inner()).status == "stopped" {
+                let _ = socket.close(None).await;
+                return Ok(());
+            }
+            if reset_rx.has_changed().unwrap_or(false) {
+                let next = *reset_rx.borrow_and_update();
+                if next > epoch {
+                    epoch = next;
+                    drain_stale_input(&mut input, &mut pending_input, epoch);
+                    let _ = socket.close(None).await;
+                    continue 'connection;
+                }
+            }
+            // Fair select prevents high-frequency audio sends from starving incoming WebSocket
+            // replies, pings/heartbeats, or stop notifications (which otherwise risk TCP deadlock).
             tokio::select! {
-                biased;
                 changed = reset_rx.changed() => {
                     if changed.is_err() { return Ok(()); }
                     let next = *reset_rx.borrow_and_update();

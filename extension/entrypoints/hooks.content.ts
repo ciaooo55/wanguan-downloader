@@ -299,21 +299,32 @@ export default defineContentScript({
     }
     try {
       const OriginalBlob = window.Blob
-      window.Blob = class extends OriginalBlob {
-        constructor(parts?: BlobPart[], options?: BlobPropertyBag) {
-          super(parts as BlobPart[], options)
-          const source = inheritHttpBufferSource(parts as unknown[], value => bufferSources.get(value))
-          if (source) rememberBufferSource(this, source)
-        }
-      } as typeof Blob
+      const BlobProxy: typeof Blob = new Proxy(OriginalBlob, {
+        construct(target, args, newTarget) {
+          // Use Proxy instead of `class extends OriginalBlob` so native browser
+          // Blobs (from fetch().blob(), canvas.toBlob, XHR, etc.) still satisfy
+          // `blob instanceof window.Blob === true` across all websites.
+          const instance = Reflect.construct(target, args, newTarget === BlobProxy ? target : newTarget)
+          try {
+            const source = inheritHttpBufferSource(args[0] as unknown[], value => bufferSources.get(value))
+            if (source) rememberBufferSource(instance, source)
+          } catch {}
+          return instance
+        },
+      })
+      window.Blob = BlobProxy
       const OriginalFile = window.File
-      window.File = class extends OriginalFile {
-        constructor(parts: BlobPart[], name: string, options?: FilePropertyBag) {
-          super(parts, name, options)
-          const source = inheritHttpBufferSource(parts as unknown[], value => bufferSources.get(value))
-          if (source) rememberBufferSource(this, source)
-        }
-      } as typeof File
+      const FileProxy: typeof File = new Proxy(OriginalFile, {
+        construct(target, args, newTarget) {
+          const instance = Reflect.construct(target, args, newTarget === FileProxy ? target : newTarget)
+          try {
+            const source = inheritHttpBufferSource(args[0] as unknown[], value => bufferSources.get(value))
+            if (source) rememberBufferSource(instance, source)
+          } catch {}
+          return instance
+        },
+      })
+      window.File = FileProxy
     } catch {
       // Frozen Blob/File constructors only disable wrapped-buffer correlation.
     }

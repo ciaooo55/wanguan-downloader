@@ -516,9 +516,14 @@ pub(super) fn request_method(job: &Job) -> &'static str {
 
 pub(crate) const MAX_POST_BODY_BYTES: u64 = 64 * 1024 * 1024;
 
-pub(super) fn post_body(job: &Job) -> Result<Vec<u8>, EngineError> {
+pub(super) fn validate_post_body_path(job: &Job) -> Result<(), EngineError> {
     if !request_method(job).eq_ignore_ascii_case("POST") || job.body_path.as_os_str().is_empty() {
-        return Ok(Vec::new());
+        return Ok(());
+    }
+    if job.body_path.as_os_str() == "-" {
+        return Err(EngineError::Failed(
+            "HTTP request body path must be a regular file".into(),
+        ));
     }
     let meta =
         fs::symlink_metadata(&job.body_path).map_err(|err| EngineError::Failed(err.to_string()))?;
@@ -532,6 +537,14 @@ pub(super) fn post_body(job: &Job) -> Result<Vec<u8>, EngineError> {
             "HTTP request body exceeds size limit".into(),
         ));
     }
+    Ok(())
+}
+
+pub(super) fn post_body(job: &Job) -> Result<Vec<u8>, EngineError> {
+    if !request_method(job).eq_ignore_ascii_case("POST") || job.body_path.as_os_str().is_empty() {
+        return Ok(Vec::new());
+    }
+    validate_post_body_path(job)?;
     let file =
         fs::File::open(&job.body_path).map_err(|err| EngineError::Failed(err.to_string()))?;
     let mut body = Vec::new();

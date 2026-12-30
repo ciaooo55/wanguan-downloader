@@ -99,19 +99,51 @@ function isPrivateIpv4(host: string): boolean {
     || (a === 100 && b >= 64 && b <= 127)
     || (a === 169 && b === 254)
     || (a === 172 && b >= 16 && b <= 31)
-    || (a === 192 && b === 0 && c === 0)
+    || (a === 192 && b === 0 && (c === 0 || c === 2))
     || (a === 192 && b === 168)
     || (a === 198 && (b === 18 || b === 19))
+    || (a === 198 && b === 51 && c === 100)
+    || (a === 203 && b === 0 && c === 113)
     || a >= 224
 }
 
-function parseMappedIpv4FromIpv6(host: string): string | undefined {
-  const mapped = host.match(/^::ffff:(?:0:)?(\d+\.\d+\.\d+\.\d+)$/)
-  if (mapped) return mapped[1]
-  const hexMapped = host.match(/^::ffff:(?:0:)?([0-9a-f]{1,4}):([0-9a-f]{1,4})$/)
-  if (!hexMapped) return undefined
-  const hi = Number.parseInt(hexMapped[1], 16)
-  const lo = Number.parseInt(hexMapped[2], 16)
+function parseIpv6Hextets(raw: string): number[] | undefined {
+  // Strip IPv6 zone ID if present (e.g. fe80::1%eth0).
+  const host = raw.split('%', 1)[0]
+  if (!host.includes(':')) return undefined
+  const doubleColon = host.split('::')
+  if (doubleColon.length > 2) return undefined
+  const parseSide = (side: string, allowIpv4Tail: boolean): number[] | undefined => {
+    if (!side) return []
+    const tokens = side.split(':')
+    const out: number[] = []
+    for (let i = 0; i < tokens.length; i += 1) {
+      const token = tokens[i]
+      if (allowIpv4Tail && i === tokens.length - 1 && token.includes('.')) {
+        const parts = token.split('.')
+        if (parts.length !== 4) return undefined
+        const nums = parts.map(p => (/^\d+$/.test(p) ? Number(p) : Number.NaN))
+        if (nums.some(n => !Number.isInteger(n) || n < 0 || n > 255)) return undefined
+        out.push((nums[0] << 8) | nums[1], (nums[2] << 8) | nums[3])
+      } else {
+        if (!/^[0-9a-f]{1,4}$/.test(token)) return undefined
+        out.push(Number.parseInt(token, 16))
+      }
+    }
+    return out
+  }
+  if (doubleColon.length === 1) {
+    const groups = parseSide(doubleColon[0], true)
+    return groups && groups.length === 8 ? groups : undefined
+  }
+  const left = parseSide(doubleColon[0], false)
+  const right = parseSide(doubleColon[1], true)
+  if (!left || !right || left.length + right.length >= 8) return undefined
+  const zeros = new Array<number>(8 - left.length - right.length).fill(0)
+  return [...left, ...zeros, ...right]
+}
+
+function hextetsToIpv4(hi: number, lo: number): string {
   return `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`
 }
 
@@ -126,18 +158,33 @@ export function isPrivateOrLocalHost(hostname: string): boolean {
     || host.endsWith('.home.arpa')
   ) return true
   if (!host.includes('.') && !host.includes(':')) return true
-  if (host === '::' || host === '::1' || /^0(:0)*:1$/.test(host) || /^0(:0)*$/.test(host)) return true
   if (isPrivateIpv4(host)) return true
   if (host.includes(':')) {
-    const mappedIpv4 = parseMappedIpv4FromIpv6(host)
-    if (mappedIpv4) return isPrivateIpv4(mappedIpv4)
-    if (/^64:ff9b(?::1)?:/.test(host)) return true
-    const firstHextet = host.split(':')[0]
-    if (
-      /^f[cd][0-9a-f]{2}$/.test(firstHextet)
-      || /^fe[89ab][0-9a-f]$/.test(firstHextet)
-      || /^fe[cdef][0-9a-f]$/.test(firstHextet)
-    ) return true
+    const g = parseIpv6Hextets(host)
+    if (!g) return true
+    const [g0, g1, g2, g3, g4, g5, g6, g7] = g
+    // Unspecified (::), loopback (::1), and deprecated IPv4-compatible IPv6 (::/96, e.g. ::7f00:1)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0) {
+      return true
+    }
+    // IPv4-mapped (::ffff:0:0/96)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0 && g5 === 0xffff) {
+      return isPrivateIpv4(hextetsToIpv4(g6, g7))
+    }
+    // IPv4-translated (::ffff:0:0:0/96)
+    if (g0 === 0 && g1 === 0 && g2 === 0 && g3 === 0 && g4 === 0xffff && g5 === 0) {
+      return isPrivateIpv4(hextetsToIpv4(g6, g7))
+    }
+    // NAT64 well-known / local-use prefixes (64:ff9b::/96 and 64:ff9b:1::/48)
+    if (g0 === 0x0064 && g1 === 0xff9b && (g2 === 0 || g2 === 1)) return true
+    // Discard-only (0100::/64) and documentation (2001:db8::/32)
+    if (g0 === 0x0100 && g1 === 0 && g2 === 0 && g3 === 0) return true
+    if (g0 === 0x2001 && g1 === 0x0db8) return true
+    // Unique local (fc00::/7), link-local (fe80::/10), deprecated site-local (fec0::/10), multicast (ff00::/8)
+    if ((g0 & 0xfe00) === 0xfc00) return true
+    if ((g0 & 0xffc0) === 0xfe80) return true
+    if ((g0 & 0xffc0) === 0xfec0) return true
+    if ((g0 & 0xff00) === 0xff00) return true
   }
   return false
 }

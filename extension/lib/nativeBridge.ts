@@ -317,8 +317,8 @@ export class NativeBridge {
         if (this.active !== request) return
         this.retryOrRejectActive(port, new Error('插件请求超时'))
       }, request.timeoutMs)
-      request.posted = true
       port.postMessage(request.message)
+      request.posted = true
     } catch (error) {
       this.clearPreemptTimer()
       if (request.timer) clearTimeout(request.timer)

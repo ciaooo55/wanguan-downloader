@@ -1,6 +1,9 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { ClickIntentStore } from './clickIntentStore'
+import { parseDashManifest } from './dashInspection'
 import { createDownloadConfirmationPoller } from './downloadConfirmation'
+import { isPrivateOrLocalHost } from './manifestInspection'
+import { NativeBridge, NativeBridgeError, type NativePortLike } from './nativeBridge'
 import { BRIDGE_DETAIL_MAX_CHARS, serializeBridgeDetail } from './pageBridge'
 import { compactResources, type MediaResource } from './resources'
 
@@ -309,5 +312,91 @@ describe('Round-4 extension reliability fixes', () => {
     )
     expect(liveAlt?.altBypass).toBe(true)
     expect(liveAlt?.at).toBe(5_000)
+  })
+
+  it('blocks IPv4-compatible/translated IPv6, multicast, and TEST-NET hosts in isPrivateOrLocalHost while allowing public IPv6', () => {
+    for (const blocked of [
+      '[::7f00:1]',
+      '[0:0:0:0:0:0:127.0.0.1]',
+      '[::ffff:0:7f00:1]',
+      '[::ffff:0:127.0.0.1]',
+      '[ff02::1]',
+      '[0100::1]',
+      '[2001:db8::1]',
+      '[fe80::1%eth0]',
+      '192.0.2.1',
+      '198.51.100.1',
+      '203.0.113.1',
+    ]) {
+      expect(isPrivateOrLocalHost(blocked), `expected ${blocked} to be blocked`).toBe(true)
+    }
+    for (const allowed of ['[2606:4700:4700::1111]', '[::ffff:8.8.8.8]', 'cdn.example.com']) {
+      expect(isPrivateOrLocalHost(allowed), `expected ${allowed} to be allowed`).toBe(false)
+    }
+  })
+
+  it('parseDashManifest ignores high-resolution image thumbnail sprite AdaptationSets and picks the actual video stream', () => {
+    const mpd = `<?xml version="1.0"?>
+<MPD type="static" mediaPresentationDuration="PT60S">
+  <Period>
+    <AdaptationSet contentType="image" mimeType="image/jpeg">
+      <Representation id="thumbs" width="3200" height="1800" bandwidth="15000">
+        <SegmentTemplate media="thumb_$Number$.jpg" duration="10"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="v1080" width="1920" height="1080" bandwidth="4000000" codecs="avc1.640028">
+        <SegmentTemplate media="v_$Number$.m4s" initialization="v_init.mp4" duration="4"/>
+      </Representation>
+    </AdaptationSet>
+    <AdaptationSet contentType="audio" mimeType="audio/mp4" lang="en">
+      <Representation id="a128" bandwidth="128000" codecs="mp4a.40.2">
+        <SegmentTemplate media="a_$Number$.m4s" initialization="a_init.mp4" duration="4"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`
+    const result = parseDashManifest(mpd, 'https://cdn.example/video.mpd')
+    expect(result).not.toBeNull()
+    expect(result!.width).toBe(1920)
+    expect(result!.height).toBe(1080)
+    expect(result!.bandwidth).toBe(4_000_000)
+    expect(result!.estimatedSize).toBe(30_960_000)
+    expect(result!.playbackUrls.some(u => u.includes('thumb'))).toBe(false)
+  })
+
+  it('NativeBridge leaves request.posted unset when postMessage throws synchronously', async () => {
+    let disconnectListener: (() => void) | null = null
+    const port: NativePortLike = {
+      postMessage() {
+        throw new Error('Message exceeds maximum length')
+      },
+      disconnect() {},
+      onMessage: { addListener() {} },
+      onDisconnect: {
+        addListener(fn) { disconnectListener = fn },
+      },
+    }
+    const bridge = new NativeBridge(() => port, 5_000)
+    await expect(bridge.request({ op: 'offer_resource' }, 5_000, 0)).rejects.toThrow('Message exceeds maximum length')
+    expect(disconnectListener).toBeTypeOf('function')
+    // Verify bridge remains usable after a synchronous postMessage throw and close() rejects cleanly.
+    bridge.close()
+    await expect(bridge.request({ op: 'ping' })).rejects.toBeInstanceOf(NativeBridgeError)
+  })
+
+  it('Proxy-wrapped Blob and File constructors preserve instanceof for native browser Blobs and Files', () => {
+    const OriginalBlob = globalThis.Blob
+    const nativeBlob = new OriginalBlob(['hello'], { type: 'text/plain' })
+    const BlobProxy: typeof Blob = new Proxy(OriginalBlob, {
+      construct(target, args, newTarget) {
+        return Reflect.construct(target, args, newTarget === BlobProxy ? target : newTarget)
+      },
+    })
+    const constructed = new BlobProxy(['world'], { type: 'text/plain' })
+    expect(nativeBlob instanceof BlobProxy).toBe(true)
+    expect(constructed instanceof OriginalBlob).toBe(true)
+    expect(constructed instanceof BlobProxy).toBe(true)
+    expect(constructed.size).toBe(5)
   })
 })

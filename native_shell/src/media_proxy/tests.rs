@@ -975,3 +975,44 @@ fn extensionless_hls_and_child_playlists_handle_range_206_without_502() {
     assert!(v_head.starts_with("HTTP/1.1 200"), "{v_head}");
     assert!(v_body.contains("/media/extless/r/"), "{v_body}");
 }
+
+#[test]
+fn hls_rewrite_handles_whitespace_and_case_variations_around_uri_attributes() {
+    let manifest = concat!(
+        "#EXTM3U\n",
+        "#EXT-X-MEDIA:TYPE=AUDIO,NAME=\"Main, URI=ignored\", URI = \"https://cdn.test/audio.m3u8\"\n",
+        "#EXT-X-KEY:METHOD=AES-128,  uri=\"https://cdn.test/key.bin\"\n",
+        "#EXT-X-MAP: URI=\"init.mp4\"\n",
+        "#EXTINF:4.0,\n",
+        "seg0.m4s\n",
+        "#EXT-X-ENDLIST\n"
+    );
+    let mut seen: Vec<(String, bool)> = Vec::new();
+    let rewritten = rewrite_hls_with_hints(
+        manifest,
+        "https://cdn.test/live/index.m3u8",
+        |url, is_pl| {
+            seen.push((url.clone(), is_pl));
+            Ok(format!("/proxied/{}", seen.len()))
+        },
+    )
+    .unwrap();
+    assert_eq!(
+        seen,
+        vec![
+            ("https://cdn.test/audio.m3u8".into(), true),
+            ("https://cdn.test/key.bin".into(), false),
+            ("https://cdn.test/live/init.mp4".into(), false),
+            ("https://cdn.test/live/seg0.m4s".into(), false),
+        ]
+    );
+    assert!(
+        rewritten.contains("NAME=\"Main, URI=ignored\""),
+        "{rewritten}"
+    );
+    assert!(rewritten.contains("\"/proxied/1\""), "{rewritten}");
+    assert!(rewritten.contains("\"/proxied/2\""), "{rewritten}");
+    assert!(rewritten.contains("\"/proxied/3\""), "{rewritten}");
+    assert!(rewritten.contains("/proxied/4"), "{rewritten}");
+    assert!(!rewritten.contains("https://cdn.test/"), "{rewritten}");
+}
