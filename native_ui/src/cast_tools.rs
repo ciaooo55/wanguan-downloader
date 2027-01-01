@@ -594,6 +594,7 @@ impl CastTools {
                 title: request.title.clone(),
                 device_id: device.clone(),
                 request_id: push.clone(),
+                presenter_trusted: false,
             }
         } else if let Some((task_id, _)) = st_snapshot.task {
             CoreCommand::CastToDevice {
@@ -622,6 +623,7 @@ impl CastTools {
                 title: st_snapshot.media_title,
                 device_id: device.clone(),
                 request_id: String::new(),
+                presenter_trusted: false,
             }
         };
         self.cancel_scan();

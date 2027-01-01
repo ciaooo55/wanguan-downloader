@@ -347,6 +347,66 @@ pub(super) fn cast_to_device(
     })
 }
 
+const SHARE_LOCAL_TRUST_ERROR: &str = "仅主程序界面可共享下载目录之外的本机文件";
+
+fn path_within_root(candidate: &Path, root: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        let mut candidate_parts = candidate.components();
+        for root_part in root.components() {
+            let Some(cand_part) = candidate_parts.next() else {
+                return false;
+            };
+            if !cand_part
+                .as_os_str()
+                .to_string_lossy()
+                .eq_ignore_ascii_case(&root_part.as_os_str().to_string_lossy())
+            {
+                return false;
+            }
+        }
+        true
+    }
+    #[cfg(not(windows))]
+    {
+        candidate.starts_with(root)
+    }
+}
+
+fn validate_share_local_path(
+    coordinator: &CoreCoordinator,
+    path: &str,
+    presenter_trusted: bool,
+) -> Result<PathBuf, String> {
+    let source = PathBuf::from(path);
+    if !source.is_absolute() {
+        return Err("本机媒体文件不存在".into());
+    }
+    if presenter_trusted {
+        if !source.is_file() {
+            return Err("本机媒体文件不存在".into());
+        }
+        return Ok(source);
+    }
+    // Non-presenter IPC callers may only share regular files inside the
+    // configured download root; never arbitrary host files, symlinks, or ADS.
+    let settings = coordinator.settings()?;
+    constrain_untrusted_download_dir(path, &settings.download_dir)
+        .map_err(|_| SHARE_LOCAL_TRUST_ERROR.to_string())?;
+    let metadata = fs::symlink_metadata(&source).map_err(|_| "本机媒体文件不存在".to_string())?;
+    if !metadata.is_file() || is_link_metadata(&metadata) {
+        return Err(SHARE_LOCAL_TRUST_ERROR.into());
+    }
+    let source_canon = fs::canonicalize(&source).map_err(|_| "本机媒体文件不存在".to_string())?;
+    let configured_root = PathBuf::from(settings.download_dir.trim());
+    let root_canon =
+        fs::canonicalize(&configured_root).map_err(|_| SHARE_LOCAL_TRUST_ERROR.to_string())?;
+    if source_canon == root_canon || !path_within_root(&source_canon, &root_canon) {
+        return Err(SHARE_LOCAL_TRUST_ERROR.into());
+    }
+    Ok(source_canon)
+}
+
 pub(super) fn share_media(
     coordinator: &CoreCoordinator,
     path: &str,
@@ -354,6 +414,7 @@ pub(super) fn share_media(
     title: &str,
     device_id: &str,
     request_id: &str,
+    presenter_trusted: bool,
 ) -> Result<Vec<EventEnvelope>, String> {
     let _operation = cast_operation().lock().map_err(|_| "投屏操作锁不可用")?;
     let path = path.trim();
@@ -385,14 +446,10 @@ pub(super) fn share_media(
         Some(request)
     };
     let server = shared_media()?;
-    server.enable_lan();
     let token = crate::playback::random_mount_token();
     let media_title;
     let media_url = if !path.is_empty() {
-        let source = PathBuf::from(path);
-        if !source.is_absolute() || !source.is_file() {
-            return Err("本机媒体文件不存在".into());
-        }
+        let source = validate_share_local_path(coordinator, path, presenter_trusted)?;
         media_title = if title.trim().is_empty() {
             source
                 .file_name()
@@ -404,6 +461,7 @@ pub(super) fn share_media(
         };
         let host = cast_lan_host(device_id)?;
         server.mount(&token, source);
+        server.enable_lan();
         match crate::cast::lan_media_url(server, &token, &host) {
             Ok(url) => url,
             Err(error) => {
@@ -440,6 +498,7 @@ pub(super) fn share_media(
         coordinator.with_explicit_network_policy(&explicit_proxy, || {
             server.mount_proxy(&token, spec, replay)
         })?;
+        server.enable_lan();
         match crate::cast::lan_media_url(server, &token, &host) {
             Ok(url) => url,
             Err(error) => {

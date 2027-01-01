@@ -884,16 +884,9 @@ pub(super) fn report_protocol_violation(stream: &mut impl Write, error: &str) {
     );
 }
 
-fn apply_presenter_trust(
-    request: &mut CorePipeRequest,
-    is_presenter: bool,
-) -> Result<(), Box<CorePipeResponse>> {
-    let CorePipeRequest::Command {
-        request_id,
-        command,
-    } = request
-    else {
-        return Ok(());
+fn apply_presenter_trust(request: &mut CorePipeRequest, is_presenter: bool) {
+    let CorePipeRequest::Command { command, .. } = request else {
+        return;
     };
     match command {
         CoreCommand::CreateTask { spec } | CoreCommand::ImportCurl { options: spec, .. } => {
@@ -911,16 +904,13 @@ fn apply_presenter_trust(
             *trusted_ui = false;
             *spec_override = None;
         }
-        CoreCommand::ShareMedia { .. } if !is_presenter => {
-            return Err(Box::new(CorePipeResponse::Error {
-                request_id: Some(*request_id),
-                code: "presenter_trust_required".into(),
-                message: "仅主程序界面可发起媒体投屏或本机媒体共享".into(),
-            }));
+        CoreCommand::ShareMedia {
+            presenter_trusted, ..
+        } => {
+            *presenter_trusted = is_presenter;
         }
         _ => {}
     }
-    Ok(())
 }
 
 fn dispatch_with_presenter_trust(
@@ -930,9 +920,7 @@ fn dispatch_with_presenter_trust(
     handler: &dyn Fn(CorePipeRequest) -> CorePipeResponse,
     stop: &AtomicBool,
 ) -> Result<(), String> {
-    if let Err(denied) = apply_presenter_trust(&mut request, is_presenter) {
-        return write_message(writer, denied.as_ref());
-    }
+    apply_presenter_trust(&mut request, is_presenter);
     dispatch_and_reply(writer, request, handler, stop)
 }
 

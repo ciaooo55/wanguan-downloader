@@ -645,6 +645,10 @@ pub enum CoreCommand {
         device_id: String,
         #[serde(default)]
         request_id: String,
+        /// Transport-authenticated presenter flag set only by `core_ipc::server`.
+        /// Never serialized to or accepted from wire JSON.
+        #[serde(skip)]
+        presenter_trusted: bool,
     },
     RequestMediaPush {
         request: MediaPushRequest,
@@ -1289,8 +1293,11 @@ mod tests {
             title: "clip".into(),
             device_id: "dlna:living-room".into(),
             request_id: String::new(),
+            presenter_trusted: false,
         };
-        let encoded = serde_json::to_value(&command).unwrap();
+        let mut encoded = serde_json::to_value(&command).unwrap();
+        assert!(encoded.get("presenter_trusted").is_none());
+        encoded["presenter_trusted"] = serde_json::json!(true);
         let restored: CoreCommand = serde_json::from_value(encoded).unwrap();
         assert_eq!(restored, command);
     }

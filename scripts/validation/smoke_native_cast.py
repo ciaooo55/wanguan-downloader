@@ -114,7 +114,9 @@ def main():
     try:
         with tempfile.TemporaryDirectory(prefix="wanguan-native-cast-", dir=temporary) as name:
             directory = Path(name)
-            media = directory / "local-fixture.mp4"
+            downloads = directory / "downloads"
+            downloads.mkdir(parents=True, exist_ok=True)
+            media = downloads / "local-fixture.mp4"
             media.write_bytes(payload)
             port = free_port()
             environment = dict(os.environ, WANGUAN_DATA_DIR=str(directory / "data"),

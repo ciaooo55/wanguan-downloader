@@ -1830,12 +1830,12 @@ fn named_pipe_strips_forged_accept_handoff_trust_from_non_presenter_process() {
 }
 
 #[test]
-fn non_presenter_peers_cannot_invoke_share_media() {
+fn non_presenter_peers_cannot_forge_share_media_presenter_trust() {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let addr = listener.local_addr().unwrap();
     let stop = Arc::new(AtomicBool::new(false));
-    let called = Arc::new(AtomicBool::new(false));
-    let called_clone = Arc::clone(&called);
+    let observed = Arc::new(Mutex::new(None::<CoreCommand>));
+    let observed_server = Arc::clone(&observed);
     let stop_clone = Arc::clone(&stop);
     let server = thread::spawn(move || {
         serve_tcp_listener(
@@ -1847,13 +1847,17 @@ fn non_presenter_peers_cannot_invoke_share_media() {
                     version: V7_PROTOCOL_VERSION,
                     pid: 1,
                 },
-                _ => {
-                    called_clone.store(true, Ordering::SeqCst);
+                CorePipeRequest::Command {
+                    request_id,
+                    command,
+                } => {
+                    *observed_server.lock().unwrap() = Some(command);
                     CorePipeResponse::Events {
-                        request_id: 0,
+                        request_id,
                         events: Vec::new(),
                     }
                 }
+                other => panic!("unexpected request: {other:?}"),
             }),
         )
     });
@@ -1868,22 +1872,25 @@ fn non_presenter_peers_cannot_invoke_share_media() {
                 title: String::new(),
                 device_id: String::new(),
                 request_id: String::new(),
+                presenter_trusted: true,
             },
         })
         .unwrap();
-    match response {
-        CorePipeResponse::Error {
-            request_id, code, ..
-        } => {
-            assert_eq!(request_id, Some(99));
-            assert_eq!(code, "presenter_trust_required");
+    assert!(matches!(
+        response,
+        CorePipeResponse::Events { request_id: 99, .. }
+    ));
+    match observed.lock().unwrap().take() {
+        Some(CoreCommand::ShareMedia {
+            presenter_trusted, ..
+        }) => {
+            assert!(
+                !presenter_trusted,
+                "TCP / non-presenter peer must never receive presenter_trusted = true"
+            );
         }
-        other => panic!("expected presenter_trust_required error, got {other:?}"),
+        other => panic!("expected ShareMedia, got {other:?}"),
     }
-    assert!(
-        !called.load(Ordering::SeqCst),
-        "handler must never run for untrusted ShareMedia"
-    );
 
     drop(client);
     stop.store(true, Ordering::SeqCst);

@@ -564,19 +564,29 @@ def run(args):
                 check('exceptions real default HTTP response timeout and same-task recovery', timed_out_response)
 
                 def lan_share():
-                    event = next(e for e in command("share_media", path=str(media), url="", title="LAN验收", device_id="")
-                                 if e["kind"] == "cast_session")
-                    location = event["media_url"]
-                    opener = build_opener(ProxyHandler({}))
-                    with opener.open(Request(location, headers={"Range": "bytes=1024-4095"}), timeout=10) as response:
-                        assert response.status == 206 and response.read() == payload[1024:4096]
-                    command("control_cast", action="stop")
+                    outside = send(ipc, {"type": "command", "request_id": 2, "command": {
+                        "kind": "share_media", "path": str(media), "url": "", "title": "越权拒绝", "device_id": ""}})
+                    assert outside.get("type") == "error", outside
+                    downloads_dir = root / "downloads"
+                    downloads_dir.mkdir(parents=True, exist_ok=True)
+                    shared_media = downloads_dir / "lan-share-payload.bin"
+                    shared_media.write_bytes(payload)
                     try:
-                        with opener.open(location, timeout=10) as response:
-                            raise AssertionError(f"Stopped share still returns {response.status}")
-                    except HTTPError as error:
-                        assert error.code == 404, error
-                    return {"lan_url": location, "range_bytes_match": True, "stop_revokes_url": True}
+                        event = next(e for e in command("share_media", path=str(shared_media), url="", title="LAN验收", device_id="")
+                                     if e["kind"] == "cast_session")
+                        location = event["media_url"]
+                        opener = build_opener(ProxyHandler({}))
+                        with opener.open(Request(location, headers={"Range": "bytes=1024-4095"}), timeout=10) as response:
+                            assert response.status == 206 and response.read() == payload[1024:4096]
+                        command("control_cast", action="stop")
+                        try:
+                            with opener.open(location, timeout=10) as response:
+                                raise AssertionError(f"Stopped share still returns {response.status}")
+                        except HTTPError as error:
+                            assert error.code == 404, error
+                    finally:
+                        shared_media.unlink(missing_ok=True)
+                    return {"lan_url": location, "outside_download_dir_rejected": True, "range_bytes_match": True, "stop_revokes_url": True}
                 check("LAN share actual published address serves correct Range; stop revokes address", lan_share)
                 if args.public_ftps or args.local_ftps:
                     def local_ftps():

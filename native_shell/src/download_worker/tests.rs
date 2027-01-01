@@ -3735,6 +3735,7 @@ fn browser_media_push_is_persisted_and_resolved_through_core() {
         &request.title,
         "dlna:living-room",
         &request.id,
+        false,
     )
     .unwrap_err();
     assert!(wrong_target.contains("投送方式不匹配"));
@@ -5831,18 +5832,133 @@ fn failure_diagnostics_classify_local_output_failures_without_false_http_codes()
 #[test]
 fn share_media_rejects_ambiguous_and_untrusted_sources() {
     let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
-    assert!(share_media(&coordinator, "", "", "", "", "").is_err());
-    assert!(share_media(&coordinator, "relative-video.mp4", "", "video", "", "").is_err());
-    assert!(share_media(&coordinator, "", "javascript:alert(1)", "video", "", "").is_err());
+    assert!(share_media(&coordinator, "", "", "", "", "", false).is_err());
+    assert!(share_media(
+        &coordinator,
+        "relative-video.mp4",
+        "",
+        "video",
+        "",
+        "",
+        false
+    )
+    .is_err());
+    assert!(share_media(
+        &coordinator,
+        "",
+        "javascript:alert(1)",
+        "video",
+        "",
+        "",
+        false
+    )
+    .is_err());
     assert!(share_media(
         &coordinator,
         r"C:\missing.mp4",
         "https://cdn.test/video.mp4",
         "video",
         "",
-        ""
+        "",
+        false,
     )
     .is_err());
+}
+
+#[test]
+fn share_media_restricts_untrusted_local_paths_to_download_dir() {
+    let _cast_guard = TEST_CAST_LOCK
+        .lock()
+        .unwrap_or_else(|error| error.into_inner());
+    let coordinator = CoreCoordinator::new(PersistentCore::in_memory().unwrap());
+    let download_dir = PathBuf::from(coordinator.settings().unwrap().download_dir);
+    fs::create_dir_all(&download_dir).unwrap();
+    let inside_file = download_dir.join("allowed-clip.mp4");
+    fs::write(&inside_file, b"inside-download-dir-payload").unwrap();
+
+    let outside_dir = tempfile::tempdir().unwrap();
+    let outside_file = outside_dir.path().join("secret.txt");
+    fs::write(&outside_file, b"top-secret-outside-file").unwrap();
+
+    // Non-presenter callers must not mount existing or missing files outside download_dir
+    // and must receive the same trust error (no existence oracle).
+    let existing_err = share_media(
+        &coordinator,
+        outside_file.to_str().unwrap(),
+        "",
+        "secret",
+        "",
+        "",
+        false,
+    )
+    .unwrap_err();
+    assert!(
+        existing_err.contains("下载目录之外"),
+        "unexpected error for existing outside file: {existing_err}"
+    );
+
+    let missing_outside = outside_dir.path().join("does-not-exist.key");
+    let missing_err = share_media(
+        &coordinator,
+        missing_outside.to_str().unwrap(),
+        "",
+        "secret",
+        "",
+        "",
+        false,
+    )
+    .unwrap_err();
+    assert_eq!(existing_err, missing_err);
+
+    // Wire JSON cannot forge presenter_trusted = true.
+    let forged: CoreCommand = serde_json::from_value(serde_json::json!({
+        "kind": "share_media",
+        "path": outside_file.to_string_lossy(),
+        "url": "",
+        "title": "forged",
+        "device_id": "",
+        "presenter_trusted": true,
+    }))
+    .unwrap();
+    let forged_err = coordinator.dispatch(forged).unwrap_err();
+    assert!(
+        forged_err.contains("下载目录之外"),
+        "forged wire presenter_trusted must be ignored: {forged_err}"
+    );
+
+    // Non-presenter callers may share a regular file inside the configured download_dir.
+    let inside_events = share_media(
+        &coordinator,
+        inside_file.to_str().unwrap(),
+        "",
+        "allowed",
+        "",
+        "",
+        false,
+    )
+    .unwrap();
+    assert!(inside_events
+        .iter()
+        .any(|item| matches!(item.event, CoreEvent::CastSession { active: true, .. })));
+
+    // Presenter-trusted callers retain full file-picker access outside download_dir.
+    let presenter_events = share_media(
+        &coordinator,
+        outside_file.to_str().unwrap(),
+        "",
+        "presenter-selected",
+        "",
+        "",
+        true,
+    )
+    .unwrap();
+    assert!(presenter_events
+        .iter()
+        .any(|item| matches!(item.event, CoreEvent::CastSession { active: true, .. })));
+
+    let _ = coordinator.dispatch(CoreCommand::ControlCast {
+        action: "stop".into(),
+    });
 }
 
 #[test]
@@ -5870,7 +5986,8 @@ fn browser_media_push_binds_only_the_pending_source_and_requires_its_credentials
         "https://cdn.test/other",
         "",
         "",
-        "push-context"
+        "push-context",
+        false,
     )
     .unwrap_err()
     .contains("不匹配"));
@@ -5880,7 +5997,8 @@ fn browser_media_push_binds_only_the_pending_source_and_requires_its_credentials
         "https://cdn.test/media",
         "",
         "",
-        "push-context"
+        "push-context",
+        false,
     )
     .unwrap_err()
     .contains("凭据不存在"));
@@ -5898,7 +6016,8 @@ fn browser_media_push_binds_only_the_pending_source_and_requires_its_credentials
         "https://cdn.test/media",
         "",
         "",
-        "push-context"
+        "push-context",
+        false,
     )
     .unwrap_err()
     .contains("已结束"));
@@ -13333,6 +13452,7 @@ fn t2_r1_end_to_end_coordinator_enforces_redirect_allowed_hosts_across_all_worke
                 title: "Cast Redirect Test".into(),
                 device_id: String::new(),
                 request_id: String::new(),
+                presenter_trusted: false,
             })
             .unwrap();
         let published_url = share_ev

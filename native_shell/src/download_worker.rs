@@ -1387,9 +1387,18 @@ impl CoreCoordinator {
             title,
             device_id,
             request_id,
+            presenter_trusted,
         } = &command
         {
-            return share_media(self, path, url, title, device_id, request_id);
+            return share_media(
+                self,
+                path,
+                url,
+                title,
+                device_id,
+                request_id,
+                *presenter_trusted,
+            );
         }
         if let CoreCommand::PlayerControl { action } = &command {
             return player_control_events(self, action, None);
