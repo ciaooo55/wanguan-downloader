@@ -123,7 +123,14 @@ pub fn url_allowed(url: &str, patterns: &str) -> bool {
     if patterns.trim().is_empty() {
         return true;
     }
-    let (host, port) = url_host_port(url);
+    let (host, port) = if let Some(auth) = parse_url_authority(url) {
+        (
+            auth.host,
+            auth.port.or_else(|| default_scheme_port(&auth.scheme)),
+        )
+    } else {
+        url_host_port(url)
+    };
     if host.is_empty() {
         return false;
     }
@@ -192,18 +199,28 @@ fn pattern_host_port(raw: &str) -> (String, Option<u16>) {
         return (raw, None);
     }
     if let Some(rest) = raw.strip_prefix('[') {
-        if let Some((host, tail)) = rest.split_once(']') {
-            return (
-                host.to_string(),
-                tail.strip_prefix(':').and_then(|value| value.parse().ok()),
-            );
+        let Some((host, tail)) = rest.split_once(']') else {
+            return (String::new(), None);
+        };
+        if tail.is_empty() {
+            return (host.to_string(), None);
         }
+        let Some(port) = tail
+            .strip_prefix(':')
+            .and_then(|value| value.parse::<u16>().ok())
+            .filter(|&port| port > 0)
+        else {
+            // 端口或后缀非法时按 fail-closed 拒绝，不能放开为全端口放行。
+            return (String::new(), None);
+        };
+        return (host.to_string(), Some(port));
     }
     if raw.matches(':').count() == 1 {
         if let Some((host, port)) = raw.rsplit_once(':') {
-            if let Ok(port) = port.parse::<u16>() {
-                return (host.trim_end_matches('.').to_string(), Some(port));
-            }
+            return match port.parse::<u16>() {
+                Ok(port) if port > 0 => (host.trim_end_matches('.').to_string(), Some(port)),
+                _ => (String::new(), None),
+            };
         }
     }
     (raw.trim_end_matches('.').to_string(), None)

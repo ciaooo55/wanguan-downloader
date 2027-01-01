@@ -464,20 +464,24 @@ pub(super) fn require_response_identity(
     response: &FetchResult,
 ) -> Result<(), EngineError> {
     let etag = strong_etag(&job.etag);
-    let (field, expected, received) = if header_token_ok(&etag) {
-        ("ETag", etag.as_str(), response.etag.trim())
-    } else {
-        (
-            "Last-Modified",
-            job.last_modified.trim(),
-            response.last_modified.trim(),
-        )
-    };
-    // If-Range 响应可省略表示元数据，但不能用明确冲突的身份拼接已保存的字节。
-    if header_token_ok(expected) && !received.is_empty() && received != expected {
-        return Err(EngineError::RangeUnsupported(format!(
-            "resource identity changed: {field} differs from the saved download"
-        )));
+    let received_etag = response.etag.trim();
+    // If-Range 响应可省略表示元数据，但不能用明确冲突的 ETag 或 Last-Modified 拼接已保存的字节。
+    // 当强 ETag 存在且响应返回了匹配的强 ETag 时（RFC 9110 §8.8.3.2），以强 ETag 为准，
+    // 不因多源 CDN 节点间 Last-Modified 轻微偏差误断续传。
+    if header_token_ok(&etag) && !received_etag.is_empty() {
+        if received_etag != etag {
+            return Err(EngineError::RangeUnsupported(
+                "resource identity changed: ETag differs from the saved download".into(),
+            ));
+        }
+        return Ok(());
+    }
+    let expected_lm = job.last_modified.trim();
+    let received_lm = response.last_modified.trim();
+    if header_token_ok(expected_lm) && !received_lm.is_empty() && received_lm != expected_lm {
+        return Err(EngineError::RangeUnsupported(
+            "resource identity changed: Last-Modified differs from the saved download".into(),
+        ));
     }
     Ok(())
 }

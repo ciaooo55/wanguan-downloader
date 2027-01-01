@@ -1,17 +1,18 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { browser } from 'wxt/browser'
 import { installSubtitleBackground } from './subtitleBackground'
-import { SUBTITLE_SESSIONS_KEY } from './subtitleSettings'
+import { SUBTITLE_OFFSETS_KEY, SUBTITLE_SESSIONS_KEY, SUBTITLE_SETTINGS_KEY } from './subtitleSettings'
 
 vi.mock('wxt/browser', () => ({
   browser: {
     runtime: { getURL: (path: string) => `moz-extension://test${path}`, onMessage: { addListener: vi.fn() } },
     storage: {
       session: { get: vi.fn(), set: vi.fn().mockResolvedValue(undefined) },
-      local: { get: vi.fn().mockResolvedValue({}) },
+      local: { get: vi.fn().mockResolvedValue({}), set: vi.fn().mockResolvedValue(undefined) },
     },
     tabs: {
       get: vi.fn().mockResolvedValue({ id: 1, url: 'https://video.example/watch' }),
+      query: vi.fn().mockResolvedValue([]),
       sendMessage: vi.fn(), onRemoved: { addListener: vi.fn() }, onUpdated: { addListener: vi.fn() },
     },
   },
@@ -219,5 +220,91 @@ describe('字幕会话的停止归属和异步响应', () => {
     await sendTab({ type: 'subtitle-clock', sessionId, position: 35, rate: 1, playing: true, epoch: 1 })
     expect(persisted[SUBTITLE_SESSIONS_KEY]['1'].clock.at).toBeGreaterThanOrEqual(firstAt + 5_000)
     expect(persisted[SUBTITLE_SESSIONS_KEY]['1'].sequence).toBeGreaterThan(1)
+  })
+
+  it('调整字幕偏移遇瞬态配置失败时不误杀活跃会话；站点开关不覆盖本地全局配置或写入页面偏移', async () => {
+    const localStore: Record<string, any> = {
+      [SUBTITLE_SETTINGS_KEY]: { enabled: false, source: 'ja', target: 'zh', prefetch: true, offset: 0, sites: {} },
+    }
+    const sessionStore: Record<string, any> = {
+      [SUBTITLE_OFFSETS_KEY]: { 'https://video.example/watch': 1.5 },
+    }
+    const session = {
+      id: 'alive-1', tabId: 1, frameId: 0, mediaId: 'player', pageUrl: 'https://video.example/watch',
+      epoch: 0, sequence: 0, status: 'running', started: true, capture: 'element',
+      clock: { position: 10, rate: 1, playing: true, epoch: 0, at: Date.now() },
+    }
+    sessionStore[SUBTITLE_SESSIONS_KEY] = { '1': session }
+    vi.mocked(browser.tabs.get).mockResolvedValue({ id: 1, url: 'https://video.example/watch' } as any)
+    vi.mocked(browser.storage.local.get).mockImplementation(async () => structuredClone(localStore))
+    vi.mocked(browser.storage.local.set).mockImplementation(async (patch: Record<string, unknown>) => {
+      Object.assign(localStore, structuredClone(patch))
+    })
+    vi.mocked(browser.storage.session.get).mockImplementation(async () => structuredClone(sessionStore))
+    vi.mocked(browser.storage.session.set).mockImplementation(async (patch: Record<string, unknown>) => {
+      Object.assign(sessionStore, structuredClone(patch))
+    })
+    vi.mocked(browser.tabs.sendMessage).mockImplementation(async () => ({ ok: true }))
+    const native = vi.fn(async (request: Record<string, unknown>): Promise<any> => {
+      if (request.action === 'configuration') throw new Error('transient ipc hiccup')
+      return { ok: true, status: 'running', latest_sequence: 0, events: [] }
+    })
+    installSubtitleBackground(native, async () => ({}))
+    const listener = vi.mocked(browser.runtime.onMessage.addListener).mock.calls[0][0]
+    const send = (message: Record<string, unknown>, popup = false) => new Promise<any>(resolve => {
+      const sender = popup ? { url: 'moz-extension://test/popup.html' } : { tab: { id: 1 }, frameId: 0 }
+      listener(message, sender as any, resolve)
+    })
+
+    // 1. Adjusting subtitle offset while desktop configuration fails transiently must NOT stop active session.
+    expect(await send({ type: 'subtitle-offset', offset: 2.0 })).toMatchObject({ ok: true })
+    expect(native.mock.calls.some(([req]) => req.action === 'stop')).toBe(false)
+
+    // 2. Toggling site permission while desktop is offline preserves local preferences and never persists page offset.
+    expect(await send({ type: 'subtitle-settings', tabId: 1, scope: 'site', value: true }, true)).toMatchObject({ ok: true })
+    expect(localStore[SUBTITLE_SETTINGS_KEY]).toMatchObject({
+      source: 'ja',
+      target: 'zh',
+      prefetch: true,
+      offset: 0,
+      sites: { 'video.example': true },
+    })
+  })
+
+  it('标签页正常跳转卸载时停止采集失败不遗留错误横幅给新页面', async () => {
+    const sessionStore: Record<string, any> = {}
+    const session: {
+      id: string; tabId: number; frameId: number; mediaId: string; pageUrl: string;
+      epoch: number; sequence: number; status: string; error?: string; started: boolean; capture: string;
+      clock: { position: number; rate: number; playing: boolean; epoch: number; at: number };
+    } = {
+      id: 'nav-1', tabId: 1, frameId: 0, mediaId: 'player', pageUrl: 'https://video.example/watch?v=1',
+      epoch: 0, sequence: 0, status: 'running', started: true, capture: 'element',
+      clock: { position: 10, rate: 1, playing: true, epoch: 0, at: Date.now() },
+    }
+    sessionStore[SUBTITLE_SESSIONS_KEY] = { '1': session }
+    vi.mocked(browser.storage.session.get).mockImplementation(async () => ({
+      [SUBTITLE_SESSIONS_KEY]: sessionStore[SUBTITLE_SESSIONS_KEY],
+    }))
+    vi.mocked(browser.storage.session.set).mockImplementation(async (patch: Record<string, unknown>) => {
+      Object.assign(sessionStore, structuredClone(patch))
+    })
+    vi.mocked(browser.tabs.sendMessage).mockRejectedValue(new Error('Could not establish connection. Receiving end does not exist.'))
+    const native = vi.fn(async (request: Record<string, unknown>): Promise<any> => {
+      if (request.action === 'poll') return { ok: true, status: 'stopped', latest_sequence: 1, events: [] }
+      return { ok: true }
+    })
+    installSubtitleBackground(native, async () => ({}))
+    const onUpdated = vi.mocked(browser.tabs.onUpdated.addListener).mock.calls[0][0]
+    const onMessage = vi.mocked(browser.runtime.onMessage.addListener).mock.calls[0][0]
+    onUpdated(1, { status: 'loading', url: 'https://video.example/watch?v=2' }, { id: 1, url: 'https://video.example/watch?v=2' } as any)
+    await vi.advanceTimersByTimeAsync(200)
+    await Promise.resolve()
+    const state = await new Promise<any>(resolve => {
+      onMessage({ type: 'subtitle-state-get', tabId: 1 }, { url: 'moz-extension://test/popup.html' } as any, resolve)
+    })
+    expect(state.session).toBeUndefined()
+    expect(session.status).toBe('stopped')
+    expect(session.error).toBe('')
   })
 })

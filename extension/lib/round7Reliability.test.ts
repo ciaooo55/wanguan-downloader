@@ -5,7 +5,7 @@ import { createDownloadConfirmationPoller } from './downloadConfirmation'
 import { isPrivateOrLocalHost } from './manifestInspection'
 import { NativeBridge, NativeBridgeError, type NativePortLike } from './nativeBridge'
 import { BRIDGE_DETAIL_MAX_CHARS, serializeBridgeDetail } from './pageBridge'
-import { compactResources, type MediaResource } from './resources'
+import { compactResources, playerPlaybackResources, type MediaResource } from './resources'
 
 describe('Round-4 extension reliability fixes', () => {
   afterEach(() => {
@@ -398,5 +398,41 @@ describe('Round-4 extension reliability fixes', () => {
     expect(constructed instanceof OriginalBlob).toBe(true)
     expect(constructed instanceof BlobProxy).toBe(true)
     expect(constructed.size).toBe(5)
+  })
+
+  it('correlates DASH SegmentTemplate query-parameter wildcards against MSE segment URLs', () => {
+    const mpd = `<?xml version="1.0" encoding="UTF-8"?>
+<MPD type="static" mediaPresentationDuration="PT30S">
+  <Period>
+    <AdaptationSet contentType="video" mimeType="video/mp4">
+      <Representation id="v1080" width="1920" height="1080" bandwidth="4000000">
+        <SegmentTemplate media="seg.m4s?rep=$RepresentationID$&amp;sq=$Number$" initialization="init.m4s?rep=$RepresentationID$" duration="4" startNumber="1"/>
+      </Representation>
+    </AdaptationSet>
+  </Period>
+</MPD>`
+    const parsed = parseDashManifest(mpd, 'https://cdn.test/video/manifest.mpd')
+    expect(parsed).not.toBeNull()
+    const dashA: MediaResource = {
+      id: 'dash-a',
+      url: 'https://cdn.test/video/manifest.mpd',
+      kind: 'dash',
+      playbackPatterns: parsed!.playbackPatterns,
+      playbackUrls: parsed!.playbackUrls,
+      seenAt: 1000,
+    }
+    const dashB: MediaResource = {
+      id: 'dash-b',
+      url: 'https://cdn.test/other/manifest.mpd',
+      kind: 'dash',
+      playbackPatterns: ['https://cdn.test/video/seg.m4s?rep=v480&sq=*'],
+      seenAt: 1000,
+    }
+    const matched = playerPlaybackResources([dashA, dashB], {
+      sourceUrls: ['blob:https://site.test/mse-dash'],
+      startedAt: 1000,
+      mseResourceUrls: ['https://cdn.test/video/seg.m4s?rep=v1080&sq=42'],
+    })
+    expect(matched.map(item => item.id)).toEqual(['dash-a'])
   })
 })

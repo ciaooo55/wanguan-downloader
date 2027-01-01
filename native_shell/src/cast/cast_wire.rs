@@ -30,6 +30,8 @@ pub fn decode_cast_payload(frame: &[u8]) -> Option<(String, String)> {
         if wire == 0 {
             let (_, next) = proto_read_varint(body, at)?;
             at = next;
+        } else if wire == 1 {
+            at = at.checked_add(8).filter(|&end| end <= body.len())?;
         } else if wire == 2 {
             let (nlen, next) = proto_read_varint(body, at)?;
             at = next;
@@ -38,13 +40,15 @@ pub fn decode_cast_payload(frame: &[u8]) -> Option<(String, String)> {
             // `body.get(..)` then returns None; an overflow-checked build panics on
             // the add instead. Fail closed instead of relying on the wrap.
             let end = at.checked_add(nlen as usize)?;
-            let text = std::str::from_utf8(body.get(at..end)?).ok()?.to_string();
+            let bytes = body.get(at..end)?;
             if field == 4 {
-                namespace = text;
+                namespace = std::str::from_utf8(bytes).ok()?.to_string();
             } else if field == 6 {
-                payload = text;
+                payload = std::str::from_utf8(bytes).ok()?.to_string();
             }
             at = end;
+        } else if wire == 5 {
+            at = at.checked_add(4).filter(|&end| end <= body.len())?;
         } else {
             return None;
         }
@@ -99,5 +103,37 @@ pub(super) fn proto_read_varint(buf: &[u8], mut at: usize) -> Option<(u64, usize
         if shift > 63 {
             return None;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn decode_cast_payload_skips_binary_payload_and_fixed_width_fields() {
+        let mut body = Vec::new();
+        body.extend(proto_varint_field(1, 0));
+        body.extend(proto_string_field(
+            4,
+            "urn:x-cast:com.google.cast.tp.deviceauth",
+        ));
+        // Field 7: payload_binary with arbitrary non-UTF-8 bytes (wire type 2)
+        let binary = [0xff_u8, 0xfe, 0x00, 0x80, 0xde, 0xad];
+        body.extend(proto_varint((7u64 << 3) | 2));
+        body.extend(proto_varint(binary.len() as u64));
+        body.extend_from_slice(&binary);
+        // Unknown fixed32 (wire 5) and fixed64 (wire 1) fields
+        body.extend(proto_varint((12u64 << 3) | 5));
+        body.extend_from_slice(&[1, 2, 3, 4]);
+        body.extend(proto_varint((13u64 << 3) | 1));
+        body.extend_from_slice(&[1, 2, 3, 4, 5, 6, 7, 8]);
+
+        let mut frame = (body.len() as u32).to_be_bytes().to_vec();
+        frame.extend(body);
+
+        let (ns, payload) = decode_cast_payload(&frame).expect("binary CastV2 frame must decode");
+        assert_eq!(ns, "urn:x-cast:com.google.cast.tp.deviceauth");
+        assert!(payload.is_empty());
     }
 }

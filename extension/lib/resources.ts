@@ -392,6 +392,23 @@ function matchesPlaybackPath(pattern: string, path: string): boolean {
   return offset <= path.length - suffix.length
 }
 
+function matchesPlaybackSearch(expected: URLSearchParams, actual: URLSearchParams): boolean {
+  const expectedEntries = [...expected.entries()]
+  const actualEntries = [...actual.entries()]
+  if (expectedEntries.length !== actualEntries.length) return false
+  for (let i = 0; i < expectedEntries.length; i += 1) {
+    const [expectedKey, expectedValue] = expectedEntries[i]
+    const [actualKey, actualValue] = actualEntries[i]
+    if (expectedKey !== actualKey) return false
+    if (expectedValue.includes('*')) {
+      if (!matchesPlaybackPath(expectedValue, actualValue)) return false
+    } else if (expectedValue !== actualValue) {
+      return false
+    }
+  }
+  return true
+}
+
 function mseEvidenceAffinity(resource: MediaResource, mediaUrl: string): number {
   if (stringArray(resource.playbackUrlHashes).includes(resourceId(resourceFingerprint({ kind: resource.kind, url: mediaUrl })))) return 1_000
   const candidates = [resource.url, ...(resource.playbackUrls || [])]
@@ -409,7 +426,7 @@ function mseEvidenceAffinity(resource: MediaResource, mediaUrl: string): number 
     try {
       const expected = stableResourceUrl({ kind: resource.kind, url: candidate })
       const actual = stableResourceUrl({ kind: resource.kind, url: mediaUrl })
-      if (expected.origin !== actual.origin || expected.search !== actual.search) return -1
+      if (expected.origin !== actual.origin || !matchesPlaybackSearch(expected.searchParams, actual.searchParams)) return -1
       // Path specificity must never outrank an exact response URL/hash.
       return matchesPlaybackPath(expected.pathname, actual.pathname)
         ? 900 + Math.min(99, expected.pathname.replace(/\*/g, '').length)

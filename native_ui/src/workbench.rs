@@ -117,6 +117,8 @@ pub struct Workbench {
     settings_open: Cell<Option<(u64, SettingsGroup)>>,
     settings_save_id: Cell<Option<u64>>,
     speed_limit_toggle: RefCell<Option<(u64, u64, bool, u64)>>,
+    last_persisted_sort: RefCell<String>,
+    pending_sort_min_id: Cell<u64>,
     queues: RefCell<Option<QueueEditor>>,
     queues_open_id: Cell<Option<u64>>,
     queue_save: RefCell<Option<QueueSave>>,
@@ -338,6 +340,8 @@ impl Workbench {
             speed_limit_toggle: RefCell::new(None),
             exports: RefCell::new(HashMap::new()),
             browser_refresh: RefCell::new(None),
+            last_persisted_sort: RefCell::new("queue:asc".into()),
+            pending_sort_min_id: Cell::new(0),
             queues: RefCell::new(None),
             queues_open_id: Cell::new(None),
             queue_save: RefCell::new(None),
@@ -636,11 +640,18 @@ impl Workbench {
                 state.rebuild();
                 drop(state);
                 this.render();
-                if sort != "eta" {
-                    this.send(CoreCommand::SetSetting {
-                        key: "task_sort".into(),
-                        value: stored.into(),
-                    });
+                if !stored.starts_with("eta:") {
+                    let id = this.id();
+                    if this.request(CorePipeRequest::Command {
+                        request_id: id,
+                        command: CoreCommand::SetSetting {
+                            key: "task_sort".into(),
+                            value: stored.clone().into(),
+                        },
+                    }) {
+                        this.pending_sort_min_id.set(id);
+                        *this.last_persisted_sort.borrow_mut() = stored;
+                    }
                 }
             }
         });

@@ -3220,3 +3220,60 @@ fn known_tasks_resets_cleanly_after_core_restart_and_complete_failure_resets_tim
     );
     complete.hide().unwrap();
 }
+
+#[test]
+fn complete_window_clears_stale_metadata_on_task_deleted_and_queue_power_action() {
+    use slint::ComponentHandle;
+    crate::offscreen::OffscreenPlatform::init_test();
+    let complete = crate::CompleteWindow::new().unwrap();
+    let mut snap = hud_snapshot("done-media", "completed");
+    snap.filename = "movie.mkv".into();
+    snap.resource_kind = wanguan_client::ResourceKind::Hls;
+    snap.downloaded_bytes = 2_500_000_000;
+    snap.output_path = r"D:\Media\Videos\movie.mkv".into();
+    complete.set_task_id("done-media".into());
+    complete.set_kind("media".into());
+    complete.set_filename("movie".into());
+    complete.set_filename_tail(".mkv".into());
+    crate::presenter::apply_completed_snapshot_to_toast(&complete, &snap);
+    assert!(!complete.get_details().is_empty());
+    assert!(!complete.get_compact_details().is_empty());
+
+    // Deleting the completed task clears task_id, details, compact_details, and resets kind.
+    assert!(super::apply_task_deleted_to_complete(&complete));
+    assert!(complete.get_task_id().is_empty());
+    assert!(complete.get_details().is_empty());
+    assert!(complete.get_compact_details().is_empty());
+    assert_eq!(complete.get_kind().as_str(), "file");
+
+    // Subsequent PowerActionPending gets clean fallback details instead of stale deleted-file metadata.
+    assert!(!super::apply_power_action_pending_to_complete(
+        &complete,
+        "shutdown",
+        "队列：夜间队列",
+        60
+    ));
+    assert!(complete.get_task_id().is_empty());
+    assert_eq!(complete.get_details().as_str(), "全部下载任务已完成");
+    assert!(complete.get_compact_details().is_empty());
+    assert_eq!(complete.get_kind().as_str(), "file");
+    assert_eq!(complete.get_power_seconds(), 60);
+
+    // Even when a previous task wasn't deleted, a queue-level PowerActionPending clears unrelated file metadata & task_id.
+    complete.set_task_id("done-media".into());
+    complete.set_kind("media".into());
+    complete.set_filename("movie".into());
+    complete.set_filename_tail(".mkv".into());
+    crate::presenter::apply_completed_snapshot_to_toast(&complete, &snap);
+    assert!(!super::apply_power_action_pending_to_complete(
+        &complete,
+        "sleep",
+        "队列：夜间队列",
+        30
+    ));
+    assert!(complete.get_task_id().is_empty());
+    assert_eq!(complete.get_details().as_str(), "全部下载任务已完成");
+    assert!(complete.get_compact_details().is_empty());
+    assert_eq!(complete.get_kind().as_str(), "file");
+    complete.hide().unwrap();
+}

@@ -44,7 +44,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     readyEnd: session.readyEnd, events,
   }, { frameId: session.frameId }).catch(() => undefined)
   const stopping = new WeakMap<Session, Promise<void>>()
-  const stop = (session: Session, error = '') => {
+  const stop = (session: Session, error = '', teardown = false) => {
     const pending = stopping.get(session)
     if (pending) return pending
     const operation = (async () => {
@@ -56,7 +56,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
         session.capture === 'tab' ? browser.runtime.sendMessage({ target: 'subtitle-offscreen', type: 'stop', sessionId: session.id })
           : browser.tabs.sendMessage(session.tabId, { type: 'subtitle-capture-stop', sessionId: session.id }, { frameId: session.frameId }),
       ])
-      if (!error && (captureStop[0].status === 'rejected' || captureStop[0].value?.ok === false)) {
+      if (!error && !teardown && (captureStop[0].status === 'rejected' || captureStop[0].value?.ok === false)) {
         error = '音频尾部未能提交给字幕服务'
         session.error = error
       }
@@ -307,12 +307,21 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
       else inFlight.delete(session.id)
     }
   }
-  const broadcastPolicy = async () => {
+  const broadcastPolicy = async (enforcePolicy = true) => {
     // 关闭开关先通知页面隐藏控件，不能等待云端尾音处理结束才更新界面。
     const tabs = await browser.tabs.query({})
     await Promise.allSettled(tabs.filter(tab => tab.id != null).map(tab => browser.tabs.sendMessage(tab.id!, { type: 'subtitle-policy' })))
+    if (!enforcePolicy) return
     for (const session of Object.values(sessions)) {
-      if (!['stopped', 'failed'].includes(session.status) && !(await policy(session.pageUrl)).allowed) await stop(session)
+      if (['stopped', 'failed'].includes(session.status)) continue
+      const currentPolicy = await policy(session.pageUrl)
+      if (currentPolicy.allowed) continue
+      // 仅在主程序可达确认关闭、或当前页面/站点被明确禁用时停止会话，避免瞬态配置读取失败误杀活跃字幕。
+      const explicitlyDisabledLocally = currentPolicy.pages[subtitlePage(session.pageUrl)] === false
+        || currentPolicy.settings.sites[subtitleSite(session.pageUrl)] === false
+      if (currentPolicy.desktopConnected || explicitlyDisabledLocally) {
+        await stop(session)
+      }
     }
   }
   browser.runtime.onMessage.addListener((message, sender, respond) => {
@@ -341,7 +350,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
         const offsets = (stored[SUBTITLE_OFFSETS_KEY] || {}) as Record<string, number>
         offsets[subtitlePage(pageUrl)] = subtitleOffset(message.offset)
         await browser.storage.session.set({ [SUBTITLE_OFFSETS_KEY]: offsets })
-        await broadcastPolicy(); return { ok: true }
+        await broadcastPolicy(false); return { ok: true }
       })
       if (message.type === 'subtitle-state-get' && trustedUI) {
         if (tab) void browser.tabs.sendMessage(tabId, { type: 'subtitle-inventory' }).catch(() => undefined)
@@ -350,15 +359,17 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
           players: currentPlayers(tabId) }
       }
       if (message.type === 'subtitle-settings' && trustedUI) return serialize(async () => {
-        const { settings, pages } = await policy(pageUrl)
+        const { pages } = await policy(pageUrl)
         if (message.scope === 'page' && pageUrl) {
           if (message.value == null) delete pages[subtitlePage(pageUrl)]
           else pages[subtitlePage(pageUrl)] = Boolean(message.value)
           await browser.storage.session.set({ [SUBTITLE_PAGES_KEY]: pages })
         } else if (message.scope === 'site' && pageUrl) {
-          if (message.value == null) delete settings.sites[subtitleSite(pageUrl)]
-          else settings.sites[subtitleSite(pageUrl)] = Boolean(message.value)
-          await browser.storage.local.set({ [SUBTITLE_SETTINGS_KEY]: settings })
+          const local = await browser.storage.local.get(SUBTITLE_SETTINGS_KEY)
+          const saved = subtitleSettings(local[SUBTITLE_SETTINGS_KEY])
+          if (message.value == null) delete saved.sites[subtitleSite(pageUrl)]
+          else saved.sites[subtitleSite(pageUrl)] = Boolean(message.value)
+          await browser.storage.local.set({ [SUBTITLE_SETTINGS_KEY]: saved })
         } else throw new Error('请在主程序“设置 → 字幕翻译”中修改全局字幕配置')
         await broadcastPolicy()
         return { ok: true, ...(await policy(pageUrl)) }
@@ -429,7 +440,7 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
     players.delete(tabId)
     void ready.then(() => serialize(async () => {
       const session = sessions[String(tabId)]
-      if (session && !['stopped', 'failed'].includes(session.status)) await stop(session)
+      if (session && !['stopped', 'failed'].includes(session.status)) await stop(session, '', true)
       delete sessions[String(tabId)]; await persist()
     })).catch(() => undefined)
   })
@@ -444,7 +455,13 @@ export function installSubtitleBackground(native: (request: Record<string, unkno
       const sameVideo = Boolean(nextUrl && current?.pageUrl && sameSiteVideoIdentity(current.pageUrl, nextUrl))
       if (isLoading || (nextUrl && !samePage && !sameVideo)) {
         players.delete(tabId)
-        if (current && !['stopped', 'failed'].includes(current.status)) await stop(current)
+        if (current) {
+          if (!['stopped', 'failed'].includes(current.status)) await stop(current, '', true)
+          if (sessions[String(tabId)] === current) {
+            delete sessions[String(tabId)]
+            await persist().catch(() => undefined)
+          }
+        }
       } else if (nextUrl && current && sameVideo && current.pageUrl !== nextUrl) {
         current.pageUrl = nextUrl
         await persist().catch(() => undefined)

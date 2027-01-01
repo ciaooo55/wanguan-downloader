@@ -1035,7 +1035,9 @@ impl SystemTools {
             _ => None,
         };
         if self.decision_request.get().is_some() && id == self.decision_request.get() {
-            handled = true;
+            if let Some(req_id) = id {
+                self.pending.borrow_mut().remove(&req_id);
+            }
             self.decision_request.set(None);
             self.set_decision_busy(false);
             let error = match response {
@@ -1059,6 +1061,7 @@ impl SystemTools {
                 self.decisions.borrow_mut().pop_front();
                 self.show_decision();
             }
+            return true;
         }
         match response {
             CorePipeResponse::Error {

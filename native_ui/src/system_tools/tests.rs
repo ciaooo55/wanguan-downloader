@@ -712,3 +712,51 @@ fn updates_tab_shows_empty_state_before_first_check() {
     );
     tools.close();
 }
+
+#[test]
+fn decision_window_error_does_not_leak_into_system_window_footer_notice() {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let sent = Rc::new(RefCell::new(Vec::<CorePipeRequest>::new()));
+    let sent_ref = Rc::clone(&sent);
+    let next = Cell::new(0_u64);
+    let tools = SystemTools::new(
+        WorkbenchWindow::new().unwrap(),
+        Rc::new(move |req| {
+            sent_ref.borrow_mut().push(req);
+            true
+        }),
+        Rc::new(move || {
+            next.set(next.get() + 1);
+            next.get()
+        }),
+    )
+    .unwrap();
+    tools.event(&EventEnvelope {
+        sequence: 1,
+        event: CoreEvent::DuplicateOffered {
+            task_id: "dup-1".into(),
+            action: "restart".into(),
+            output_missing: false,
+            message: "已有相同任务 archive.zip".into(),
+        },
+    });
+    let decision = tools.decision.borrow().as_ref().unwrap().clone_strong();
+    decision.invoke_decided(true);
+    let req_id = match sent.borrow().last().expect("decision request sent") {
+        CorePipeRequest::Command { request_id, .. } => *request_id,
+        other => panic!("unexpected request: {other:?}"),
+    };
+    assert!(tools.response(&CorePipeResponse::Error {
+        request_id: Some(req_id),
+        code: "conflict".into(),
+        message: "目标文件正在使用".into(),
+    }));
+    assert!(
+        tools.notice.borrow().is_empty(),
+        "DecisionWindow error must not leak into SystemWindow notice: {:?}",
+        tools.notice.borrow()
+    );
+    assert!(tools.pending.borrow().is_empty());
+    assert!(decision.get_message().as_str().contains("目标文件正在使用"));
+    tools.close();
+}

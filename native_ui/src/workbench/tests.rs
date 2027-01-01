@@ -3788,3 +3788,130 @@ fn player_rapid_volume_and_seek_updates_state_optimistically_without_dropping_st
     let _ = player.hide();
     workbench.window.hide().unwrap();
 }
+
+#[test]
+fn round6_eta_sort_survives_settings_refresh_rapid_sort_does_not_snap_back_and_queue_assign_stays_synced(
+) {
+    crate::offscreen::OffscreenPlatform::init_test();
+    let sample_task = TaskSnapshot {
+        task_id: "t-1".into(),
+        filename: "a.bin".into(),
+        status: "downloading".into(),
+        ..Default::default()
+    };
+    let workbench = Workbench::new(vec![sample_task], 1, false, true, true).unwrap();
+    let (tx, rx) = mpsc::sync_channel::<WorkbenchJob>(32);
+    *workbench.commands.borrow_mut() = tx;
+
+    let drain = || {
+        let mut out = Vec::new();
+        while let Ok(job) = rx.try_recv() {
+            if let WorkbenchJob::Request(req) = job {
+                out.push(*req);
+            }
+        }
+        out
+    };
+    let settings_reply = |request_id: u64, task_sort: &str| -> CorePipeResponse {
+        serde_json::from_value(serde_json::json!({
+            "type": "settings",
+            "request_id": request_id,
+            "takeover_enabled": true,
+            "takeover_minimum_bytes": 0,
+            "speed_limit_kib": 512,
+            "speed_limit_enabled": true,
+            "download_dir": "C:\\Downloads",
+            "task_sort": task_sort,
+            "queue_profiles": [
+                { "id": "default", "name": "默认队列", "priority": 0 }
+            ]
+        }))
+        .unwrap()
+    };
+
+    // 1. Transient "eta" sort must not be clobbered by unrelated Settings refreshes.
+    workbench.window.invoke_sort("eta".into());
+    assert_eq!(workbench.state.borrow().sort, "eta:asc");
+    let eta_req_id = workbench.id();
+    workbench.response(settings_reply(eta_req_id, "queue:asc"));
+    assert_eq!(
+        workbench.state.borrow().sort,
+        "eta:asc",
+        "unrelated Settings refresh must preserve transient eta sort"
+    );
+
+    // 2. Rapid persisted column sort clicks must ignore stale earlier Settings responses.
+    let _ = drain();
+    workbench.window.invoke_sort("name".into());
+    assert_eq!(workbench.state.borrow().sort, "name:asc");
+    let first_id = workbench.pending_sort_min_id.get();
+    workbench.window.invoke_sort("name".into());
+    assert_eq!(workbench.state.borrow().sort, "name:desc");
+    let second_id = workbench.pending_sort_min_id.get();
+    assert!(second_id > first_id);
+    // Stale Settings snapshot issued before second sort click (request_id == first_id) must NOT revert sort.
+    workbench.response(settings_reply(first_id, "name:asc"));
+    assert_eq!(
+        workbench.state.borrow().sort,
+        "name:desc",
+        "stale Settings response must not revert rapid sort toggle"
+    );
+
+    // 2b. Cycling eta 3 times back to "queue:asc" must persist "queue:asc".
+    let _ = drain();
+    workbench.window.invoke_sort("eta".into());
+    workbench.window.invoke_sort("eta".into());
+    workbench.window.invoke_sort("eta".into());
+    assert_eq!(workbench.state.borrow().sort, "queue:asc");
+    let persisted_queue = drain().into_iter().any(|req| {
+        matches!(
+            req,
+            CorePipeRequest::Command {
+                command: CoreCommand::SetSetting { ref key, ref value },
+                ..
+            } if key == "task_sort" && value.as_str() == Some("queue:asc")
+        )
+    });
+    assert!(
+        persisted_queue,
+        "cycling eta back to queue:asc must persist task_sort"
+    );
+
+    // 3. Non-modal QueueWindow live-syncs `can_assign` when selection changes and refuses empty assign.
+    workbench.state.borrow_mut().selected.insert("t-1".into());
+    workbench.render_selection();
+    workbench.open_queues();
+    let queue_win = workbench
+        .queues
+        .borrow()
+        .as_ref()
+        .expect("QueueEditor opened")
+        .window
+        .clone_strong();
+    assert!(queue_win.get_can_assign());
+
+    workbench.state.borrow_mut().selected.clear();
+    workbench.render_selection();
+    assert!(
+        !queue_win.get_can_assign(),
+        "deselecting all tasks must update non-modal QueueWindow.can_assign to false"
+    );
+    let _ = drain();
+    queue_win.invoke_action("assign".into());
+    let emitted = drain();
+    assert!(
+        emitted.is_empty(),
+        "clicking assign with empty selection must not emit StoreSettings/AssignQueue"
+    );
+    assert_eq!(queue_win.get_status_tone().as_str(), "warning");
+
+    workbench.state.borrow_mut().selected.insert("t-1".into());
+    workbench.render_selection();
+    assert!(
+        queue_win.get_can_assign(),
+        "re-selecting a task must re-enable non-modal QueueWindow.can_assign"
+    );
+
+    let _ = queue_win.hide();
+    workbench.window.hide().unwrap();
+}

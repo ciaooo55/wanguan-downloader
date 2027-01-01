@@ -5,7 +5,7 @@ use slint::winit_030::{winit, CustomApplicationHandler, EventResult};
 
 #[cfg(windows)]
 thread_local! {
-    static CREATING_MEDIA_PREVIEW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    static CREATING_PASSIVE_WINDOW: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 #[cfg(windows)]
@@ -13,28 +13,39 @@ pub(crate) fn configure_window_attributes(
     attributes: winit::window::WindowAttributes,
 ) -> winit::window::WindowAttributes {
     use winit::platform::windows::WindowAttributesExtWindows;
-    if CREATING_MEDIA_PREVIEW.get() {
+    if CREATING_PASSIVE_WINDOW.get() {
         attributes.with_active(false).with_skip_taskbar(true)
     } else {
         attributes
     }
 }
 
-pub fn create_media_preview() -> Result<crate::MediaPreviewWindow, slint::PlatformError> {
+/// Creates a Slint window with passive Win32 attributes (`active = false`,
+/// `skip_taskbar = true`) before winit instantiates the native HWND so the
+/// first cold `show()` never steals focus or flashes a taskbar button.
+pub fn create_passive_window<C, F>(create: F) -> Result<C, slint::PlatformError>
+where
+    C: slint::ComponentHandle,
+    F: FnOnce() -> Result<C, slint::PlatformError>,
+{
     // Winit's first show precedes its native-window future. Set passive creation
     // attributes before constructing the adapter, rather than after that show.
     #[cfg(windows)]
-    CREATING_MEDIA_PREVIEW.set(true);
-    let result = crate::MediaPreviewWindow::new();
+    CREATING_PASSIVE_WINDOW.set(true);
+    let result = create();
     #[cfg(windows)]
     {
-        use slint::{winit_030::WinitWindowAccessor, ComponentHandle};
+        use slint::winit_030::WinitWindowAccessor;
         if let Ok(window) = &result {
             let _ = window.window().has_winit_window();
         }
-        CREATING_MEDIA_PREVIEW.set(false);
+        CREATING_PASSIVE_WINDOW.set(false);
     }
     result
+}
+
+pub fn create_media_preview() -> Result<crate::MediaPreviewWindow, slint::PlatformError> {
+    create_passive_window(crate::MediaPreviewWindow::new)
 }
 
 #[cfg(windows)]
@@ -992,6 +1003,28 @@ pub fn show_non_activating<C: slint::ComponentHandle + 'static>(
 where
     for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
 {
+    show_non_activating_with_options(component, center, topmost, false, None::<fn(&C)>)
+}
+
+/// Variant of [`show_non_activating`] for interactive popups (`ProgressWindow`,
+/// fullscreen-opened `ConfirmWindow`): runs `before_uncloak` after the native
+/// winit HWND exists (so frameless rounding/positioning applies on the very
+/// first cold show before uncloaking) and clears `WS_EX_NOACTIVATE` right after
+/// `SW_SHOWNOACTIVATE` when `allow_click_activate` is true so explicit user
+/// clicks on text inputs can receive Win32 keyboard input (`Ctrl+V`, typing,
+/// `Enter`, `Esc`) while passive showing still never steals focus.
+pub fn show_non_activating_with_options<C, F>(
+    component: &C,
+    center: bool,
+    topmost: bool,
+    allow_click_activate: bool,
+    before_uncloak: Option<F>,
+) -> Result<(), slint::PlatformError>
+where
+    C: slint::ComponentHandle + 'static,
+    F: FnOnce(&C) + 'static,
+    for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
+{
     #[cfg(windows)]
     if let Some(handle) = hwnd(component.window()) {
         set_window_cloaked(handle, true);
@@ -1037,6 +1070,9 @@ where
                 );
                 wanguan_client::hide_window_from_taskbar(handle);
                 set_no_activate(component.window(), true);
+                if let Some(prepare) = before_uncloak {
+                    prepare(&component);
+                }
                 fit_to_work_area(component.window());
                 if center {
                     if let Some((left, top, right, bottom)) = work_area(Some(handle)) {
@@ -1085,12 +1121,15 @@ where
                 unsafe {
                     ShowWindow(handle as _, SW_SHOWNOACTIVATE);
                 }
+                if allow_click_activate {
+                    set_no_activate(component.window(), false);
+                }
                 set_window_cloaked(handle, false);
             }
         });
     }
     #[cfg(not(windows))]
-    let _ = (center, topmost);
+    let _ = (center, topmost, allow_click_activate, before_uncloak);
     Ok(())
 }
 
@@ -1104,6 +1143,7 @@ pub fn prepare_bottom_right_toast<
     component: &C,
     logical_margin: f32,
     avoid: Option<slint::Weak<A>>,
+    before_uncloak: Option<fn(&Window)>,
 ) where
     for<'a> crate::Tokens<'a>: slint::Global<'a, C>,
 {
@@ -1145,6 +1185,9 @@ pub fn prepare_bottom_right_toast<
                 wanguan_client::hide_window_from_taskbar(handle);
             }
             mark_no_activate(component.window());
+            if let Some(prepare) = before_uncloak {
+                prepare(component.window());
+            }
             fit_to_work_area(component.window());
             let avoid = avoid.and_then(|other| other.upgrade());
             position_bottom_right_toast(
@@ -1158,7 +1201,7 @@ pub fn prepare_bottom_right_toast<
         });
     }
     #[cfg(not(windows))]
-    let _ = (component, logical_margin);
+    let _ = (component, logical_margin, avoid, before_uncloak);
 }
 
 pub fn prepare_dialog<C: slint::ComponentHandle + 'static>(
@@ -2146,6 +2189,16 @@ fn normal_window_border(
         .unwrap_or_default()
 }
 
+pub(crate) fn maximized_normal_scale(normal_monitor_dpi: Option<u32>, window_scale: f32) -> f32 {
+    if let Some(dpi) = normal_monitor_dpi.filter(|&dpi| dpi > 0) {
+        dpi as f32 / 96.0
+    } else if window_scale.is_finite() && window_scale > 0.0 {
+        window_scale
+    } else {
+        1.0
+    }
+}
+
 pub fn save_geometry(window: &Window) {
     let directory = ui_directory();
     let path = directory.join("window-geometry.properties");
@@ -2157,15 +2210,18 @@ pub fn save_geometry(window: &Window) {
                 GetMonitorInfoW, MonitorFromRect, MonitorFromWindow, MONITORINFO,
                 MONITOR_DEFAULTTONEAREST,
             },
-            UI::WindowsAndMessaging::{
-                GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, WINDOWPLACEMENT,
+            UI::{
+                HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI},
+                WindowsAndMessaging::{
+                    GetWindowPlacement, GetWindowRect, IsIconic, IsZoomed, WINDOWPLACEMENT,
+                },
             },
         };
         let hwnd_ptr = handle as HWND;
         // SAFETY: `IsIconic`, `IsZoomed`, `GetWindowPlacement`, `MonitorFromRect`,
-        // `MonitorFromWindow`, `GetMonitorInfoW`, and `GetWindowRect` inspect `hwnd_ptr`
-        // and write into valid stack-allocated structs (`WINDOWPLACEMENT.length` and
-        // `MONITORINFO.cbSize` initialized).
+        // `MonitorFromWindow`, `GetMonitorInfoW`, `GetDpiForMonitor`, and `GetWindowRect`
+        // inspect `hwnd_ptr` / `monitor` and write into valid stack-allocated structs
+        // (`WINDOWPLACEMENT.length` and `MONITORINFO.cbSize` initialized).
         unsafe {
             if IsIconic(hwnd_ptr) != 0 {
                 return;
@@ -2176,41 +2232,54 @@ pub fn save_geometry(window: &Window) {
                     parse_geometry_properties(&std::fs::read_to_string(&path).unwrap_or_default());
                 let mut placement: WINDOWPLACEMENT = std::mem::zeroed();
                 placement.length = std::mem::size_of::<WINDOWPLACEMENT>() as u32;
-                let (normal_rect, monitor_metrics) =
+                let (normal_rect, monitor_metrics, normal_monitor_dpi) =
                     if GetWindowPlacement(hwnd_ptr, &mut placement) != 0 {
                         let normal = placement.rcNormalPosition;
                         let mut monitor = MonitorFromRect(&normal, MONITOR_DEFAULTTONEAREST);
                         if monitor.is_null() {
                             monitor = MonitorFromWindow(hwnd_ptr, MONITOR_DEFAULTTONEAREST);
                         }
-                        let metrics = if !monitor.is_null() {
+                        let (metrics, dpi) = if !monitor.is_null() {
                             let mut info: MONITORINFO = std::mem::zeroed();
                             info.cbSize = std::mem::size_of::<MONITORINFO>() as u32;
-                            (GetMonitorInfoW(monitor, &mut info) != 0).then_some(MonitorMetrics {
-                                monitor: (
-                                    info.rcMonitor.left,
-                                    info.rcMonitor.top,
-                                    info.rcMonitor.right,
-                                    info.rcMonitor.bottom,
-                                ),
-                                work: (
-                                    info.rcWork.left,
-                                    info.rcWork.top,
-                                    info.rcWork.right,
-                                    info.rcWork.bottom,
-                                ),
-                            })
+                            let metrics = (GetMonitorInfoW(monitor, &mut info) != 0).then_some(
+                                MonitorMetrics {
+                                    monitor: (
+                                        info.rcMonitor.left,
+                                        info.rcMonitor.top,
+                                        info.rcMonitor.right,
+                                        info.rcMonitor.bottom,
+                                    ),
+                                    work: (
+                                        info.rcWork.left,
+                                        info.rcWork.top,
+                                        info.rcWork.right,
+                                        info.rcWork.bottom,
+                                    ),
+                                },
+                            );
+                            let (mut dpi_x, mut dpi_y) = (0_u32, 0_u32);
+                            let dpi = (GetDpiForMonitor(
+                                monitor,
+                                MDT_EFFECTIVE_DPI,
+                                &mut dpi_x,
+                                &mut dpi_y,
+                            ) >= 0
+                                && dpi_x > 0)
+                                .then_some(dpi_x);
+                            (metrics, dpi)
                         } else {
-                            None
+                            (None, None)
                         };
                         (
                             Some((normal.left, normal.top, normal.right, normal.bottom)),
                             metrics,
+                            dpi,
                         )
                     } else {
-                        (None, None)
+                        (None, None, None)
                     };
-                let scale = window.scale_factor();
+                let scale = maximized_normal_scale(normal_monitor_dpi, window.scale_factor());
                 let border = normal_window_border(window, hwnd_ptr, scale);
                 let geometry = resolve_maximized_save_geometry(
                     previous,

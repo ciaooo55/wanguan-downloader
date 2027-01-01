@@ -754,12 +754,18 @@ pub(super) fn handle_pipe_stream(
             idle_timeout,
             frame_timeout,
         ) {
-            Ok(Some(mut request)) => {
+            Ok(Some(request)) => {
                 if stop.load(Ordering::SeqCst) || stop_handle.is_signaled() {
                     break;
                 }
-                apply_presenter_trust(&mut request, stream.client_is_presenter());
-                let result = dispatch_and_reply(&mut stream, request, handler, stop);
+                let is_presenter = stream.client_is_presenter();
+                let result = dispatch_with_presenter_trust(
+                    &mut stream,
+                    request,
+                    is_presenter,
+                    handler,
+                    stop,
+                );
                 if stop.load(Ordering::SeqCst) {
                     stop_handle.signal();
                 }
@@ -878,9 +884,16 @@ pub(super) fn report_protocol_violation(stream: &mut impl Write, error: &str) {
     );
 }
 
-fn apply_presenter_trust(request: &mut CorePipeRequest, is_presenter: bool) {
-    let CorePipeRequest::Command { command, .. } = request else {
-        return;
+fn apply_presenter_trust(
+    request: &mut CorePipeRequest,
+    is_presenter: bool,
+) -> Result<(), Box<CorePipeResponse>> {
+    let CorePipeRequest::Command {
+        request_id,
+        command,
+    } = request
+    else {
+        return Ok(());
     };
     match command {
         CoreCommand::CreateTask { spec } | CoreCommand::ImportCurl { options: spec, .. } => {
@@ -898,8 +911,29 @@ fn apply_presenter_trust(request: &mut CorePipeRequest, is_presenter: bool) {
             *trusted_ui = false;
             *spec_override = None;
         }
+        CoreCommand::ShareMedia { .. } if !is_presenter => {
+            return Err(Box::new(CorePipeResponse::Error {
+                request_id: Some(*request_id),
+                code: "presenter_trust_required".into(),
+                message: "仅主程序界面可发起媒体投屏或本机媒体共享".into(),
+            }));
+        }
         _ => {}
     }
+    Ok(())
+}
+
+fn dispatch_with_presenter_trust(
+    writer: &mut impl Write,
+    mut request: CorePipeRequest,
+    is_presenter: bool,
+    handler: &dyn Fn(CorePipeRequest) -> CorePipeResponse,
+    stop: &AtomicBool,
+) -> Result<(), String> {
+    if let Err(denied) = apply_presenter_trust(&mut request, is_presenter) {
+        return write_message(writer, denied.as_ref());
+    }
+    dispatch_and_reply(writer, request, handler, stop)
 }
 
 // Stop after the write attempt so a disconnected caller cannot strand a prepared Core.
@@ -936,12 +970,11 @@ pub(super) fn handle_stream(
             return Ok(());
         }
         match read_server_tcp_message::<CorePipeRequest>(&mut stream) {
-            Ok(Some(mut request)) => {
+            Ok(Some(request)) => {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                apply_presenter_trust(&mut request, false);
-                dispatch_and_reply(&mut stream, request, handler, stop)?;
+                dispatch_with_presenter_trust(&mut stream, request, false, handler, stop)?;
             }
             Ok(None) => return Ok(()),
             Err(error) => {
@@ -976,12 +1009,11 @@ pub(super) fn handle_stream_with_timeouts(
             idle_timeout,
             frame_timeout,
         ) {
-            Ok(Some(mut request)) => {
+            Ok(Some(request)) => {
                 if stop.load(Ordering::SeqCst) {
                     return Ok(());
                 }
-                apply_presenter_trust(&mut request, false);
-                dispatch_and_reply(&mut stream, request, handler, stop)?;
+                dispatch_with_presenter_trust(&mut stream, request, false, handler, stop)?;
             }
             Ok(None) => return Ok(()),
             Err(error) => {

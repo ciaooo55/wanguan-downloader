@@ -1090,12 +1090,20 @@ fn rewrite_dash(
                 node.attribute("schemeIdUri")
                     .is_some_and(|s| s.contains(":http-"))
             }) {
+                let mut rewritten = Vec::new();
+                for raw_url in attr.value().split_whitespace() {
+                    count += 1;
+                    if count > MAX_REFERENCES {
+                        return Err("DASH 清单引用超限".into());
+                    }
+                    rewritten.push(route(crate::media::resolve_http_uri(base, raw_url), false)?);
+                }
+                if rewritten.is_empty() {
+                    return Err("DASH UTCTiming 地址为空".into());
+                }
                 edits.push((
                     attr.range_value(),
-                    crate::cast::xml_escape(&route(
-                        crate::media::resolve_http_uri(base, attr.value()),
-                        false,
-                    )?),
+                    crate::cast::xml_escape(&rewritten.join(" ")),
                 ));
             }
         }

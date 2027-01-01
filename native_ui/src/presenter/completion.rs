@@ -230,7 +230,12 @@ pub(crate) fn present_complete_toast(item: &CompleteWindow, hud: &slint::Weak<Pr
         }
         round_native_window(item.window());
         // 进度/失败浮窗还开着时叠在它上方，不盖住失败原因和重试按钮。
-        native_window::prepare_bottom_right_toast(item, 16.0, Some(hud.clone()));
+        native_window::prepare_bottom_right_toast(
+            item,
+            16.0,
+            Some(hud.clone()),
+            Some(round_native_window),
+        );
     } else {
         native_window::set_cloaked(item.window(), false);
     }

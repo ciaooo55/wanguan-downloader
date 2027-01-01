@@ -287,8 +287,11 @@ fn replay_cookie_header(cookies: &[serde_json::Value], request_url: &str) -> Str
                 .get("expirationDate")
                 .and_then(|v| v.as_f64())
                 .is_some_and(|expires| expires <= now)
-            || name.contains(['\r', '\n', '\0', ';'])
-            || value.contains(['\r', '\n', '\0', ';'])
+            || name.trim().is_empty()
+            || name.contains([';', '='])
+            || value.contains(';')
+            || name.chars().any(|ch| ch.is_control() && ch != '\t')
+            || value.chars().any(|ch| ch.is_control() && ch != '\t')
         {
             continue;
         }

@@ -574,7 +574,16 @@ pub(crate) fn present_claimed_offer(
     }
     let quiet_fullscreen = native_window::is_foreground_fullscreen_or_busy();
     let shown = if quiet_fullscreen {
-        native_window::show_non_activating(item, false, true).is_ok()
+        native_window::show_non_activating_with_options(
+            item,
+            false,
+            true,
+            true,
+            Some(|ready_item: &ConfirmWindow| {
+                round_native_window(ready_item.window());
+            }),
+        )
+        .is_ok()
     } else {
         native_window::set_cloaked(item.window(), true);
         native_window::set_no_activate(item.window(), false);

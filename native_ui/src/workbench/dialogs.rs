@@ -81,13 +81,26 @@ impl Workbench {
                             );
                             return;
                         };
+                        let assignment = if action == "assign" {
+                            let task_ids: Vec<String> =
+                                this.state.borrow().selected.iter().cloned().collect();
+                            if task_ids.is_empty() {
+                                editor.window.set_can_assign(false);
+                                editor.window.set_status_tone("warning".into());
+                                editor.window.set_status(
+                                    tr!(
+                                        "请先在主窗口选择要移动的任务",
+                                        "Select tasks in the main window first."
+                                    )
+                                    .into(),
+                                );
+                                return;
+                            }
+                            Some((task_ids, queue_id))
+                        } else {
+                            None
+                        };
                         let id = this.id();
-                        let assignment = (action == "assign").then(|| {
-                            (
-                                this.state.borrow().selected.iter().cloned().collect(),
-                                queue_id,
-                            )
-                        });
                         let values = std::collections::BTreeMap::from([(
                             "queue_profiles".to_owned(),
                             encoded_profiles,

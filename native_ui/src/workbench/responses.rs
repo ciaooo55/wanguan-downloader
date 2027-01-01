@@ -467,8 +467,23 @@ impl Workbench {
                     if queue_removed {
                         state.filter = "all".into();
                     }
-                    if queue_removed || state.sort != *task_sort {
-                        state.sort.clone_from(task_sort);
+                    let sort_stale = request_id < self.pending_sort_min_id.get();
+                    let apply_persisted_sort = if sort_stale {
+                        false
+                    } else {
+                        let external_sort_changed =
+                            *self.last_persisted_sort.borrow() != *task_sort;
+                        *self.last_persisted_sort.borrow_mut() = task_sort.clone();
+                        if state.sort.starts_with("eta:") && !external_sort_changed {
+                            false
+                        } else {
+                            state.sort != *task_sort
+                        }
+                    };
+                    if queue_removed || apply_persisted_sort {
+                        if apply_persisted_sort {
+                            state.sort.clone_from(task_sort);
+                        }
                         state.rebuild();
                         refresh_rows = true;
                     }

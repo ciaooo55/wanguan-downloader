@@ -1707,6 +1707,8 @@ async function main() {
     try {
       const response = await browser.runtime.sendMessage({ type: 'restore-site-prompts', host: suppressionHost })
       if (!response?.ok) throw new Error(response?.error || '恢复本站提示失败')
+      suppressions = suppressions.filter(rule => rule.host !== suppressionHost)
+      refreshButtons()
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : '恢复本站提示失败')
     } finally {
@@ -1863,32 +1865,32 @@ async function main() {
         scheduleLiveResourceRefresh(changes[tabResourceKey].newValue)
       }
     }
-    if (area === 'local' && !settingsBusy) {
+    if (area === 'local') {
       let dirty = false
       let listDirty = false
-      if (changes.enabled) {
+      if (changes.enabled && settingsBusy !== enableBtn) {
         enabled = changes.enabled.newValue !== false
         dirty = true
       }
-      if (changes.quickDownloadEnabled) {
+      if (changes.quickDownloadEnabled && settingsBusy !== quickDownloadBtn) {
         quickDownloadEnabled = changes.quickDownloadEnabled.newValue === true
         dirty = true
       }
-      if (changes.speedLimitEnabled) {
+      if (changes.speedLimitEnabled && settingsBusy !== speedLimitBtn) {
         speedLimitEnabled = changes.speedLimitEnabled.newValue === true
         dirty = true
       }
-      if (changes.speedLimitKib) {
+      if (changes.speedLimitKib && settingsBusy !== speedLimitBtn) {
         const nextKib = Number(changes.speedLimitKib.newValue || 0)
         speedLimitKib = Number.isFinite(nextKib) && nextKib > 0 ? Math.floor(nextKib) : 0
         dirty = true
       }
-      if ('authorizedCookieHosts' in changes) {
+      if ('authorizedCookieHosts' in changes && settingsBusy !== cookieBtn) {
         authorizedCookieHosts = normalizeCookiePermissionHosts(changes.authorizedCookieHosts?.newValue)
         dirty = true
         listDirty = true
       }
-      if ('excludedHosts' in changes) {
+      if ('excludedHosts' in changes && settingsBusy !== excludeBtn) {
         excluded = normalizeExcludedHosts(changes.excludedHosts?.newValue)
         dirty = true
       }

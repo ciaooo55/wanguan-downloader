@@ -212,6 +212,26 @@ pub(super) struct OverlappedPipe {
     write_timeout: Option<Duration>,
 }
 
+pub(super) fn same_presenter_dir(
+    client_parent: &std::path::Path,
+    engine_parent: &std::path::Path,
+) -> bool {
+    fn normalize(path: &std::path::Path) -> String {
+        let resolved = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let raw = resolved.to_string_lossy();
+        let stripped = raw
+            .strip_prefix(r"\\?\UNC\")
+            .map(|rest| format!(r"\\{rest}"))
+            .or_else(|| raw.strip_prefix(r"\\?\").map(str::to_string))
+            .unwrap_or_else(|| raw.into_owned());
+        stripped
+            .replace('/', r"\")
+            .trim_end_matches('\\')
+            .to_ascii_lowercase()
+    }
+    normalize(client_parent) == normalize(engine_parent)
+}
+
 impl OverlappedPipe {
     pub(super) fn client_is_presenter(&self) -> bool {
         use windows_sys::Win32::System::Pipes::GetNamedPipeClientProcessId;
@@ -226,7 +246,10 @@ impl OverlappedPipe {
         let Ok(engine) = std::env::current_exe() else {
             return false;
         };
-        client.parent() == engine.parent()
+        client
+            .parent()
+            .zip(engine.parent())
+            .is_some_and(|(client_dir, engine_dir)| same_presenter_dir(client_dir, engine_dir))
             && client
                 .file_name()
                 .and_then(|name| name.to_str())

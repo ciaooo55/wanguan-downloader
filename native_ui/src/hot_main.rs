@@ -245,7 +245,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
         }
     });
     let progress_user_moved = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let progress = ProgressWindow::new()?;
+    let progress = native_window::create_passive_window(ProgressWindow::new)?;
     progress.on_move_window({
         let weak = progress.as_weak();
         let moved = Arc::clone(&progress_user_moved);
@@ -257,7 +257,7 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         }
     });
-    let complete = CompleteWindow::new()?;
+    let complete = native_window::create_passive_window(CompleteWindow::new)?;
     complete.on_move_window({
         let weak = complete.as_weak();
         move |dx, dy| {
@@ -771,19 +771,8 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             if completed_task.borrow().as_deref() == Some(task_id.as_str()) {
                                 *completed_task.borrow_mut() = None;
                                 if let Some(item) = complete.upgrade() {
-                                    item.set_task_id("".into());
-                                    // 旧任务的打开结果会被丢弃，不能让它一直占用电源操作按钮。
-                                    if matches!(
-                                        item.get_pending_action().as_str(),
-                                        "open_file" | "open_folder"
-                                    ) {
-                                        item.set_action_busy(false);
-                                        item.set_action_text("".into());
-                                        sync_complete_window_size(&item);
-                                    }
-                                    if !has_active_power_countdown(&item) {
+                                    if apply_task_deleted_to_complete(&item) {
                                         complete_shown_at.set(None);
-                                        let _ = item.hide();
                                     }
                                 } else {
                                     complete_shown_at.set(None);
@@ -804,27 +793,14 @@ fn run() -> Result<(), Box<dyn std::error::Error>> {
                             delay_seconds,
                         } => {
                             if let Some(item) = complete.upgrade() {
-                                let (head, tail) = split_name_tail(&title);
-                                item.set_filename(head.into());
-                                item.set_filename_tail(tail.into());
-                                if item.get_details().is_empty() {
-                                    item.set_details(
-                                        tr!("全部下载任务已完成", "All downloads completed").into(),
-                                    );
+                                if !apply_power_action_pending_to_complete(
+                                    &item,
+                                    &action,
+                                    &title,
+                                    delay_seconds,
+                                ) {
+                                    *completed_task.borrow_mut() = None;
                                 }
-                                item.set_power_hint(
-                                    tr_format!(
-                                        "{} 将在 {} 秒后执行",
-                                        "{} in {} seconds",
-                                        power_label(&action),
-                                        delay_seconds
-                                    )
-                                    .into(),
-                                );
-                                item.set_power_action_label(power_label(&action).into());
-                                item.set_power_seconds(
-                                    i32::try_from(delay_seconds).unwrap_or(i32::MAX),
-                                );
                                 complete_shown_at.set(Some(std::time::Instant::now()));
                                 present_complete_toast(&item, &hud.window);
                             }
@@ -1078,6 +1054,70 @@ fn attach_parent_console() {
 
 #[cfg(not(windows))]
 fn attach_parent_console() {}
+
+pub(crate) fn apply_task_deleted_to_complete(item: &CompleteWindow) -> bool {
+    item.set_task_id("".into());
+    item.set_compact_details("".into());
+    item.set_kind("file".into());
+    // 旧任务的打开结果会被丢弃，不能让它一直占用电源操作按钮。
+    if matches!(
+        item.get_pending_action().as_str(),
+        "open_file" | "open_folder"
+    ) {
+        item.set_action_busy(false);
+        item.set_action_text("".into());
+        sync_complete_window_size(item);
+    }
+    if has_active_power_countdown(item) {
+        item.set_details(tr!("全部下载任务已完成", "All downloads completed").into());
+        false
+    } else {
+        item.set_details("".into());
+        let _ = item.hide();
+        true
+    }
+}
+
+pub(crate) fn apply_power_action_pending_to_complete(
+    item: &CompleteWindow,
+    action: &str,
+    title: &str,
+    delay_seconds: u64,
+) -> bool {
+    let previous_title = format!("{}{}", item.get_filename(), item.get_filename_tail());
+    let task_matches = !item.get_task_id().is_empty() && previous_title == title;
+    let (head, tail) = split_name_tail(title);
+    item.set_filename(head.into());
+    item.set_filename_tail(tail.into());
+    if !task_matches {
+        item.set_task_id("".into());
+        if matches!(
+            item.get_pending_action().as_str(),
+            "open_file" | "open_folder"
+        ) {
+            item.set_action_busy(false);
+            item.set_action_text("".into());
+            sync_complete_window_size(item);
+        }
+    }
+    if !task_matches || item.get_details().is_empty() {
+        item.set_compact_details("".into());
+        item.set_kind("file".into());
+        item.set_details(tr!("全部下载任务已完成", "All downloads completed").into());
+    }
+    item.set_power_hint(
+        tr_format!(
+            "{} 将在 {} 秒后执行",
+            "{} in {} seconds",
+            power_label(action),
+            delay_seconds
+        )
+        .into(),
+    );
+    item.set_power_action_label(power_label(action).into());
+    item.set_power_seconds(i32::try_from(delay_seconds).unwrap_or(i32::MAX));
+    task_matches
+}
 
 #[cfg(test)]
 #[path = "hot_main/tests.rs"]

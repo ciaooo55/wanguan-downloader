@@ -92,4 +92,9 @@ describe('popup first paint', () => {
     expect(main).toContain("candidate.active && /^https?:\\/\\//i.test(candidate.url || '')")
     expect(main).toContain('resourceSuffix(item)')
   })
+
+  it('updates suppressions state on restore-site-prompts and does not drop unrelated storage.onChanged updates while settingsBusy', () => {
+    expect(main).toContain('suppressions = suppressions.filter(rule => rule.host !== suppressionHost)')
+    expect(main).not.toContain("if (area === 'local' && !settingsBusy)")
+  })
 })

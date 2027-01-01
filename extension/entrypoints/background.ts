@@ -347,7 +347,8 @@ async function preserveBrowserDownload(
     }
   }
   const resolvedChain = chain ?? (current.state === 'in_progress'
-    ? (await resourceRequest(resource, undefined, { browserDownload: item })).chain
+    ? (await resourceRequest(resource, undefined, { browserDownload: item })
+      .catch(() => ({ chain: undefined as RequestChain | undefined }))).chain
     : undefined)
   const accelerated = await evaluateAcceleratedBrowserDownload(
     resource,
@@ -749,10 +750,16 @@ async function matchesBrowserDownloadGuard(
 }
 
 function browserClientId(): Promise<string> {
-  browserClientIdPromise ||= stableBrowserClientId(
-    browser.storage.local,
-    () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
-  )
+  if (!browserClientIdPromise) {
+    const pending = stableBrowserClientId(
+      browser.storage.local,
+      () => globalThis.crypto?.randomUUID?.() || `${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`,
+    ).catch(error => {
+      if (browserClientIdPromise === pending) browserClientIdPromise = null
+      throw error
+    })
+    browserClientIdPromise = pending
+  }
   return browserClientIdPromise
 }
 
@@ -847,7 +854,7 @@ async function clearTabResources(tabId: number, keep?: string): Promise<void> {
   const prefix = pageResourceKey(tabId)
   const keys = Object.keys(values).filter(key => key !== keep
     && (key === prefix || key.startsWith(`${prefix}:page:`)))
-  if (keys.length) await browser.storage.session.remove(keys)
+  await Promise.all(keys.map(key => resourceSessionStore.remove(key)))
 }
 
 const responseFilename = contentDispositionFilename
@@ -1920,7 +1927,9 @@ async function resourcePayload(
     preferred_variant_id: resource.preferredVariantId || '',
     referer: sourceIdentity.referer || identity.referer,
     origin: sourceIdentity.origin || identity.origin,
-    cookie: resourceCookie ?? explicitResourceCookie ?? await cookiesFor((await settings()).authorizedCookieHosts, resource.url, pageUrl, effectiveTabId, effectiveFrameId),
+    cookie: resourceCookie ?? explicitResourceCookie ?? (effectiveTabId >= 0
+      ? await cookiesFor((await settings()).authorizedCookieHosts, resource.url, pageUrl, effectiveTabId, effectiveFrameId)
+      : ''),
     user_agent: sourceIdentity.userAgent || identity.userAgent,
     request_headers: replayableRequestHeaders(
       chain?.requestHeaders || topFallbackHeaders,
@@ -2072,7 +2081,7 @@ async function requestDownload(
     .then(response => {
       if (!response?.ok) {
         if (!response?.ownership_uncertain) {
-          activeDownloadOffers.delete(key)
+          if (activeDownloadOffers.get(key) === request) activeDownloadOffers.delete(key)
           void directOfferStore.update(DIRECT_OFFERS_STORAGE_KEY,
             current => current.filter(item => item.clientRequestId !== response.client_request_id)).catch(() => undefined)
         }
@@ -2085,7 +2094,7 @@ async function requestDownload(
       }).catch(() => undefined)
       return response
     }, error => {
-      activeDownloadOffers.delete(key)
+      if (activeDownloadOffers.get(key) === request) activeDownloadOffers.delete(key)
       throw error
     })
   activeDownloadOffers.set(key, request)
@@ -2951,12 +2960,20 @@ export default defineBackground(() => {
     // updates preserve it. Unknown previous URLs are invalidated conservatively.
     if (changeInfo.status === 'loading' || nextPage !== undefined && nextPage !== previousPage) {
       requestChains.clearTab(tabId, true)
+      blobSources.clearTab(tabId)
       adaptiveInspectionPages.get(tabId)?.abort()
       adaptiveInspectionPages.delete(tabId)
       inspectedAdaptive.releasePrefix(`${tabId}:`)
       void browser.storage.session.remove(`download-error:${tabId}`).catch(() => undefined)
       void browser.action.setBadgeText({ tabId, text: '' }).catch(() => undefined)
-      if (changeInfo.url) {
+      const isCrossPageNavigation = Boolean(
+        changeInfo.url && previousPage !== undefined && nextPage !== undefined && nextPage !== previousPage,
+      )
+      if (isCrossPageNavigation) {
+        void clearTabResources(tabId, pageResourceKey(tabId, changeInfo.url!)).catch(() => undefined)
+      } else if (changeInfo.status === 'loading') {
+        void clearTabResources(tabId).catch(() => undefined)
+      } else if (changeInfo.url) {
         void clearTabResources(tabId, pageResourceKey(tabId, changeInfo.url)).catch(() => undefined)
       }
     }
@@ -3751,17 +3768,22 @@ export default defineBackground(() => {
       const fingerprints = Array.isArray(message.fingerprints)
         ? new Set(message.fingerprints.filter((fp: unknown): fp is string => typeof fp === 'string' && fp.length > 0).slice(0, 100))
         : new Set<string>()
-      if (tabId < 0 || frameId !== 0 || !nextTitle || !fingerprints.size) {
+      if (tabId < 0 || !Number.isInteger(frameId) || frameId < 0 || !nextTitle || !fingerprints.size) {
         sendResponse({ ok: false })
         return false
       }
       const senderPageUrl = String(sender.url || sender.tab?.url || '')
       void (async () => {
-        const topPage = await topLevelPageUrl(tabId, senderPageUrl)
-        if (!samePageOrSiteVideo(topPage, senderPageUrl)) return { ok: false }
+        const topPage = await topLevelPageUrl(tabId, frameId === 0 ? senderPageUrl : String(sender.tab?.url || ''))
+        if (frameId === 0 && !samePageOrSiteVideo(topPage, senderPageUrl)) return { ok: false }
+        if (!topPage) return { ok: false }
         const key = pageResourceKey(tabId, topPage)
         await resourceSessionStore.update(key, current => current.map(item => {
-          if (item.frameId !== undefined && item.frameId > 0) return item
+          if (frameId === 0) {
+            if (item.frameId !== undefined && item.frameId > 0) return item
+          } else if (item.frameId !== frameId) {
+            return item
+          }
           if (!fingerprints.has(resourceFingerprint(item))) return item
           return { ...item, title: nextTitle }
         }))

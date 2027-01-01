@@ -731,3 +731,46 @@ fn overwrite_replay_headers_updates_scoped_path_and_url_contexts_without_cross_o
     );
     assert!(!other_headers.contains_key("X-Api-Key"));
 }
+
+#[test]
+fn replay_cookie_header_skips_single_control_char_cookie_without_wiping_valid_cookies() {
+    let replay_json = serde_json::json!({
+        "request_contexts": {
+            "https://cdn.test": {
+                "cookies": [
+                    {
+                        "name": "session",
+                        "value": "valid-token",
+                        "domain": "cdn.test",
+                        "path": "/",
+                        "hostOnly": true,
+                        "secure": true
+                    },
+                    {
+                        "name": "noisy_tracker",
+                        "value": "bad\x7fvalue",
+                        "domain": "cdn.test",
+                        "path": "/",
+                        "hostOnly": true,
+                        "secure": true
+                    },
+                    {
+                        "name": "bad\x0bname",
+                        "value": "123",
+                        "domain": "cdn.test",
+                        "path": "/",
+                        "hostOnly": true,
+                        "secure": true
+                    }
+                ]
+            }
+        }
+    })
+    .to_string();
+    let mut headers = std::collections::BTreeMap::new();
+    apply_replay_json_for(&mut headers, &replay_json, "https://cdn.test/video.mp4");
+    assert_eq!(
+        headers.get("Cookie").map(String::as_str),
+        Some("session=valid-token")
+    );
+}

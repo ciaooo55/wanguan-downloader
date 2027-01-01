@@ -1074,7 +1074,7 @@ export component HotComboBox inherits Rectangle {
     in-out property <int> current-index: 0;
     in-out property <string> current-value: root.model.length > 0 && root.current-index >= 0 && root.current-index < root.model.length ? root.model[root.current-index] : "";
     callback selected(string);
-    private property <bool> popup-open: false;
+    private property <bool> popup-open: popup.is-open;
     private property <bool> focus-visible: false;
     private property <length> item-h: 30px;
     private property <int> visible-items: min(6, max(1, root.model.length));
@@ -1113,12 +1113,10 @@ export component HotComboBox inherits Rectangle {
     function open-popup() {
         if !root.enabled || root.model.length == 0 { return; }
         root.popup-scroll-y = -max(0, root.current-index - root.visible-items + 1) * root.item-h;
-        root.popup-open = true;
         popup.show();
     }
     function close-popup() {
         popup.close();
-        root.popup-open = false;
         focus.focus();
     }
     init => { root.update-value(); }
@@ -1204,7 +1202,6 @@ export component HotComboBox inherits Rectangle {
             focus.focus();
             if root.popup-open {
                 popup.close();
-                root.popup-open = false;
             } else {
                 root.open-popup();
             }
@@ -1218,9 +1215,7 @@ export component HotComboBox inherits Rectangle {
         close-policy: close-on-click-outside;
         forward-focus: popup-focus;
         popup-focus := FocusScope {
-            changed has-focus => {
-                if !self.has-focus { root.popup-open = false; }
-            }
+            init => { self.focus(); }
             key-pressed(event) => {
                 if event.text == Key.UpArrow {
                     if root.current-index > 0 {

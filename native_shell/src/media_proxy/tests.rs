@@ -1016,3 +1016,41 @@ fn hls_rewrite_handles_whitespace_and_case_variations_around_uri_attributes() {
     assert!(rewritten.contains("/proxied/4"), "{rewritten}");
     assert!(!rewritten.contains("https://cdn.test/"), "{rewritten}");
 }
+
+#[test]
+fn dash_rewrite_handles_multi_url_utctiming_and_enforces_reference_budget() {
+    let manifest = concat!(
+        r#"<MPD xmlns="urn:mpeg:dash:schema:mpd:2011" type="dynamic">"#,
+        r#"<Period><AdaptationSet mimeType="video/mp4"><Representation id="v1" bandwidth="500000">"#,
+        r#"<BaseURL>https://cdn.test/v.mp4</BaseURL></Representation></AdaptationSet></Period>"#,
+        r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="https://time1.test/iso https://time2.test/iso"/>"#,
+        r#"</MPD>"#
+    );
+    let mut routed = Vec::new();
+    let rewritten = rewrite_dash(manifest, "https://cdn.test/live.mpd", |url, _| {
+        routed.push(url);
+        Ok(format!("/route/{}", routed.len()))
+    })
+    .unwrap();
+    assert!(routed.contains(&"https://time1.test/iso".to_string()));
+    assert!(routed.contains(&"https://time2.test/iso".to_string()));
+    assert!(
+        rewritten.contains(r#"value="/route/2 /route/3""#)
+            || rewritten.contains(r#"value="/route/3 /route/4""#),
+        "{rewritten}"
+    );
+
+    // Excessive UTCTiming URLs must hit MAX_REFERENCES instead of bypassing the route budget.
+    let mut flood = String::from(r#"<MPD type="dynamic">"#);
+    for idx in 0..=MAX_REFERENCES {
+        flood.push_str(&format!(
+            r#"<UTCTiming schemeIdUri="urn:mpeg:dash:utc:http-xsdate:2014" value="https://time.test/{idx}"/>"#
+        ));
+    }
+    flood.push_str("</MPD>");
+    let err = rewrite_dash(&flood, "https://cdn.test/live.mpd", |_, _| {
+        Ok("/route/ok".into())
+    })
+    .unwrap_err();
+    assert!(err.contains("超限"), "unexpected error: {err}");
+}

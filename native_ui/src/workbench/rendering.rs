@@ -28,6 +28,15 @@ impl Workbench {
         self.render_status();
         self.render_menu();
         self.render_inspector();
+        self.sync_queue_assignable();
+    }
+
+    pub(super) fn sync_queue_assignable(&self) {
+        if let Some(queues) = self.queues.borrow().as_ref() {
+            queues
+                .window
+                .set_can_assign(!self.state.borrow().selected.is_empty());
+        }
     }
 
     pub(super) fn render_sort(&self) {
@@ -84,6 +93,7 @@ impl Workbench {
         self.render_status();
         self.render_menu();
         self.render_inspector();
+        self.sync_queue_assignable();
     }
 
     pub(super) fn render_inspector(&self) {

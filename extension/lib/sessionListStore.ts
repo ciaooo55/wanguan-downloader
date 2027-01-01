@@ -1,6 +1,7 @@
 export interface SessionListStorageArea {
   get(key: string): Promise<Record<string, unknown>>
   set(items: Record<string, unknown>): Promise<void>
+  remove?(keys: string | string[]): Promise<void>
 }
 
 /** Serialize read-modify-write operations per storage key. */
@@ -25,6 +26,23 @@ export class SessionListStore<T> {
       const next = updater(current)
       await this.storage.set({ [key]: next })
       return next
+    })
+    const tail = operation.then(() => undefined, () => undefined)
+    this.tails.set(key, tail)
+    void tail.finally(() => {
+      if (this.tails.get(key) === tail) this.tails.delete(key)
+    })
+    return operation
+  }
+
+  remove(key: string): Promise<void> {
+    const previous = this.tails.get(key) || Promise.resolve()
+    const operation = previous.catch(() => undefined).then(async () => {
+      if (typeof this.storage.remove === 'function') {
+        await this.storage.remove(key)
+      } else {
+        await this.storage.set({ [key]: [] })
+      }
     })
     const tail = operation.then(() => undefined, () => undefined)
     this.tails.set(key, tail)

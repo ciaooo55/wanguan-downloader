@@ -368,3 +368,39 @@ fn scoped_theme_listener_unregisters_on_drop() {
     let after = super::THEME_LISTENERS.with(|listeners| listeners.borrow().len());
     assert_eq!(after, before);
 }
+
+#[test]
+fn maximized_normal_scale_prefers_normal_monitor_dpi_over_maximized_monitor_scale() {
+    // Restored rect on 100% monitor (96 DPI), currently maximized on 200% monitor (2.0x).
+    let scale = super::maximized_normal_scale(Some(96), 2.0);
+    assert!((scale - 1.0).abs() < 1e-4);
+    let saved = super::resolve_maximized_save_geometry(
+        super::SavedWindowGeometry::default(),
+        Some((100, 100, 1220, 780)),
+        Some(super::MonitorMetrics {
+            monitor: (0, 0, 1920, 1080),
+            work: (0, 0, 1920, 1040),
+        }),
+        (0, 0),
+        scale,
+    );
+    assert_eq!((saved.width, saved.height), (1120, 680));
+
+    // Restored rect on 200% monitor (192 DPI), currently maximized on 100% monitor (1.0x).
+    let hi_scale = super::maximized_normal_scale(Some(192), 1.0);
+    assert!((hi_scale - 2.0).abs() < 1e-4);
+    let saved_hi = super::resolve_maximized_save_geometry(
+        super::SavedWindowGeometry::default(),
+        Some((0, 0, 2240, 1360)),
+        Some(super::MonitorMetrics {
+            monitor: (0, 0, 3840, 2160),
+            work: (0, 0, 3840, 2080),
+        }),
+        (0, 0),
+        hi_scale,
+    );
+    assert_eq!((saved_hi.width, saved_hi.height), (1120, 680));
+
+    // Falls back to window scale when normal monitor DPI is unavailable.
+    assert!((super::maximized_normal_scale(None, 1.5) - 1.5).abs() < 1e-4);
+}

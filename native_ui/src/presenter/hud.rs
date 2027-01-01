@@ -842,33 +842,35 @@ pub(crate) fn render_progress_hud(
         }
         item.invoke_enter();
     }
-    if first_show && native_window::show_non_activating(&item, false, false).is_ok() {
-        round_native_window(item.window());
-        let moved = user_moved.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
-        if !moved {
-            item.set_expansion_lift(0);
-            native_window::position_bottom_right_hud(item.window(), 16.0, 36.0);
-            #[cfg(windows)]
-            {
-                let weak = item.as_weak();
-                let moved_flag = user_moved.cloned();
-                let _ = slint::spawn_local(async move {
-                    let Some(item) = weak.upgrade() else {
-                        return;
-                    };
-                    use slint::winit_030::WinitWindowAccessor;
-                    if item.window().winit_window().await.is_ok()
-                        && item.window().is_visible()
-                        && !moved_flag
-                            .as_ref()
-                            .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
-                    {
-                        native_window::position_bottom_right_hud(item.window(), 16.0, 36.0);
-                    }
-                });
+    if first_show {
+        let moved_flag = user_moved.cloned();
+        let shown = native_window::show_non_activating_with_options(
+            &item,
+            false,
+            false,
+            true,
+            Some(move |ready_item: &ProgressWindow| {
+                round_native_window(ready_item.window());
+                if !moved_flag
+                    .as_ref()
+                    .is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed))
+                {
+                    ready_item.set_expansion_lift(0);
+                    native_window::position_bottom_right_hud(ready_item.window(), 16.0, 36.0);
+                }
+            }),
+        )
+        .is_ok();
+        if shown {
+            round_native_window(item.window());
+            let moved =
+                user_moved.is_some_and(|flag| flag.load(std::sync::atomic::Ordering::Relaxed));
+            if !moved {
+                item.set_expansion_lift(0);
+                native_window::position_bottom_right_hud(item.window(), 16.0, 36.0);
+            } else {
+                native_window::fit_to_work_area(item.window());
             }
-        } else {
-            native_window::fit_to_work_area(item.window());
         }
     }
     // show/resize 由 round_native_window 清缓存；普通进度更新保留局部重绘。

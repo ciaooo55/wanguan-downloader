@@ -4592,4 +4592,196 @@ describe('browser download ownership through registered event listeners', () => 
       expect(hlsOffer?.resource?.request_headers?.authorization, label).toBe('Bearer master-token-r4')
     }
   })
+
+  it('Round-6: fails closed on tabId=-1 cookie reads to protect incognito and container isolation', async () => {
+    const defaultCookie = {
+      name: 'sid', value: 'normal-profile-secret', domain: 'site.test', path: '/',
+      hostOnly: true, secure: true, storeId: '0',
+    }
+    mocks.browser.cookies.getAll.mockResolvedValue([defaultCookie])
+    mocks.browser.cookies.getAllCookieStores.mockResolvedValue([{ id: '0', tabIds: [7] }])
+    const { cookieRecordsFor, tabHasCookiesForUrl } = await import('./browserCookieAccess')
+    expect(await cookieRecordsFor(['site.test'], 'https://site.test/a.bin', 'https://site.test/', -1)).toEqual([])
+    expect(await tabHasCookiesForUrl('https://site.test/a.bin', 'https://site.test/', -1, 0, true)).toBe(true)
+    expect(await tabHasCookiesForUrl('https://site.test/a.bin', 'https://site.test/', -1, 0, false)).toBe(false)
+    expect(mocks.browser.cookies.getAll).not.toHaveBeenCalled()
+  })
+
+  it('Round-6: falls back to local file import when in-progress browser download has no webRequest chain', async () => {
+    const coldItem = {
+      id: 901,
+      url: 'https://cdn.test/cold-start-archive.zip',
+      finalUrl: 'https://cdn.test/cold-start-archive.zip',
+      referrer: 'https://site.test/',
+      filename: 'C:\\Users\\test\\Downloads\\cold-start-archive.zip',
+      mime: 'application/zip',
+      state: 'in_progress',
+      totalBytes: 50 * 1024 * 1024,
+      fileSize: 50 * 1024 * 1024,
+      canResume: true,
+    }
+    mocks.browser.downloads.search.mockImplementation(async ({ id }: { id: number }) =>
+      id === 901 ? [coldItem] : [])
+    mocks.native.mockImplementation(async (msg: Record<string, unknown>) => {
+      if (msg.op === 'ping') return { ok: true, state: 'ready' }
+      if (msg.op === 'offer_local_file') return { ok: true, handoff: { id: 'local-901', status: 'accepted' } }
+      return { ok: true }
+    })
+
+    const createdPromise = listener(mocks.browser.downloads.onCreated)(coldItem)
+    await vi.advanceTimersByTimeAsync(1_200)
+    await createdPromise
+    await flush()
+
+    coldItem.state = 'complete'
+    listener(mocks.browser.downloads.onChanged)({ id: 901, state: { current: 'complete' } })
+    await vi.advanceTimersByTimeAsync(200)
+    await flush()
+
+    expect(mocks.native.mock.calls.some(([msg]) => msg.op === 'offer_local_file')).toBe(true)
+  })
+
+  it('Round-6: same-URL page reload clears stale session resources and pre-logout requestHeaders', async () => {
+    const pageUrl = 'https://site.test/watch'
+    const streamUrl = 'https://cdn.test/private.m3u8'
+    mocks.browser.tabs.get.mockResolvedValue({ id: 7, url: pageUrl })
+    mocks.browser.storage.session.remove.mockImplementation(async (keys: string | string[]) => {
+      for (const k of Array.isArray(keys) ? keys : [keys]) delete session[k]
+    })
+    listener(mocks.browser.webRequest.onSendHeaders)({
+      requestId: 'pre-logout-req', url: streamUrl, tabId: 7, frameId: 0, type: 'xmlhttprequest', method: 'GET',
+      documentUrl: pageUrl, timeStamp: Date.now(),
+      requestHeaders: [{ name: 'Authorization', value: 'Bearer pre-logout-token' }],
+    })
+    listener(mocks.browser.webRequest.onHeadersReceived)({
+      requestId: 'pre-logout-req', url: streamUrl, tabId: 7, frameId: 0, type: 'xmlhttprequest', method: 'GET',
+      documentUrl: pageUrl, statusCode: 200, timeStamp: Date.now(),
+      responseHeaders: [{ name: 'Content-Type', value: 'application/vnd.apple.mpegurl' }],
+    })
+    await flush()
+    expect((session[pageResourceKey(7, pageUrl)] as any[])?.length).toBeGreaterThan(0)
+
+    // Reload with `{ status: 'loading', url: pageUrl }` must clear all session resources for the tab.
+    listener(mocks.browser.tabs.onUpdated)(7, { status: 'loading', url: pageUrl }, { id: 7, url: pageUrl })
+    await flush()
+    expect(session[pageResourceKey(7, pageUrl)]).toBeUndefined()
+
+    // Cross-URL navigation with `{ status: 'loading', url: nextPage }` preserves early resources on the new page.
+    const nextPage = 'https://site.test/watch-next'
+    session[pageResourceKey(7, nextPage)] = [{ id: 'early-new', url: 'https://cdn.test/new.m3u8', kind: 'hls', seenAt: Date.now() }]
+    listener(mocks.browser.tabs.onUpdated)(7, { status: 'loading', url: nextPage }, { id: 7, url: nextPage })
+    await flush()
+    expect((session[pageResourceKey(7, nextPage)] as any[])?.length).toBe(1)
+  })
+
+  it('Round-6: update-resource-title updates title without wiping headers and blocks cross-frame clobbering', async () => {
+    const pageUrl = 'https://site.test/watch'
+    const streamUrl = 'https://cdn.test/stream.m3u8'
+    mocks.browser.tabs.get.mockResolvedValue({ id: 7, url: pageUrl })
+    listener(mocks.browser.webRequest.onSendHeaders)({
+      requestId: 'req-a', url: streamUrl, tabId: 7, frameId: 0, type: 'xmlhttprequest', method: 'GET',
+      documentUrl: pageUrl, timeStamp: Date.now(),
+      requestHeaders: [{ name: 'Authorization', value: 'Bearer token-a' }],
+    })
+    listener(mocks.browser.webRequest.onHeadersReceived)({
+      requestId: 'req-a', url: streamUrl, tabId: 7, frameId: 0, type: 'xmlhttprequest', method: 'GET',
+      documentUrl: pageUrl, statusCode: 200, timeStamp: Date.now(),
+      responseHeaders: [{ name: 'Content-Type', value: 'application/vnd.apple.mpegurl' }],
+    })
+    await flush()
+    const savedBefore = (session[pageResourceKey(7, pageUrl)] as any[])[0]
+    const fp = `${savedBefore.kind}:${savedBefore.url}`
+
+    // Subframe cannot overwrite top-frame resource title.
+    const subRes = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        { type: 'update-resource-title', title: 'Evil Frame Title', fingerprints: [fp] },
+        { url: 'https://ads.evil/frame', tab: { id: 7, url: pageUrl }, frameId: 3 },
+        resolve,
+      )
+    })
+    expect(subRes?.ok).toBe(true)
+    expect((session[pageResourceKey(7, pageUrl)] as any[])[0].title).not.toBe('Evil Frame Title')
+
+    // Top-frame update preserves verified requestHeaders and replayContext.request_id.
+    const topRes = await new Promise<any>(resolve => {
+      listener(mocks.browser.runtime.onMessage)(
+        { type: 'update-resource-title', title: 'Episode 01', fingerprints: [fp] },
+        { url: pageUrl, tab: { id: 7, url: pageUrl }, frameId: 0 },
+        resolve,
+      )
+    })
+    expect(topRes?.ok).toBe(true)
+    const savedAfter = (session[pageResourceKey(7, pageUrl)] as any[])[0]
+    expect(savedAfter.title).toBe('Episode 01')
+    expect(savedAfter.requestHeaders?.authorization).toBe('Bearer token-a')
+    expect(savedAfter.replayContext?.request_id).toBe('req-a')
+  })
+
+  it('Round-6: superseded requestDownload failure does not evict newer forceResend active offer', async () => {
+    const pageUrl = 'https://site.test/watch'
+    const mediaUrl = 'https://cdn.test/video-dedup.mp4'
+    mocks.browser.tabs.get.mockResolvedValue({ id: 7, url: pageUrl })
+    listener(mocks.browser.webRequest.onHeadersReceived)({
+      requestId: 'req-dedup', url: mediaUrl, tabId: 7, frameId: 0, type: 'media', method: 'GET',
+      documentUrl: pageUrl, statusCode: 200, timeStamp: Date.now(),
+      responseHeaders: [{ name: 'Content-Type', value: 'video/mp4' }, { name: 'Content-Length', value: '2048000' }],
+    })
+    await flush()
+
+    let resolveFirst!: (val: any) => void
+    let resolveSecond!: (val: any) => void
+    let offerCount = 0
+    mocks.native.mockImplementation(async (msg: Record<string, unknown>) => {
+      if (msg.op === 'offer') {
+        offerCount += 1
+        if (offerCount === 1) return new Promise(r => { resolveFirst = r })
+        if (offerCount === 2) return new Promise(r => { resolveSecond = r })
+        return { ok: true, handoff: { id: `h-${offerCount}`, status: 'pending' } }
+      }
+      if (msg.op === 'handoff_status') return { ok: true, handoff: { id: 'h-2', status: 'pending' } }
+      return { ok: true, state: 'ready' }
+    })
+
+    const payload = { id: 'vid-1', url: mediaUrl, kind: 'media', pageUrl, tabId: 7, frameId: 0 }
+    const sender = { url: `${mocks.browser.runtime.getURL()}popup.html` }
+    const p1 = new Promise<any>(r => listener(mocks.browser.runtime.onMessage)({ type: 'download-now', resource: payload }, sender, r))
+    await flush()
+    const p2 = new Promise<any>(r => listener(mocks.browser.runtime.onMessage)({ type: 'download-now', forceResend: true, resource: payload }, sender, r))
+    await flush()
+    // First offer fails while second is still in flight; must NOT delete p2 from activeDownloadOffers.
+    resolveFirst({ ok: false, error: 'superseded' })
+    await p1
+    await flush()
+    // A third non-forced click must coalesce onto p2 rather than issuing offer #3.
+    const p3 = new Promise<any>(r => listener(mocks.browser.runtime.onMessage)({ type: 'download-now', resource: payload }, sender, r))
+    await flush()
+    expect(offerCount).toBe(2)
+    resolveSecond({ ok: true, handoff: { id: 'h-2', status: 'pending' } })
+    expect((await p2)?.ok).toBe(true)
+    expect((await p3)?.ok).toBe(true)
+  })
+
+  it('Round-6: browserClientIdPromise recovers after transient storage.local error', async () => {
+    vi.resetModules()
+    let failClientId = true
+    mocks.browser.storage.local.get.mockImplementation(async (keys: unknown) => {
+      if (failClientId && (keys === 'desktopClientId' || (Array.isArray(keys) && keys.includes('desktopClientId')))) {
+        throw new Error('storage temporarily unavailable')
+      }
+      return { ...local }
+    })
+    const bgModule = await import('../entrypoints/background')
+    const def = bgModule.default as { main?: () => void }
+    def.main?.()
+    await flush()
+    const onMessage = mocks.browser.runtime.onMessage.addListener.mock.calls.at(-1)?.[0]
+    const sender = { url: `${mocks.browser.runtime.getURL()}popup.html` }
+    mocks.native.mockResolvedValue({ ok: true, state: 'ready' })
+    const first = await new Promise<any>(r => onMessage({ type: 'ping' }, sender, r))
+    expect(first?.ok).toBe(false)
+    failClientId = false
+    const second = await new Promise<any>(r => onMessage({ type: 'ping' }, sender, r))
+    expect(second?.ok).toBe(true)
+  })
 })

@@ -63,10 +63,11 @@ export async function cookieRecordsFor(authorizedCookieHosts: string[], url: str
   const cookieUrl = cookieLookupUrl(url)
   if (!cookieUrl) return []
   if (!cookiePermissionAllows(cookieUrl, pageUrl, authorizedCookieHosts)) return []
-  // 容器和隐私窗口必须使用发起媒体请求的标签页 Cookie store。
-  const stores = tabId >= 0 ? await browser.cookies.getAllCookieStores() : []
+  // 容器和隐私窗口必须使用发起媒体请求的标签页 Cookie store；缺少有效标签页时禁止回落默认存储。
+  if (!Number.isInteger(tabId) || tabId < 0) return []
+  const stores = await browser.cookies.getAllCookieStores()
   const storeId = stores.find(store => store.tabIds.includes(tabId))?.id
-  if (tabId >= 0 && !storeId) throw new Error('无法读取当前标签页的 Cookie 存储；请重新打开网页后重试')
+  if (!storeId) throw new Error('无法读取当前标签页的 Cookie 存储；请重新打开网页后重试')
   const partitionKey = await partitionKeyForFrame(pageUrl, tabId, frameId)
   const target = new URL(cookieUrl)
   const queries: Array<{ url?: string, domain?: string }> = [{ url: cookieUrl }]
@@ -120,15 +121,14 @@ export async function tabHasCookiesForUrl(
   const cookieUrl = cookieLookupUrl(url)
   if (!cookieUrl) return false
   try {
+    if (!Number.isInteger(tabId) || tabId < 0) return failClosed
     let storeId: string | undefined
-    if (tabId >= 0) {
-      if (typeof browser.cookies?.getAllCookieStores === 'function') {
-        const stores = await browser.cookies.getAllCookieStores()
-        storeId = stores.find(store => store.tabIds.includes(tabId))?.id
-        if (!storeId) return failClosed
-      } else if (failClosed) {
-        return true
-      }
+    if (typeof browser.cookies?.getAllCookieStores === 'function') {
+      const stores = await browser.cookies.getAllCookieStores()
+      storeId = stores.find(store => store.tabIds.includes(tabId))?.id
+      if (!storeId) return failClosed
+    } else if (failClosed) {
+      return true
     }
     const base = { url: cookieUrl, ...(storeId ? { storeId } : {}) }
     const unpartitioned = await browser.cookies.getAll(base)

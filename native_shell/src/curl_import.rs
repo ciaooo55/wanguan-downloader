@@ -29,23 +29,108 @@ pub fn parse_curl_command(command: &str) -> Result<Option<CurlDownload>, String>
     let mut index = 1;
     while index < args.len() {
         let arg = &args[index];
-        let (option, inline_value) = if arg.starts_with("--") {
+        let (option_owned, inline_value): (String, Option<String>) = if arg.starts_with("--") {
             if let Some((name, value)) = arg.split_once('=') {
-                (name, Some(value.to_string()))
+                (name.to_string(), Some(value.to_string()))
             } else {
-                (arg.as_str(), None)
+                (arg.clone(), None)
             }
-        } else if arg.len() > 2
-            && arg.starts_with('-')
-            && matches!(
-                arg.get(..2),
-                Some("-X" | "-H" | "-A" | "-e" | "-b" | "-u" | "-d" | "-o" | "-x")
-            )
-        {
-            (&arg[..2], Some(arg[2..].to_string()))
+        } else if arg.len() > 2 && arg.starts_with('-') {
+            // Scan bundled short flags (e.g. `-sx http://...`, `-sF ...`, `-sm 30`) so
+            // leading boolean flags like `-s`/`-L`/`-k` cannot mask rejected or value options.
+            let mut matched = None;
+            for (offset, ch) in arg[1..].char_indices() {
+                if matches!(
+                    ch,
+                    'X' | 'H'
+                        | 'A'
+                        | 'e'
+                        | 'b'
+                        | 'u'
+                        | 'd'
+                        | 'o'
+                        | 'x'
+                        | 'U'
+                        | 'F'
+                        | 'T'
+                        | 'K'
+                        | 'E'
+                        | 'm'
+                        | 'r'
+                        | 'w'
+                        | 'D'
+                        | 'c'
+                        | 'Y'
+                        | 'y'
+                ) {
+                    let rest = &arg[1 + offset + ch.len_utf8()..];
+                    matched = Some((
+                        format!("-{ch}"),
+                        (!rest.is_empty()).then(|| rest.to_string()),
+                    ));
+                    break;
+                }
+            }
+            matched.unwrap_or_else(|| (arg.clone(), None))
         } else {
-            (arg.as_str(), None)
+            (arg.clone(), None)
         };
+        let option = option_owned.as_str();
+        let is_rejected_routing = matches!(
+            option,
+            "-x" | "--proxy"
+                | "--socks4"
+                | "--socks4a"
+                | "--socks5"
+                | "--socks5-hostname"
+                | "--preproxy"
+                | "--noproxy"
+                | "-U"
+                | "--proxy-user"
+                | "--resolve"
+                | "--connect-to"
+                | "--doh-url"
+                | "--interface"
+        );
+        let is_rejected_payload_or_config = matches!(
+            option,
+            "--data-urlencode"
+                | "--json"
+                | "-F"
+                | "--form"
+                | "--form-string"
+                | "-T"
+                | "--upload-file"
+                | "-K"
+                | "--config"
+                | "-E"
+                | "--cert"
+                | "--key"
+        );
+        let is_benign_value_flag = matches!(
+            option,
+            "-o" | "--output"
+                | "-m"
+                | "--max-time"
+                | "--connect-timeout"
+                | "--max-redirs"
+                | "--retry"
+                | "--retry-delay"
+                | "--retry-max-time"
+                | "--limit-rate"
+                | "--speed-limit"
+                | "--speed-time"
+                | "-Y"
+                | "-y"
+                | "-r"
+                | "--range"
+                | "-w"
+                | "--write-out"
+                | "-D"
+                | "--dump-header"
+                | "-c"
+                | "--cookie-jar"
+        );
         if option == "--url"
             || option == "-X"
             || option == "--request"
@@ -61,14 +146,23 @@ pub fn parse_curl_command(command: &str) -> Result<Option<CurlDownload>, String>
             || option == "--user"
             || option == "-d"
             || option == "--data"
+            || option == "--data-ascii"
             || option == "--data-raw"
             || option == "--data-binary"
-            || option == "--data-urlencode"
-            || option == "-o"
-            || option == "--output"
-            || option == "-x"
-            || option == "--proxy"
+            || is_rejected_routing
+            || is_rejected_payload_or_config
+            || is_benign_value_flag
         {
+            if is_rejected_routing {
+                return Err(format!(
+                    "暂不支持导入 cURL 代理/路由选项 {option}；拒绝静默改变请求路由"
+                ));
+            }
+            if is_rejected_payload_or_config {
+                return Err(format!(
+                    "暂不支持导入 cURL 选项 {option}；拒绝静默改变请求体或证书配置"
+                ));
+            }
             let value = if let Some(value) = inline_value {
                 index += 1;
                 value
@@ -111,7 +205,7 @@ pub fn parse_curl_command(command: &str) -> Result<Option<CurlDownload>, String>
                     }
                     headers.insert("authorization".into(), basic_auth(&value));
                 }
-                "-d" | "--data" | "--data-raw" | "--data-binary" => {
+                "-d" | "--data" | "--data-ascii" | "--data-raw" | "--data-binary" => {
                     if option != "--data-raw" && value.starts_with('@') {
                         return Err("不能导入引用本机文件的 cURL 请求体".into());
                     }
@@ -122,14 +216,6 @@ pub fn parse_curl_command(command: &str) -> Result<Option<CurlDownload>, String>
                     if method == "GET" {
                         method = "POST".into();
                     }
-                }
-                "--data-urlencode" => {
-                    return Err("暂不支持导入 cURL --data-urlencode；拒绝静默改变请求体编码".into());
-                }
-                "-x" | "--proxy" => {
-                    return Err(
-                        "暂不支持导入 cURL 代理选项 -x/--proxy；拒绝静默改变请求路由".into(),
-                    );
                 }
                 _ => {}
             }
@@ -391,5 +477,45 @@ mod tests {
             post.headers.get("if-none-match").map(String::as_str),
             Some("*")
         );
+    }
+
+    #[test]
+    fn rejects_socks_routing_upload_and_consumes_benign_value_flags() {
+        for rejected in [
+            "curl https://cdn.test/a.bin --socks5 127.0.0.1:1080",
+            "curl https://cdn.test/a.bin --socks5-hostname 127.0.0.1:1080",
+            "curl https://cdn.test/a.bin --resolve cdn.test:443:1.2.3.4",
+            "curl https://cdn.test/a.bin --connect-to ::proxy.test:8443",
+            "curl https://cdn.test/a.bin --doh-url https://dns.test/dns-query",
+            "curl https://cdn.test/a.bin -F file=@/etc/passwd",
+            "curl https://cdn.test/a.bin -T secret.txt",
+            "curl https://cdn.test/a.bin -K config.txt",
+            "curl https://cdn.test/a.bin --json '{\"a\":1}'",
+            "curl https://cdn.test/a.bin -U user:pass",
+            "curl https://cdn.test/a.bin -sx http://127.0.0.1:8080",
+            "curl https://cdn.test/a.bin -sF file=@/etc/passwd",
+            "curl https://cdn.test/a.bin -sK config.txt",
+            "curl https://cdn.test/a.bin -sT secret.txt",
+            "curl https://cdn.test/a.bin -sE client.pem",
+            "curl https://cdn.test/a.bin -sU user:pass",
+        ] {
+            assert!(
+                parse_curl_command(rejected).is_err(),
+                "expected rejection for: {rejected}"
+            );
+        }
+        let parsed = parse_curl_command(
+            "curl -sm 30 --connect-timeout 10 --retry 3 --limit-rate 1M https://cdn.test/a.bin",
+        )
+        .unwrap()
+        .unwrap();
+        assert_eq!(parsed.url, "https://cdn.test/a.bin");
+        assert_eq!(parsed.method, "GET");
+
+        let ascii = parse_curl_command("curl --data-ascii 'k=v' https://cdn.test/post")
+            .unwrap()
+            .unwrap();
+        assert_eq!(ascii.method, "POST");
+        assert_eq!(ascii.body, "k=v");
     }
 }

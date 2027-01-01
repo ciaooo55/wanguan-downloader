@@ -2906,10 +2906,16 @@ export default defineContentScript({
           }
         }
         if (addResource(resource)) scheduleRender()
-        // The background already persisted captured-resource. Send a second
-        // update only when this frame contributes a better human title.
-        if (resource.title && resource.title !== message.resource.title) {
-          void runtimeMessage({ type: 'resource', resource }).catch(() => undefined)
+        // The background already persisted captured-resource. Update only the
+        // title via `update-resource-title` so verified requestHeaders / request_id
+        // are never wiped and Worker resources are not cloned across iframes.
+        if (resource.title && resource.title !== message.resource.title
+          && (window.top === window || (resource.frameId !== undefined && resource.frameId > 0))) {
+          void runtimeMessage({
+            type: 'update-resource-title',
+            title: resource.title,
+            fingerprints: [resourceFingerprint(resource)],
+          }).catch(() => undefined)
         }
         return
       }

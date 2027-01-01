@@ -1253,6 +1253,7 @@ mod control_interaction {
             in-out property <int> spin-value: 500;
             out property <int> current-index: combo.current-index;
             out property <string> current-value: combo.current-value;
+            out property <bool> combo-expanded: combo.accessible-expanded;
             out property <bool> checked: checkbox.checked;
             callback fired(string);
             callback spin-edited(int);
@@ -1397,6 +1398,108 @@ mod control_interaction {
         press(&window, Key::DownArrow.into());
         assert_eq!(window.get_current_index(), 0);
         assert_eq!(fired.borrow().len(), 1);
+        window.hide().unwrap();
+    }
+
+    #[test]
+    fn combo_popup_handles_keyboard_navigation_escape_and_outside_click() {
+        crate::offscreen::OffscreenPlatform::init_test();
+        let window = ControlsWindow::new().unwrap();
+        let fired = Rc::new(RefCell::new(Vec::new()));
+        window.on_fired({
+            let fired = fired.clone();
+            move |value| fired.borrow_mut().push(value.to_string())
+        });
+        window.show().unwrap();
+        window
+            .window()
+            .dispatch_event(WindowEvent::WindowActiveChanged(true));
+        slint::platform::update_timers_and_animations();
+        assert!(!window.get_combo_expanded());
+
+        // 1. Open popup via Space -> DownArrow + Return selects next item and closes popup cleanly.
+        window.invoke_focus_combo();
+        press(&window, " ".into());
+        slint::platform::update_timers_and_animations();
+        assert!(
+            window.get_combo_expanded(),
+            "Space must open HotComboBox popup"
+        );
+        press(&window, Key::DownArrow.into());
+        assert_eq!(
+            window.get_current_index(),
+            1,
+            "DownArrow inside open popup must advance selection"
+        );
+        assert_eq!(fired.borrow().last().map(String::as_str), Some("视频队列"));
+        press(&window, Key::Return.into());
+        slint::platform::update_timers_and_animations();
+        assert!(
+            !window.get_combo_expanded(),
+            "Return must close HotComboBox popup"
+        );
+
+        // 2. Reopen via Space -> Escape closes and resets expanded state so next click opens in 1 click.
+        press(&window, " ".into());
+        slint::platform::update_timers_and_animations();
+        assert!(window.get_combo_expanded());
+        press(&window, Key::Escape.into());
+        slint::platform::update_timers_and_animations();
+        assert!(
+            !window.get_combo_expanded(),
+            "Escape must reset combo-expanded to false"
+        );
+
+        // 3. Open via click -> click outside closes and resets expanded state -> single click reopens.
+        let combo_pos = slint::LogicalPosition::new(80.0, 236.0);
+        let outside_pos = slint::LogicalPosition::new(10.0, 10.0);
+        window.window().dispatch_event(WindowEvent::PointerPressed {
+            position: combo_pos,
+            button: PointerEventButton::Left,
+        });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position: combo_pos,
+                button: PointerEventButton::Left,
+            });
+        slint::platform::update_timers_and_animations();
+        assert!(
+            window.get_combo_expanded(),
+            "single click must open HotComboBox"
+        );
+
+        window.window().dispatch_event(WindowEvent::PointerPressed {
+            position: outside_pos,
+            button: PointerEventButton::Left,
+        });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position: outside_pos,
+                button: PointerEventButton::Left,
+            });
+        slint::platform::update_timers_and_animations();
+        assert!(
+            !window.get_combo_expanded(),
+            "outside click must sync combo-expanded to false"
+        );
+
+        window.window().dispatch_event(WindowEvent::PointerPressed {
+            position: combo_pos,
+            button: PointerEventButton::Left,
+        });
+        window
+            .window()
+            .dispatch_event(WindowEvent::PointerReleased {
+                position: combo_pos,
+                button: PointerEventButton::Left,
+            });
+        slint::platform::update_timers_and_animations();
+        assert!(
+            window.get_combo_expanded(),
+            "next single click after outside close must reopen immediately"
+        );
         window.hide().unwrap();
     }
 

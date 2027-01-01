@@ -689,3 +689,56 @@ fn host_and_url_bypass_support_wildcards_cidrs_ports_and_trailing_dots() {
         "http://127.0.0.1:7890"
     );
 }
+
+#[test]
+fn url_allowed_resolves_default_scheme_ports_and_fails_closed_on_malformed_ports() {
+    assert!(url_allowed(
+        "https://cdn.example.test/a.bin",
+        "cdn.example.test:443"
+    ));
+    assert!(!url_allowed(
+        "http://cdn.example.test/a.bin",
+        "cdn.example.test:443"
+    ));
+    assert!(url_allowed(
+        "http://cdn.example.test/a.bin",
+        "cdn.example.test:80"
+    ));
+    assert!(url_allowed(
+        "ftp://files.example.test/a.bin",
+        "files.example.test:21"
+    ));
+    assert!(url_allowed(
+        "sftp://files.example.test/a.bin",
+        "files.example.test:22"
+    ));
+    // Malformed or zero ports must fail closed instead of matching all ports.
+    assert!(!url_allowed(
+        "http://[2001:db8::1]:8080/a.bin",
+        "[2001:db8::1]:99999"
+    ));
+    assert!(!url_allowed(
+        "http://[2001:db8::1]:8080/a.bin",
+        "[2001:db8::1]:abc"
+    ));
+    assert!(!url_allowed(
+        "http://[2001:db8::1]:8080/a.bin",
+        "[2001:db8::1]:0"
+    ));
+    assert!(!url_allowed(
+        "http://[2001:db8::1]:8080/a.bin",
+        "[2001:db8::1]junk"
+    ));
+    assert!(!url_allowed(
+        "http://cdn.example.test:8080/a.bin",
+        "cdn.example.test:0"
+    ));
+    assert!(url_allowed(
+        "http://[2001:db8::1]:8080/a.bin",
+        "[2001:db8::1]:8080"
+    ));
+    assert!(url_allowed(
+        "http://[2001:db8::1]:8080/a.bin",
+        "[2001:db8::1]"
+    ));
+}

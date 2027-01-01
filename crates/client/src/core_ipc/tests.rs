@@ -1828,3 +1828,82 @@ fn named_pipe_strips_forged_accept_handoff_trust_from_non_presenter_process() {
     stop_handle.signal();
     worker.join().unwrap().unwrap();
 }
+
+#[test]
+fn non_presenter_peers_cannot_invoke_share_media() {
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let stop = Arc::new(AtomicBool::new(false));
+    let called = Arc::new(AtomicBool::new(false));
+    let called_clone = Arc::clone(&called);
+    let stop_clone = Arc::clone(&stop);
+    let server = thread::spawn(move || {
+        serve_tcp_listener(
+            listener,
+            stop_clone,
+            Arc::new(move |request| match request {
+                CorePipeRequest::Hello { .. } => CorePipeResponse::Hello {
+                    protocol: V7_PROTOCOL_NAME.into(),
+                    version: V7_PROTOCOL_VERSION,
+                    pid: 1,
+                },
+                _ => {
+                    called_clone.store(true, Ordering::SeqCst);
+                    CorePipeResponse::Events {
+                        request_id: 0,
+                        events: Vec::new(),
+                    }
+                }
+            }),
+        )
+    });
+
+    let mut client = CoreIpcClient::connect_addr(addr).unwrap();
+    let response = client
+        .request(&CorePipeRequest::Command {
+            request_id: 99,
+            command: CoreCommand::ShareMedia {
+                path: r"C:\Users\victim\.ssh\id_rsa".into(),
+                url: String::new(),
+                title: String::new(),
+                device_id: String::new(),
+                request_id: String::new(),
+            },
+        })
+        .unwrap();
+    match response {
+        CorePipeResponse::Error {
+            request_id, code, ..
+        } => {
+            assert_eq!(request_id, Some(99));
+            assert_eq!(code, "presenter_trust_required");
+        }
+        other => panic!("expected presenter_trust_required error, got {other:?}"),
+    }
+    assert!(
+        !called.load(Ordering::SeqCst),
+        "handler must never run for untrusted ShareMedia"
+    );
+
+    drop(client);
+    stop.store(true, Ordering::SeqCst);
+    server.join().unwrap().unwrap();
+}
+
+#[cfg(windows)]
+#[test]
+fn same_presenter_dir_handles_windows_case_and_verbatim_prefix() {
+    use std::path::Path;
+    assert!(super::pipe::same_presenter_dir(
+        Path::new(r"C:\Program Files\Wanguan\app\resources"),
+        Path::new(r"\\?\c:\program files\wanguan\app\resources\"),
+    ));
+    assert!(super::pipe::same_presenter_dir(
+        Path::new("C:/Wanguan/app/resources"),
+        Path::new(r"c:\Wanguan\app\resources"),
+    ));
+    assert!(!super::pipe::same_presenter_dir(
+        Path::new(r"C:\Wanguan\app\resources"),
+        Path::new(r"C:\Wanguan\app\other"),
+    ));
+}

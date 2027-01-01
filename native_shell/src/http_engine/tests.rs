@@ -7712,3 +7712,55 @@ fn validate_post_body_path_rejects_stdin_directories_and_oversized_files() {
     assert!(validate_post_body_path(&ok_job).is_ok());
     let _ = fs::remove_dir_all(&dir);
 }
+
+#[test]
+fn require_response_identity_rejects_conflicting_last_modified_when_etag_is_omitted() {
+    let (mut job, dir) = temp_job("https://cdn.test/file.bin", false, 1024, 1);
+    job.etag = "\"v1-strong\"".into();
+    job.last_modified = "Wed, 21 Oct 2015 07:28:00 GMT".into();
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let addr = listener.local_addr().unwrap();
+    let make_response = |etag: &str, last_modified: &str| -> FetchResult {
+        let stream = TcpStream::connect(addr).unwrap();
+        let _accepted = listener.accept().unwrap();
+        FetchResult {
+            final_url: job.url.clone(),
+            status: 206,
+            location: None,
+            content_range: None,
+            content_length: None,
+            content_type: "application/octet-stream".into(),
+            content_encoding: false,
+            retry_after: None,
+            etag: etag.into(),
+            last_modified: last_modified.into(),
+            accept_ranges: true,
+            body: Body::Tcp {
+                prefix: Vec::new(),
+                at: 0,
+                stream: InterruptibleTcpStream {
+                    stream,
+                    control: job.control.clone(),
+                    last_control: Instant::now(),
+                    range_stop: None,
+                    outer_stop: None,
+                },
+                remaining: Some(0),
+            },
+        }
+    };
+
+    let omitted_etag_changed_lm = make_response("", "Thu, 22 Oct 2015 07:28:00 GMT");
+    let err = require_response_identity(&job, &omitted_etag_changed_lm).unwrap_err();
+    assert!(matches!(err, EngineError::RangeUnsupported(_)));
+    assert!(err.to_string().contains("Last-Modified"));
+
+    let matching_lm = make_response("", &job.last_modified);
+    assert!(require_response_identity(&job, &matching_lm).is_ok());
+
+    // Matching strong ETag takes precedence over mirror Last-Modified skew (RFC 9110 §8.8.3.2).
+    let matching_strong_etag_skewed_lm =
+        make_response("\"v1-strong\"", "Fri, 23 Oct 2015 07:28:00 GMT");
+    assert!(require_response_identity(&job, &matching_strong_etag_skewed_lm).is_ok());
+    let _ = fs::remove_dir_all(&dir);
+}
